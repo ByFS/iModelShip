@@ -1,0 +1,326 @@
+//! russh-based SSH client: password auth, command exec, ephemeral
+//! public-key generation/injection, and remote file push.
+//!
+//! The pure script builder (`build_keys_update`) and line-manipulation
+//! helpers (`inject_line` / `remove_line`) are separated from the
+//! network-facing `Ssh` type so they can be unit-tested without a live SSH
+//! server (see `tests/key_inject.rs`).
+
+use std::sync::Arc;
+
+use russh::client::{self, Handle};
+use russh::keys::PublicKeyOrCertificate;
+use russh::ChannelMsg;
+use russh_keys as _; // keep the russh-keys crate linked for key generation
+use thiserror::Error;
+
+/// Errors surfaced by the SSH layer. Error text may contain SSH diagnostics
+/// but never the plaintext password.
+#[derive(Debug, Error)]
+pub enum SshError {
+    #[error("ssh error: {0}")]
+    Ssh(#[from] russh::Error),
+    #[error("ssh io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("authentication failed: {0}")]
+    Auth(String),
+    #[error("ssh channel: {0}")]
+    Channel(String),
+}
+
+pub type Result<T> = std::result::Result<T, SshError>;
+
+/// An ephemeral Ed25519 keypair held in memory for the lifetime of one
+/// dispatch task, plus the marker used to clean it up afterwards.
+pub struct EphemeralKey {
+    /// The `ssh-ed25519 AAAA... # ims-task-<id>` line to append.
+    pub authorized_keys_line: String,
+    /// The `# ims-task-<id>` marker used to remove the line later.
+    pub marker: String,
+    /// The private key in OpenSSH PEM form (in memory only; written to the
+    /// source node for the data-plane leg and never to the dispatcher disk).
+    pub private_pem: String,
+}
+
+/// Generate an ephemeral Ed25519 keypair for the data-plane leg (source ->
+/// target rsync over SSH). Only the public key line and the private key
+/// (PEM, in memory) are produced; nothing touches disk on the dispatcher.
+pub fn generate_ephemeral_key(task_id: i64) -> std::result::Result<EphemeralKey, SshError> {
+    use rand::rngs::OsRng;
+    use russh_keys::ssh_key::{Algorithm, LineEnding, PrivateKey};
+
+    let private = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+        .map_err(|e| SshError::Channel(format!("keygen: {e}")))?;
+    let pubkey = private
+        .public_key()
+        .to_openssh()
+        .map_err(|e| SshError::Channel(format!("pubkey encode: {e}")))?;
+    let private_pem = private
+        .to_openssh(LineEnding::LF)
+        .map_err(|e| SshError::Channel(format!("private key encode: {e}")))?
+        .to_string();
+    let marker = format!("ims-task-{task_id}");
+    let authorized_keys_line = format!("{pubkey} # {marker}");
+    Ok(EphemeralKey {
+        authorized_keys_line,
+        marker,
+        private_pem,
+    })
+}
+
+struct Client;
+
+impl client::Handler for Client {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        _server_public_key: &PublicKeyOrCertificate,
+    ) -> std::result::Result<bool, Self::Error> {
+        // Accept any host key on first connect. The dispatcher runs inside a
+        // trusted internal network; strict host-key pinning is out of scope
+        // for the MVP (see spec: no host inventory).
+        Ok(true)
+    }
+}
+
+/// A live SSH session to a host.
+pub struct Ssh {
+    session: Handle<Client>,
+    host: String,
+    user: String,
+}
+
+impl Ssh {
+    /// Connect and authenticate. Returns `Err` on failure without panicking;
+    /// the error carries SSH diagnostics but never the plaintext password.
+    pub async fn connect(host: &str, user: &str, pass: Option<&str>) -> Result<Ssh> {
+        let config = Arc::new(client::Config::default());
+        let mut session = client::connect(config, (host, 22), Client).await?;
+
+        let auth = match pass {
+            Some(p) => session.authenticate_password(user, p).await?,
+            None => session.authenticate_none(user).await?,
+        };
+
+        if !auth.success() {
+            return Err(SshError::Auth(format!(
+                "password auth failed for {user}@{host}"
+            )));
+        }
+
+        Ok(Ssh {
+            session,
+            host: host.to_string(),
+            user: user.to_string(),
+        })
+    }
+
+    /// Connect and authenticate using an OpenSSH-format private key read
+    /// from `key_path` on the dispatcher disk. For RSA keys the best hash
+    /// algorithm supported by the server is negotiated; other key types
+    /// ignore the hash hint.
+    pub async fn connect_with_key(host: &str, user: &str, key_path: &str) -> Result<Ssh> {
+        let config = Arc::new(client::Config::default());
+        let mut session = client::connect(config, (host, 22), Client).await?;
+
+        let key = russh::keys::load_secret_key(key_path, None)
+            .map_err(|e| SshError::Auth(format!("failed to load key {key_path}: {e}")))?;
+        let key = russh::keys::PrivateKeyWithHashAlg::new(
+            Arc::new(key),
+            session.best_supported_rsa_hash().await?.flatten(),
+        );
+
+        let auth = session.authenticate_publickey(user, key).await?;
+        if !auth.success() {
+            return Err(SshError::Auth(format!(
+                "publickey auth failed for {user}@{host}"
+            )));
+        }
+
+        Ok(Ssh {
+            session,
+            host: host.to_string(),
+            user: user.to_string(),
+        })
+    }
+
+    /// Run a command and return (exit_code, stdout, stderr).
+    pub async fn exec(&self, cmd: &str) -> Result<(i32, String, String)> {
+        let mut channel = self.session.channel_open_session().await?;
+        channel.exec(true, cmd).await?;
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit = None;
+
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                ChannelMsg::ExtendedData { data, .. } => stderr.extend_from_slice(&data),
+                ChannelMsg::ExitStatus { exit_status } => exit = Some(exit_status),
+                ChannelMsg::Eof | ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+
+        let exit = exit.ok_or_else(|| SshError::Channel("no exit status".into()))?;
+        Ok((
+            exit as i32,
+            String::from_utf8_lossy(&stdout).into_owned(),
+            String::from_utf8_lossy(&stderr).into_owned(),
+        ))
+    }
+
+    /// Install an ephemeral public key into the target user's
+    /// `~/.ssh/authorized_keys` (creating the directory/file as needed).
+    /// Idempotent: an identical line already present is not duplicated.
+    pub async fn install_key(&self, pubkey: &str) -> Result<()> {
+        self.exec_keys_update(&KeyOp::Add(pubkey)).await
+    }
+
+    /// Remove a previously installed key, matched by its trailing `# <marker>`
+    /// comment. Leaves every other line untouched.
+    pub async fn remove_key(&self, marker: &str) -> Result<()> {
+        self.exec_keys_update(&KeyOp::Remove(marker)).await
+    }
+
+    /// Run the single-exec authorized_keys update script on the target.
+    async fn exec_keys_update(&self, op: &KeyOp<'_>) -> Result<()> {
+        let (code, _, stderr) = self.exec(&build_keys_update(op)).await?;
+        if code != 0 {
+            return Err(SshError::Channel(stderr));
+        }
+        Ok(())
+    }
+
+    /// Push raw bytes to a remote path by piping base64 through the shell.
+    /// `path` is created (parent dirs included) and written atomically enough
+    /// for the MVP (tmp file + mv). Used for the embedded icheck binary.
+    pub async fn write_file(&self, path: &str, data: &[u8], mode: u32) -> Result<()> {
+        let encoded = base64(data);
+        let p = shell_escape(path);
+        let (code, _, stderr) = self
+            .exec(&format!(
+                "mkdir -p \"$(dirname '{p}')\" && echo {encoded} | base64 -d > '{p}.tmp' && chmod {mode:o} '{p}.tmp' && mv '{p}.tmp' '{p}'"
+            ))
+            .await?;
+        if code != 0 {
+            return Err(SshError::Channel(stderr));
+        }
+        Ok(())
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn user(&self) -> &str {
+        &self.user
+    }
+}
+
+/// Extract the `# <marker>` comment from a key line, if present.
+fn marker_for(line: &str) -> Option<String> {
+    let i = line.find('#')?;
+    Some(line[i + 1..].trim().to_string())
+}
+
+fn base64(data: &[u8]) -> String {
+    const ALPHA: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
+        out.push(ALPHA[(n >> 18) as usize & 63] as char);
+        out.push(ALPHA[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHA[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHA[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Escape a string for use inside a single-quoted shell argument.
+pub fn shell_escape(s: &str) -> String {
+    s.replace('\'', "'\\''")
+}
+
+/// Append `pubkey` to `lines`, skipping it if it is already present
+/// (idempotent). Returns the new list.
+pub fn inject_line(lines: &[String], pubkey: &str) -> Vec<String> {
+    if lines.iter().any(|l| l == pubkey) {
+        return lines.to_vec();
+    }
+    let mut out = lines.to_vec();
+    out.push(pubkey.to_string());
+    out
+}
+
+/// Remove the line whose trailing `# <marker>` comment equals `marker`.
+/// A marker appearing elsewhere in a line (e.g. inside key material) does
+/// not match. Returns the new list.
+pub fn remove_line(lines: &[String], marker: &str) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|l| marker_for(l).as_deref() != Some(marker))
+        .cloned()
+        .collect()
+}
+
+/// One authorized_keys mutation, run remotely as a single locked exec.
+#[derive(Debug, Clone)]
+pub enum KeyOp<'a> {
+    /// Append this exact key line when it is not already present
+    Add(&'a str),
+    /// Drop the line whose trailing `# <marker>` comment equals the marker
+    Remove(&'a str),
+}
+
+/// Build the single-exec authorized_keys update script: take an flock on a
+/// lock file, read the current keys, apply the op idempotently, and swap
+/// the file into place with an atomic `mv` (C8: the old two-trip
+/// read-then-write raced concurrent installs into lost updates).
+pub fn build_keys_update(op: &KeyOp) -> String {
+    let key_dir = "$HOME/.ssh";
+    let keys = "$HOME/.ssh/authorized_keys";
+    let tmp = "$HOME/.ssh/authorized_keys.tmp";
+    let lock = "$HOME/.ssh/authorized_keys.lock";
+    let payload = match op {
+        KeyOp::Add(key) => base64(format!("{key}\n").as_bytes()),
+        KeyOp::Remove(_) => String::new(),
+    };
+    // The filter below matches the trailing `# <marker>` comment only: awk
+    // splits on the FIRST '#' and compares the trimmed comment, so a marker
+    // string inside key material never matches.
+    let apply = match op {
+        KeyOp::Add(_) => format!(
+            "printf '%s' {payload} | base64 -d > '{tmp}' && \
+             grep -qxF -f <(printf '%s' {payload} | base64 -d) '{keys}' 2>/dev/null \
+               && cp '{keys}' '{tmp}' \
+               || {{ cat '{keys}' 2>/dev/null; printf '%s' {payload} | base64 -d; }} > '{tmp}'"
+        ),
+        KeyOp::Remove(marker) => format!(
+            "awk -v m='{marker}' \
+             'index($0, \"#\") {{ c = substr($0, index($0, \"#\") + 1); gsub(/^[ \\t]+|[ \\t]+$/, \"\", c); if (c == m) next }} \
+             {{ print }}' '{keys}' 2>/dev/null > '{tmp}' || true"
+        ),
+    };
+
+    format!(
+        "mkdir -p '{key_dir}' && touch '{keys}' && \
+         exec 9>'{lock}' && flock 9 && \
+         {apply} && mv '{tmp}' '{keys}' && rm -f '{lock}'"
+    )
+}
