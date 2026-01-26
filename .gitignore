@@ -1,0 +1,30 @@
+# Build artifacts
+/target
+_sbx/
+
+# Embedded icheck binaries (build artifacts from the iCheck repo, see
+# docs/superpowers/specs; not committed). Rebuild with:
+#   cargo build --release --target x86_64-unknown-linux-musl  (in /data/iCheck)
+# and copy to embedded/icheck-x86_64 (and -aarch64).
+/embedded/icheck-*
+
+# Local editor/agent settings (machine-specific; do not commit)
+.claude/
+/AGENTS.md
+
+# Agent working artifacts: SDD ledgers and process notes never ship
+.superpowers/
+docs/superpowers/
+docs/NOTES.md
+
+# Local secrets / real inventory (never commit real IPs, tokens, passwords)
+.env
+*.local.yml
+inventory.yml
+remote_payload.json
+
+# Data (runtime SQLite + logs)
+*.db
+*.db-shm
+*.db-wal
+/var/
