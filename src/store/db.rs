@@ -1,0 +1,633 @@
+//! SQLite schema and CRUD for tasks, task models, logs and source credentials.
+//!
+//! The connection is not `Sync`, so callers share the store through
+//! `Arc<Mutex<Sqlite>>` (see `state::AppState`). Reads take `&self`, writes
+//! take `&mut self`; both are only ever reached while the mutex is held.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, Row};
+
+/// Lifecycle phase of a dispatch task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Queued,
+    Connect,
+    Transfer,
+    Verify,
+    Done,
+}
+
+impl State {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            State::Queued => "queued",
+            State::Connect => "connect",
+            State::Transfer => "transfer",
+            State::Verify => "verify",
+            State::Done => "done",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<State> {
+        match s {
+            "queued" => Some(State::Queued),
+            "connect" => Some(State::Connect),
+            "transfer" => Some(State::Transfer),
+            "verify" => Some(State::Verify),
+            "done" => Some(State::Done),
+            _ => None,
+        }
+    }
+}
+
+/// Final outcome of a dispatch task.
+///
+/// Named `Outcome` (not `Result`) to avoid shadowing `std::result::Result`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Pass,
+    Fail,
+    NoAnchor,
+    Skip,
+}
+
+impl Outcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Outcome::Pass => "pass",
+            Outcome::Fail => "fail",
+            Outcome::NoAnchor => "noanchor",
+            Outcome::Skip => "skip",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Outcome> {
+        match s {
+            "pass" => Some(Outcome::Pass),
+            "fail" => Some(Outcome::Fail),
+            "noanchor" => Some(Outcome::NoAnchor),
+            "skip" => Some(Outcome::Skip),
+            _ => None,
+        }
+    }
+}
+
+/// A single dispatch task row.
+#[derive(Debug, Clone)]
+pub struct Task {
+    pub id: i64,
+    pub created_at: i64,
+    pub ip: String,
+    pub user: String,
+    pub state: State,
+    pub result: Option<Outcome>,
+    pub progress: f32,
+    pub speed: u64,
+    pub transferred: u64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    /// Agent hostname that claimed the task (audit only)
+    pub agent_id: Option<String>,
+    /// When the current attempt was handed out
+    pub assigned_at: Option<i64>,
+    /// Unix seconds after which the lease is considered dead
+    pub lease_expires_at: Option<i64>,
+    /// Requeue count; claim refuses tasks at the retry limit
+    pub attempts: i64,
+    /// Bumped on every (re)claim; reports carry it to reject stale attempts
+    pub generation: i64,
+    /// Highest applied report sequence (dedup cursor)
+    pub report_seq: i64,
+}
+
+/// One model within a dispatch task.
+#[derive(Debug, Clone)]
+pub struct TaskModel {
+    pub author: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub files: u64,
+    pub anchored: bool,
+    pub verify: bool,
+}
+
+/// One log line for a task.
+#[derive(Debug, Clone)]
+pub struct TaskLog {
+    pub seq: i64,
+    pub ts: i64,
+    pub line: String,
+}
+
+/// SQLite-backed store.
+pub struct Sqlite {
+    conn: Connection,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+impl Sqlite {
+    /// Open (creating if needed) the database and ensure the schema exists.
+    pub fn open(path: &str) -> rusqlite::Result<Self> {
+        let conn = Connection::open(path)?;
+        let store = Sqlite { conn };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    fn migrate(&self) -> rusqlite::Result<()> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at INTEGER NOT NULL,
+                ip TEXT NOT NULL,
+                user TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'queued',
+                result TEXT,
+                progress REAL NOT NULL DEFAULT 0,
+                speed INTEGER NOT NULL DEFAULT 0,
+                transferred INTEGER NOT NULL DEFAULT 0,
+                started_at INTEGER,
+                finished_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS task_models (
+                task_id INTEGER NOT NULL,
+                author TEXT NOT NULL,
+                name TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                files INTEGER NOT NULL,
+                anchored INTEGER NOT NULL,
+                verify INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS task_logs (
+                task_id INTEGER NOT NULL,
+                seq INTEGER NOT NULL,
+                ts INTEGER NOT NULL,
+                line TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS source_credentials (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                host TEXT NOT NULL UNIQUE,
+                user TEXT NOT NULL,
+                enc_pass BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                role TEXT NOT NULL DEFAULT 'user',
+                pass_hash TEXT NOT NULL
+            );",
+        )?;
+
+        // Lease/claim columns for the pull-based agent dispatch model.
+        // Each ALTER runs separately so a legacy database that already has
+        // some (or all) of them upgrades painlessly.
+        let lease_columns = [
+            "ALTER TABLE tasks ADD COLUMN agent_id TEXT",
+            "ALTER TABLE tasks ADD COLUMN assigned_at INTEGER",
+            "ALTER TABLE tasks ADD COLUMN lease_expires_at INTEGER",
+            "ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tasks ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
+        ];
+        for stmt in lease_columns {
+            // A duplicate column means the migration already ran; safe to skip.
+            // SQLite reports it as SQLITE_ERROR (extended code 1).
+            if let Err(rusqlite::Error::SqliteFailure(e, _)) = self.conn.execute(stmt, []) {
+                if e.extended_code != 1 {
+                    return Err(rusqlite::Error::SqliteFailure(e, None));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Seed the initial `admin` user when the users table is empty.
+    /// The default password is `admin` (hashed with Argon2).
+    pub fn seed_admin(&mut self) -> rusqlite::Result<()> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+        if count == 0 {
+            let hash = crate::auth::hash_password("admin");
+            self.conn.execute(
+                "INSERT INTO users (name, role, pass_hash) VALUES ('admin', 'admin', ?1)",
+                params![hash],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// List all users as (id, name, role).
+    pub fn list_users(&self) -> Vec<(i64, String, String)> {
+        let mut stmt = match self.conn.prepare("SELECT id, name, role FROM users ORDER BY id") {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Fetch a user's (id, role, pass_hash) by name.
+    pub fn get_user(&self, name: &str) -> Option<(i64, String, String)> {
+        self.conn
+            .query_row(
+                "SELECT id, role, pass_hash FROM users WHERE name = ?1",
+                [name],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok()
+    }
+
+    /// Fetch a user's (id, role, pass_hash) by id.
+    pub fn get_user_by_id(&self, id: i64) -> Option<(i64, String, String)> {
+        self.conn
+            .query_row(
+                "SELECT id, role, pass_hash FROM users WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok()
+    }
+
+    /// Insert a new user; returns false if the name is taken.
+    pub fn insert_user(&mut self, name: &str, role: &str, pass_hash: &str) -> bool {
+        self.conn
+            .execute(
+                "INSERT INTO users (name, role, pass_hash) VALUES (?1, ?2, ?3)",
+                params![name, role, pass_hash],
+            )
+            .is_ok()
+    }
+
+    /// Delete a user by id. The last remaining admin cannot be deleted; the
+    /// caller is responsible for guarding that invariant.
+    pub fn delete_user(&mut self, id: i64) -> rusqlite::Result<()> {
+        self.conn
+            .execute("DELETE FROM users WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Update a user's password hash.
+    pub fn set_user_password(&mut self, id: i64, pass_hash: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE users SET pass_hash = ?1 WHERE id = ?2",
+            params![pass_hash, id],
+        )?;
+        Ok(())
+    }
+
+    /// Update a user's role.
+    pub fn set_user_role(&mut self, id: i64, role: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE users SET role = ?1 WHERE id = ?2",
+            params![role, id],
+        )?;
+        Ok(())
+    }
+
+    /// Insert a task and return its id.
+    pub fn insert_task(&mut self, ip: &str, user: &str) -> rusqlite::Result<i64> {
+        self.conn.execute(
+            "INSERT INTO tasks (created_at, ip, user, state) VALUES (?1, ?2, ?3, 'queued')",
+            params![now(), ip, user],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Insert the model list for a task, atomically.
+    pub fn insert_models(&mut self, task_id: i64, models: &[TaskModel]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO task_models (task_id, author, name, size_bytes, files, anchored, verify)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for m in models {
+                stmt.execute(params![
+                    task_id,
+                    m.author,
+                    m.name,
+                    m.size_bytes as i64,
+                    m.files as i64,
+                    m.anchored as i64,
+                    m.verify as i64
+                ])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Append a log line, assigning the next `seq` for the task.
+    pub fn append_log(&mut self, task_id: i64, line: &str) -> rusqlite::Result<()> {
+        let seq: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM task_logs WHERE task_id = ?1",
+            [task_id],
+            |row| row.get(0),
+        )?;
+        self.conn.execute(
+            "INSERT INTO task_logs (task_id, seq, ts, line) VALUES (?1, ?2, ?3, ?4)",
+            params![task_id, seq, now(), line],
+        )?;
+        Ok(())
+    }
+
+    /// Advance a task's state, outcome and transfer counters.
+    pub fn set_state(
+        &mut self,
+        task_id: i64,
+        state: State,
+        result: Option<Outcome>,
+        progress: f32,
+        speed: u64,
+        transferred: u64,
+    ) -> rusqlite::Result<()> {
+        let ts = now();
+        let result = result.map(|r| r.as_str().to_string());
+        self.conn.execute(
+            "UPDATE tasks
+             SET state = ?1, result = ?2, progress = ?3, speed = ?4, transferred = ?5,
+                 lease_expires_at = CASE WHEN ?1 = 'done' THEN NULL ELSE lease_expires_at END,
+                 finished_at = CASE WHEN ?1 = 'done' THEN ?6 ELSE finished_at END
+             WHERE id = ?7",
+            params![
+                state.as_str(),
+                result,
+                progress,
+                speed as i64,
+                transferred as i64,
+                ts,
+                task_id
+            ],
+        )?;
+        if state != State::Queued {
+            self.conn.execute(
+                "UPDATE tasks SET started_at = COALESCE(started_at, ?1) WHERE id = ?2",
+                params![ts, task_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn get_task(&self, id: i64) -> Option<Task> {
+        self.conn
+            .query_row(
+                &format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?1"),
+                [id],
+                task_from_row,
+            )
+            .ok()
+    }
+
+    /// List tasks, newest first.
+    pub fn list_tasks(&self) -> Vec<Task> {
+        let mut stmt = match self
+            .conn
+            .prepare(&format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY id DESC"))
+        {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = match stmt.query_map([], task_from_row) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Return (running, pending) task counts. `running` = connect/transfer/
+    /// verify, `pending` = queued.
+    pub fn task_counts(&self) -> (usize, usize) {
+        let mut stmt = match self.conn.prepare("SELECT state FROM tasks") {
+            Ok(s) => s,
+            Err(_) => return (0, 0),
+        };
+        let mut running = 0;
+        let mut pending = 0;
+        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+            for r in rows.flatten() {
+                match State::parse(&r) {
+                    Some(State::Queued) => pending += 1,
+                    Some(State::Connect) | Some(State::Transfer) | Some(State::Verify) => {
+                        running += 1
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (running, pending)
+    }
+
+    pub fn task_models(&self, id: i64) -> Vec<TaskModel> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT author, name, size_bytes, files, anchored, verify
+             FROM task_models WHERE task_id = ?1 ORDER BY rowid",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = match stmt.query_map([id], |row| {
+            Ok(TaskModel {
+                author: row.get("author")?,
+                name: row.get("name")?,
+                size_bytes: row.get::<_, i64>("size_bytes")? as u64,
+                files: row.get::<_, i64>("files")? as u64,
+                anchored: row.get::<_, i64>("anchored")? != 0,
+                verify: row.get::<_, i64>("verify")? != 0,
+            })
+        }) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    pub fn task_logs(&self, id: i64) -> Vec<TaskLog> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT seq, ts, line FROM task_logs WHERE task_id = ?1 ORDER BY seq ASC",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = match stmt.query_map([id], |row| {
+            Ok(TaskLog {
+                seq: row.get("seq")?,
+                ts: row.get("ts")?,
+                line: row.get("line")?,
+            })
+        }) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Upsert the (encrypted) source credential for a host.
+    pub fn save_source_credential(
+        &mut self,
+        host: &str,
+        user: &str,
+        enc_pass: &[u8],
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO source_credentials (host, user, enc_pass) VALUES (?1, ?2, ?3)
+             ON CONFLICT(host) DO UPDATE SET user = excluded.user, enc_pass = excluded.enc_pass",
+            params![host, user, enc_pass],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_source_credential(&self, host: &str) -> Option<(String, Vec<u8>)> {
+        self.conn
+            .query_row(
+                "SELECT user, enc_pass FROM source_credentials WHERE host = ?1",
+                [host],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok()
+    }
+
+    /// Return the (host, user) of the most recently saved source credential,
+    /// if any. The password is deliberately not selected here.
+    pub fn get_current_source_credential(&self) -> Option<(String, String)> {
+        self.conn
+            .query_row(
+                "SELECT host, user FROM source_credentials ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok()
+    }
+
+    /// Return the (host, user, enc_pass) of the most recently saved source
+    /// credential, if any. Callers decrypt `enc_pass` with the runtime key.
+    pub fn get_current_source_credential_full(&self) -> Option<(String, String, Vec<u8>)> {
+        self.conn
+            .query_row(
+                "SELECT host, user, enc_pass FROM source_credentials ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok()
+    }
+
+    /// Atomically claim the oldest claimable task for an agent.
+    ///
+    /// Claimable = still open (queued or mid-flight) with no outstanding
+    /// lease row and attempts below the retry limit. The winner gets its
+    /// generation bumped (used by reports to reject stale attempts), plus
+    /// agent/assignment/lease stamps. Returns (task_id, new_generation).
+    pub fn claim_task(
+        &mut self,
+        agent_id: &str,
+        lease_secs: i64,
+        max_attempts: i64,
+    ) -> Option<(i64, i64)> {
+        let ts = now();
+        let tx = self.conn.unchecked_transaction().ok()?;
+        let row: (i64, i64) = tx
+            .query_row(
+                "SELECT id, generation FROM tasks
+                 WHERE state != 'done'
+                   AND lease_expires_at IS NULL
+                   AND attempts < ?1
+                 ORDER BY id LIMIT 1",
+                [max_attempts],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()?;
+        let (task_id, old_gen) = row;
+        tx.execute(
+            "UPDATE tasks
+             SET agent_id = ?1, assigned_at = ?2, lease_expires_at = ?3, generation = ?4
+             WHERE id = ?5",
+            params![agent_id, ts, ts + lease_secs, old_gen + 1, task_id],
+        )
+        .ok()?;
+        tx.commit().ok()?;
+        Some((task_id, old_gen + 1))
+    }
+
+    /// Send a task back to the queue after a failed or expired attempt:
+    /// clear the lease, bump attempts, drop any result, and reset the
+    /// report dedup cursor so the fresh attempt's seq=1 report is not
+    /// swallowed as a duplicate (straggler reports from the old attempt
+    /// are still rejected by the generation check).
+    pub fn requeue_task(&mut self, task_id: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks
+             SET state = 'queued', lease_expires_at = NULL, agent_id = NULL,
+                 attempts = attempts + 1, result = NULL, report_seq = 0
+             WHERE id = ?1",
+            [task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Extend the lease of a running task (heartbeat/progress renewals)
+    pub fn set_lease(&mut self, task_id: i64, lease_secs: i64) -> rusqlite::Result<()> {
+        let ts = now();
+        self.conn.execute(
+            "UPDATE tasks SET lease_expires_at = ?1 WHERE id = ?2",
+            params![ts + lease_secs, task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Advance the report dedup cursor to seq (monotonic, caller-checked)
+    pub fn bump_report_seq(&mut self, task_id: i64, seq: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET report_seq = ?1 WHERE id = ?2",
+            params![seq, task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Test/ops helper: set the lease expiry to an absolute unix timestamp
+    /// (no cfg(test) guard: integration tests reach the lib as an external crate)
+    pub fn set_lease_expiry(&mut self, task_id: i64, expiry: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET lease_expires_at = ?1 WHERE id = ?2",
+            params![expiry, task_id],
+        )?;
+        Ok(())
+    }
+}
+
+fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
+    let state: String = row.get("state")?;
+    let result: Option<String> = row.get("result")?;
+    Ok(Task {
+        id: row.get("id")?,
+        created_at: row.get("created_at")?,
+        ip: row.get("ip")?,
+        user: row.get("user")?,
+        state: State::parse(&state).unwrap_or(State::Queued),
+        result: result.and_then(|r| Outcome::parse(&r)),
+        progress: row.get("progress")?,
+        speed: row.get::<_, i64>("speed")? as u64,
+        transferred: row.get::<_, i64>("transferred")? as u64,
+        started_at: row.get("started_at")?,
+        finished_at: row.get("finished_at")?,
+        agent_id: row.get("agent_id")?,
+        assigned_at: row.get("assigned_at")?,
+        lease_expires_at: row.get("lease_expires_at")?,
+        attempts: row.get("attempts")?,
+        generation: row.get("generation")?,
+        report_seq: row.get("report_seq")?,
+    })
+}
+
+/// Columns every task query selects (lease fields included)
+const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
+transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
+attempts, generation, report_seq";
