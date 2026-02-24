@@ -1,0 +1,26 @@
+[Unit]
+Description=iModelShip agent - transfer-plane worker on the model source node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ims-agent
+User=ims
+Group=ims
+Restart=on-failure
+RestartSec=3
+StateDirectory=ims
+EnvironmentFile=/etc/ims/ims-agent.env
+
+# Hardening: the agent is a data plane; it opens outbound SSH to targets
+# and outbound HTTP to the dispatcher, and keeps nothing on local disk
+# (ephemeral keys live in memory, task keys on the source/target nodes).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ims
+
+[Install]
+WantedBy=multi-user.target

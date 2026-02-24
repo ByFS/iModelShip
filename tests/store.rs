@@ -1,0 +1,195 @@
+use ims::store::db::{Outcome, Sqlite, State, TaskModel};
+
+#[test]
+fn store_roundtrip_task_models_logs() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    let id = db.insert_task("10.0.0.5", "root").expect("insert task");
+
+    let models = vec![
+        TaskModel {
+            author: "Qwen".into(),
+            name: "Qwen3-VL-2B-Instruct".into(),
+            size_bytes: 4_000_000_000,
+            files: 12,
+            anchored: true,
+            verify: true,
+        },
+        TaskModel {
+            author: "OpenBMB".into(),
+            name: "MiniCPM5-1B".into(),
+            size_bytes: 1_000_000_000,
+            files: 8,
+            anchored: false,
+            verify: false,
+        },
+    ];
+    db.insert_models(id, &models).expect("insert models");
+
+    db.append_log(id, "connect ok").expect("append log");
+    db.append_log(id, "rsync start").expect("append log");
+
+    db.set_state(id, State::Done, Some(Outcome::Pass), 1.0, 88_000_000, 4_000_000_000)
+        .expect("set state");
+
+    let tasks = db.list_tasks();
+    assert_eq!(tasks.len(), 1);
+
+    let task = db.get_task(id).expect("get task");
+    assert_eq!(task.state, State::Done);
+    assert_eq!(task.result, Some(Outcome::Pass));
+
+    let models = db.task_models(id);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].author, "Qwen");
+
+    let logs = db.task_logs(id);
+    assert_eq!(logs.len(), 2);
+    assert_eq!(logs[0].seq, 1);
+    assert_eq!(logs[1].seq, 2);
+    assert_eq!(logs[0].line, "connect ok");
+    assert_eq!(logs[1].line, "rsync start");
+}
+
+#[test]
+fn source_credential_roundtrip_upserts() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    db.save_source_credential("10.0.0.210", "root", b"encrypted")
+        .expect("save credential");
+
+    let got = db
+        .get_source_credential("10.0.0.210")
+        .expect("get credential");
+    assert_eq!(got.0, "root");
+    assert_eq!(got.1, b"encrypted");
+
+    db.save_source_credential("10.0.0.210", "svc", b"newpass")
+        .expect("upsert credential");
+
+    let got = db
+        .get_source_credential("10.0.0.210")
+        .expect("get credential after upsert");
+    assert_eq!(got.0, "svc");
+    assert_eq!(got.1, b"newpass");
+}
+
+/// Claim returns the oldest claimable task, stamps agent/lease, bumps generation
+#[test]
+fn claim_task_claims_oldest_and_stamps_lease() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    let first = db.insert_task("10.0.0.5", "root").expect("insert task");
+    let second = db.insert_task("10.0.0.6", "root").expect("insert task");
+
+    let (got1, gen1) = db
+        .claim_task("agent-a", 60, 3)
+        .expect("first claim should find a task");
+    assert_eq!(got1, first, "oldest task claimed first");
+    assert_eq!(gen1, 1, "first claim bumps generation to 1");
+
+    let (got2, gen2) = db
+        .claim_task("agent-a", 60, 3)
+        .expect("second claim should find a task");
+    assert_eq!(got2, second);
+    assert_eq!(gen2, 1, "distinct tasks have independent generations");
+
+    let t1 = db.get_task(first).expect("get claimed task");
+    assert_eq!(t1.agent_id.as_deref(), Some("agent-a"));
+    assert!(t1.lease_expires_at.is_some(), "lease stamped on claim");
+    assert!(t1.assigned_at.is_some(), "assigned_at stamped on claim");
+
+    let t2 = db.get_task(second).expect("get second claimed task");
+    assert_eq!(t2.generation, 1);
+
+    // A live lease on every task means nothing left to claim
+    assert!(db.claim_task("agent-b", 60, 3).is_none());
+}
+
+/// Requeue makes the task claimable again with attempts bumped; at the
+/// attempts limit the task is no longer claimable
+#[test]
+fn claim_task_skips_expired_lease_tasks_after_requeue() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    let id = db.insert_task("10.0.0.5", "root").expect("insert task");
+    let (claimed, _) = db.claim_task("agent-a", 60, 3).expect("first claim");
+    assert_eq!(claimed, id);
+
+    // Move the lease into the past so the task looks reclaimable
+    {
+        let t = db.get_task(id).expect("get task");
+        let expired = t.lease_expires_at.unwrap() - 120;
+        db.set_lease_expiry(id, expired).expect("set expiry");
+    }
+
+    // An expired lease row still belongs to a (dead) attempt; claim must not
+    // hand the task out while dispatch has not requeued it
+    assert!(
+        db.claim_task("agent-b", 60, 3).is_none(),
+        "expired-lease task must not be handed out before explicit requeue"
+    );
+
+    // Explicit requeue (dispatch layer decides) bumps attempts and frees the row
+    db.requeue_task(id).expect("requeue task");
+    let t = db.get_task(id).expect("get requeued task");
+    assert_eq!(t.state, State::Queued);
+    assert_eq!(t.lease_expires_at, None);
+    assert_eq!(t.agent_id, None);
+    assert_eq!(t.attempts, 1);
+
+    let (claimed2, gen2) = db.claim_task("agent-b", 60, 3).expect("claim after requeue");
+    assert_eq!(claimed2, id);
+    assert_eq!(gen2, 2, "generation increments per new attempt");
+
+    // Attempts at the limit: two more requeues reach attempts=3, not claimable
+    db.requeue_task(id).expect("requeue 2");
+    db.requeue_task(id).expect("requeue 3");
+    let t = db.get_task(id).expect("get exhausted task");
+    assert_eq!(t.attempts, 3);
+    assert!(
+        db.claim_task("agent-c", 60, 3).is_none(),
+        "attempts at limit must not be claimable"
+    );
+}
+
+/// Migration adds the new columns without touching pre-existing rows
+#[test]
+fn migrate_preserves_existing_rows() {
+    // A real on-disk legacy file keeps its rows readable after migration
+    let path = std::env::temp_dir().join(format!(
+        "ims-migrate-test-{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    {
+        let conn = rusqlite::Connection::open(&path).expect("open legacy file");
+        conn.execute_batch(
+            "CREATE TABLE tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at INTEGER NOT NULL,
+                ip TEXT NOT NULL,
+                user TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'queued',
+                result TEXT,
+                progress REAL NOT NULL DEFAULT 0,
+                speed INTEGER NOT NULL DEFAULT 0,
+                transferred INTEGER NOT NULL DEFAULT 0,
+                started_at INTEGER,
+                finished_at INTEGER
+            );
+            INSERT INTO tasks (created_at, ip, user)
+            VALUES (1700000000, '10.0.0.9', 'root');",
+        )
+        .expect("create legacy file schema");
+    }
+    let db = Sqlite::open(path.to_str().unwrap()).expect("migrate legacy file");
+    let tasks = db.list_tasks();
+    assert_eq!(tasks.len(), 1, "legacy row survives migration");
+    assert_eq!(tasks[0].ip, "10.0.0.9");
+    assert_eq!(tasks[0].attempts, 0, "new column defaults applied");
+    assert_eq!(tasks[0].generation, 0);
+    assert_eq!(tasks[0].report_seq, 0);
+    assert_eq!(tasks[0].agent_id, None);
+    let _ = std::fs::remove_file(&path);
+}
