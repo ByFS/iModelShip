@@ -1,0 +1,25 @@
+[Unit]
+Description=iModelShip - internal-network LLM model dispatch and transfer platform
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ims serve
+User=ims
+Group=ims
+Restart=on-failure
+RestartSec=3
+StateDirectory=ims
+EnvironmentFile=/etc/ims/ims.env
+
+# Hardening: the dispatcher is a control plane; it binds a TCP port, writes
+# its SQLite store under StateDirectory, and opens outbound SSH.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ims
+
+[Install]
+WantedBy=multi-user.target
