@@ -113,3 +113,86 @@ fn keys_update_script_handles_missing_file() {
         "a missing authorized_keys must not abort the update: {script}"
     );
 }
+
+// ---- Empirical execution of the generated script (review fixes) ----
+//
+// The script must run under POSIX shells (dash, busybox ash), never
+// corrupt a keys file lacking a trailing newline, and never unlink the
+// lock file while others may hold it.
+
+#[test]
+fn keys_update_script_has_no_bashisms_or_lock_unlink() {
+    let add = build_keys_update(&KeyOp::Add("ssh-ed25519 BBB marker # ims-task-7"));
+    // Process substitution is a bashism that breaks dash/ash outright
+    assert!(!add.contains("<("), "no process substitution: {add}");
+    // rm -f on the lock reopens the C8 race (fresh inode bypasses flock)
+    assert!(!add.contains("rm -f"), "lock file is never removed: {add}");
+    assert!(add.contains("flock"), "lock still taken: {add}");
+    // The newline guard that prevents corrupting the last existing line
+    assert!(add.contains("tail -c1"), "final-newline guard present: {add}");
+}
+
+#[cfg(unix)]
+#[test]
+fn keys_update_add_executes_cleanly_on_posix_shells() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let keyline = "ssh-ed25519 BBB marker # ims-task-7";
+    let script = build_keys_update(&KeyOp::Add(keyline));
+
+    // Cases: (keys file seed, expected file content after the script)
+    let present = format!("{keyline}\n");
+    let cases: Vec<(&str, String)> = vec![
+        // no trailing newline: guard inserts the missing newline
+        (
+            "ssh-rsa OLDKEY root@x",
+            format!("ssh-rsa OLDKEY root@x\n{keyline}\n"),
+        ),
+        // empty file: payload only
+        ("", format!("{keyline}\n")),
+        // already present: idempotent, no duplicate
+        (present.as_str(), present.clone()),
+        // two keys without final newline
+        (
+            "k1 a\nk2 b",
+            format!("k1 a\nk2 b\n{keyline}\n"),
+        ),
+    ];
+
+    let shells = ["bash", "dash", "sh"];
+    for shell in shells {
+        for (seed, want) in &cases {
+            let dir = std::env::temp_dir().join(format!(
+                "ims-keys-exec-{}-{}-{:p}",
+                shell,
+                std::process::id(),
+                seed
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join(".ssh")).expect("mkdir .ssh");
+            std::fs::write(dir.join(".ssh/authorized_keys"), seed).expect("seed keys");
+            std::fs::set_permissions(dir.join(".ssh"), PermissionsExt::from_mode(0o700)).ok();
+
+            let out = Command::new(shell)
+                .arg("-c")
+                .arg(&script)
+                .env("HOME", &dir)
+                .output()
+                .expect("run script");
+            assert!(
+                out.status.success(),
+                "{shell} script failed: {}\n{}",
+                String::from_utf8_lossy(&out.stderr),
+                script
+            );
+            let got = std::fs::read(dir.join(".ssh/authorized_keys")).expect("read keys");
+            assert_eq!(
+                String::from_utf8_lossy(&got),
+                want.as_str(),
+                "{shell} seed {seed:?}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
