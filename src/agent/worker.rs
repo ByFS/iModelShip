@@ -1,0 +1,308 @@
+//! The agent worker loop: claim tasks from the dispatcher and drive each
+//! through the five lifecycle phases, reporting progress with a
+//! monotonically increasing seq. A 409 (stale/cancelled, C7) aborts the
+//! task after key cleanup; a phase failure sends a Done(Fail) report and
+//! lets the dispatcher decide about requeueing (C10).
+
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Arc;
+
+use tokio::sync::Semaphore;
+
+use crate::agent::client::{Claimed, Client};
+use crate::agent::config::AgentConfig;
+use crate::agent::exec::{ExecContext, ProgressSink, TaskExecutor};
+use crate::icheck::verify::VerifyResult;
+use crate::queue::dispatch::Report;
+use crate::state::ModelInfo;
+use crate::store::db::{Outcome, State};
+
+/// One in-flight task's report bookkeeping: the seq cursor (per attempt,
+/// starting at 1) and the shared generation token from the claim.
+struct Reporter {
+    client: Arc<Client>,
+    id: i64,
+    generation: i64,
+    seq: AtomicI64,
+}
+
+impl Reporter {
+    fn new(client: Arc<Client>, id: i64, generation: i64) -> Reporter {
+        Reporter {
+            client,
+            id,
+            generation,
+            seq: AtomicI64::new(0),
+        }
+    }
+
+    /// Send one report with the next seq. `Err` means the dispatcher
+    /// answered 409: the task is stale or cancelled (C7) and the caller
+    /// must stop and clean up.
+    async fn send(
+        &self,
+        state: Option<State>,
+        result: Option<Outcome>,
+        progress: Option<f32>,
+        speed: Option<u64>,
+        transferred: Option<u64>,
+        logs: Vec<String>,
+    ) -> Result<(), String> {
+        let rep = Report {
+            generation: self.generation,
+            seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
+            state,
+            result,
+            progress,
+            speed,
+            transferred,
+            logs,
+        };
+        self.client.report(self.id, &rep).await
+    }
+
+    /// A lease-renewal heartbeat: no state change, no result
+    async fn heartbeat(&self) -> Result<(), String> {
+        self.send(None, None, None, None, None, Vec::new()).await
+    }
+}
+
+/// Claim tasks forever, running at most `max_running` transfers
+/// concurrently. Never returns; transport errors are logged and retried on
+/// the next poll.
+pub async fn run_agent(cfg: Arc<AgentConfig>, exec: Arc<dyn TaskExecutor>, client: Arc<Client>) -> ! {
+    let gate = Arc::new(Semaphore::new(cfg.max_running));
+    loop {
+        // Acquire before claiming so concurrency is capped at claim time
+        let permit = gate.clone().acquire_owned().await.expect("semaphore closed");
+        let claimed = match client.claim().await {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                drop(permit);
+                tokio::time::sleep(cfg.poll_interval).await;
+                continue;
+            }
+            Err(e) => {
+                drop(permit);
+                tracing::warn!("claim failed: {e}");
+                tokio::time::sleep(cfg.poll_interval).await;
+                continue;
+            }
+        };
+        let cfg = cfg.clone();
+        let exec = exec.clone();
+        let client = client.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(e) = execute_task(cfg, exec, client, claimed).await {
+                tracing::warn!("task attempt ended: {e}");
+            }
+        });
+    }
+}
+
+/// Drive one claimed task through connect -> install_key -> transfer ->
+/// verify -> remove_key, reporting every phase transition, transferring
+/// progress, and heartbeats while long phases run.
+///
+/// Returns `Ok(())` when the terminal report was accepted, `Err` when the
+/// dispatcher conflicted (task cancelled/stale — cleanup already ran) or
+/// the terminal report failed to send.
+pub async fn execute_task(
+    cfg: Arc<AgentConfig>,
+    exec: Arc<dyn TaskExecutor>,
+    client: Arc<Client>,
+    claimed: Claimed,
+) -> Result<(), String> {
+    let ctx = ExecContext::from_claim(&claimed);
+    let rep = Arc::new(Reporter::new(client.clone(), claimed.id, claimed.generation));
+
+    // ModelInfo for the transfer/verify phases (files/size from the claim)
+    let models: Vec<ModelInfo> = claimed
+        .models
+        .iter()
+        .map(|m| ModelInfo {
+            author: m.author.clone(),
+            name: m.name.clone(),
+            size_bytes: m.size_bytes,
+            files: m.files,
+            anchored: m.anchored,
+        })
+        .collect();
+    let verify_flags: Vec<bool> = claimed.models.iter().map(|m| m.verify).collect();
+    // Heartbeat spans every phase: connect, install_key, transfer, verify
+    // and remove_key can each stall past the lease window (C12: an SSH
+    // connect alone can exceed lease_secs on slow networks)
+    let (hb_res_tx, mut hb_res_rx) = tokio::sync::mpsc::channel::<String>(1);
+    let heartbeat = {
+        let rep = rep.clone();
+        let hb_res_tx = hb_res_tx.clone();
+        let interval = cfg.heartbeat_secs;
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(interval);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            tick.reset(); // don't fire immediately: a phase report just went out
+            loop {
+                tick.tick().await;
+                if let Err(e) = rep.heartbeat().await {
+                    let _ = hb_res_tx.send(e).await;
+                    break;
+                }
+            }
+        })
+    };
+
+    // Phase 1: connect (proves both SSH legs open)
+    if let Err(e) = rep.send(Some(State::Connect), None, None, None, None, Vec::new()).await {
+        heartbeat.abort();
+        return cleanup_on_conflict(&exec, &ctx, e).await;
+    }
+    if let Err(e) = exec.connect(&ctx).await {
+        heartbeat.abort();
+        return fail(&rep, &exec, &ctx, e).await;
+    }
+
+    // Phase 2: install the ephemeral key
+    if let Err(e) = rep.send(Some(State::Connect), None, None, None, None, Vec::new()).await {
+        heartbeat.abort();
+        return cleanup_on_conflict(&exec, &ctx, e).await;
+    }
+    if let Err(e) = exec.install_key(&ctx).await {
+        heartbeat.abort();
+        return fail(&rep, &exec, &ctx, e).await;
+    }
+
+    // Phases 3-4: transfer, then verify
+    if let Err(e) = rep.send(Some(State::Transfer), None, Some(0.0), None, None, Vec::new()).await {
+        heartbeat.abort();
+        return cleanup_on_conflict(&exec, &ctx, e).await;
+    }
+    let outcome = match transfer_and_verify(&exec, &ctx, &rep, &models, &verify_flags).await {
+        // Phase error: fail the task but let the report through
+        Err(e) => {
+            heartbeat.abort();
+            return fail(&rep, &exec, &ctx, e).await;
+        }
+        // Terminal outcome mirrors the old runner: a failed verify is
+        // Fail, otherwise a verified task is Pass, an all-unanchored
+        // task is NoAnchor, and the rest is Skip
+        Ok(failed) => {
+            if failed {
+                Outcome::Fail
+            } else if verify_flags.iter().any(|f| *f) {
+                Outcome::Pass
+            } else if !claimed.models.is_empty() && claimed.models.iter().all(|m| !m.anchored) {
+                Outcome::NoAnchor
+            } else {
+                Outcome::Skip
+            }
+        }
+    };
+
+    // Stop the heartbeat before cleanup: remove_key is short, and the
+    // terminal report right after carries the final state
+    heartbeat.abort();
+    drop(hb_res_tx);
+    // A heartbeat conflict means the dispatcher cancelled the task
+    if let Ok(e) = hb_res_rx.try_recv() {
+        return cleanup_on_conflict(&exec, &ctx, e).await;
+    }
+
+
+    // Phase 5: remove the ephemeral key, then report the terminal state
+    if let Err(e) = exec.remove_key(&ctx).await {
+        // Cleanup failure must not lose the task: log it and continue
+        let _ = rep
+            .send(None, None, None, None, None, vec![format!("remove_key failed: {e}")])
+            .await;
+    }
+    let res = rep
+        .send(Some(State::Done), Some(outcome), Some(1.0), None, None, Vec::new())
+        .await;
+    if let Err(e) = res {
+        // The dispatcher rejected the terminal report: make sure the key
+        // material is gone either way
+        let _ = exec.remove_key(&ctx).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Transfer every model, then verify the ones that asked for it. Returns
+/// the combined verify verdict (true = some model failed verification);
+/// a transport error short-circuits as Err.
+async fn transfer_and_verify(
+    exec: &Arc<dyn TaskExecutor>,
+    ctx: &ExecContext,
+    rep: &Arc<Reporter>,
+    models: &[ModelInfo],
+    verify_flags: &[bool],
+) -> Result<bool, String> {
+    let total = models.len().max(1) as f32;
+    for (idx, m) in models.iter().enumerate() {
+        let rep = rep.clone();
+        let idx_f = idx as f32;
+        let sink: ProgressSink = Box::new(move |percent, speed| {
+            // Blend per-model progress into overall task progress. The
+            // sink is sync, so the report future detaches; a conflict
+            // surfaces on the next awaited report (heartbeat or phase)
+            let overall = (idx_f + percent.clamp(0.0, 1.0)) / total;
+            let rep = rep.clone();
+            tokio::spawn(async move {
+                let _ = rep
+                    .send(Some(State::Transfer), None, Some(overall), Some(speed), None, Vec::new())
+                    .await;
+            });
+        });
+        exec.transfer(ctx, m, sink).await?;
+    }
+
+    // Verify phase
+    rep.send(Some(State::Verify), None, Some(1.0), None, None, Vec::new()).await?;
+    let mut any_failed = false;
+    for (m, want) in models.iter().zip(verify_flags.iter()) {
+        if !*want {
+            continue;
+        }
+        let report = exec.verify(ctx, m).await?;
+        let res = rep
+            .send(Some(State::Verify), None, Some(1.0), None, None, report.lines.clone())
+            .await;
+        res?;
+        if report.result == VerifyResult::Fail {
+            any_failed = true;
+        }
+    }
+    Ok(any_failed)
+}
+
+/// The dispatcher said 409: the task is stale or cancelled. Run key
+/// cleanup and surface the conflict.
+async fn cleanup_on_conflict(
+    exec: &Arc<dyn TaskExecutor>,
+    ctx: &ExecContext,
+    conflict: String,
+) -> Result<(), String> {
+    let _ = exec.remove_key(ctx).await;
+    Err(conflict)
+}
+
+/// A phase failed: clean the key up, then report Done(Fail) with the error
+/// in the logs so the dispatcher can decide to requeue (C10).
+async fn fail(
+    rep: &Arc<Reporter>,
+    exec: &Arc<dyn TaskExecutor>,
+    ctx: &ExecContext,
+    error: String,
+) -> Result<(), String> {
+    let _ = exec.remove_key(ctx).await;
+    rep.send(
+        Some(State::Done),
+        Some(Outcome::Fail),
+        None,
+        None,
+        None,
+        vec![error],
+    )
+    .await
+}
