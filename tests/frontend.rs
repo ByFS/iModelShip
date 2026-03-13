@@ -1,0 +1,98 @@
+//! Frontend + models surface tests. The catalog is agent-reported: tests
+//! seed it through the token-gated catalog endpoint.
+
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt;
+
+use ims::app;
+use ims::config::Config;
+use ims::queue::runner::Runner;
+use ims::state::AppState;
+use ims::store::db::Sqlite;
+
+fn test_state() -> AppState {
+    let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
+    let runner = Runner::new(db.clone(), 2, Config::default());
+    let cfg = Config {
+        agent_token: Some("t0".into()),
+        ..Config::default()
+    };
+    AppState::new(db, runner, cfg)
+}
+
+async fn report_catalog(app: &axum::Router) {
+    let cat = serde_json::json!({
+        "models": [
+            {"author": "Qwen", "name": "Qwen3-VL-2B-Instruct",
+             "size_bytes": 4000000000u64, "files": 12, "anchored": true},
+            {"author": "OpenBMB", "name": "MiniCPM5-1B",
+             "size_bytes": 1000000000u64, "files": 8, "anchored": false},
+        ],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/catalog")
+                .header("authorization", "Bearer t0")
+                .header("content-type", "application/json")
+                .body(Body::from(cat.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn root_serves_index_with_title() {
+    let app = app::router(test_state());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("<title>模型分发台</title>"), "title missing");
+}
+
+#[tokio::test]
+async fn list_models_returns_shape() {
+    let app = app::router(test_state());
+    report_catalog(&app).await;
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = v.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    let m = &arr[0];
+    assert!(m.get("author").is_some());
+    assert!(m.get("name").is_some());
+    assert!(m.get("size_bytes").is_some());
+    assert!(m.get("files").is_some());
+    assert!(m.get("anchored").is_some());
+    assert_eq!(m["author"], "Qwen");
+    assert_eq!(m["anchored"], true);
+    assert_eq!(arr[1]["anchored"], false);
+}
