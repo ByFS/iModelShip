@@ -1,0 +1,36 @@
+# CLI 使用
+
+iModelShip 有两个二进制, 都通过环境变量配置, 具体取值见 README 的「配置」章节
+
+## ims (调度器, 控制面)
+
+```sh
+ims serve [--port 8080]
+```
+
+- `--port`: HTTP 监听端口, 默认 `8080`
+- 其余配置全部走环境变量: `IMS_MODEL_ROOT` `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_DB_PATH` `IMS_MAX_RUNNING` `IMS_SECRET` `IMS_AGENT_TOKEN` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT`
+- 首次启动自动建库建表并写入默认管理员 `admin` / `admin` (Argon2id 哈希), 生产环境首次登录后立即改密
+- systemd: `deploy/ims.service` (含 StateDirectory=/var/lib/ims, 对应默认 `IMS_DB_PATH`)
+
+## ims-agent (传输代理, 数据面)
+
+```sh
+IMS_AGENT_TOKEN=<与调度器一致> ims-agent
+```
+
+- 无子命令, 全环境变量驱动, 启动即开始两个循环: 任务领取轮询 (默认 2s) 与模型目录采集上报 (默认 30s)
+- `IMS_AGENT_TOKEN` 唯一必填, 与调度器的 `IMS_AGENT_TOKEN` 不一致时 claim 收到 401, agent 会持续报错重试
+- 可选覆盖: `IMS_DISPATCHER_URL` (默认 `http://127.0.0.1:8080`) `IMS_MODEL_ROOT` `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_MAX_RUNNING` `IMS_LEASE_SECS` `IMS_HEARTBEAT_SECS` `IMS_RETRY_LIMIT` `IMS_POLL_INTERVAL_SECS`
+- systemd: `deploy/ims-agent.service`, 部署在源节点侧机器
+
+## 健康检查
+
+```sh
+curl http://<ims>:8080/healthz   # -> ok
+```
+
+## 版本与构建
+
+- `cargo build --release` 产出 `target/release/ims` 与 `target/release/ims-agent`
+- 内嵌 `icheck` 静态二进制默认不随仓库分发, 按 README「内嵌 iCheck 二进制」章节自行构建放入 `embedded/` 后重新编译
