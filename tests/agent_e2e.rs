@@ -300,6 +300,7 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
 
 fn agent_config(base: &str) -> Arc<AgentConfig> {
     Arc::new(AgentConfig {
+            agent_id: "net-a".to_string(),
         dispatcher_url: base.to_string(),
         token: "t0".into(),
         poll_interval: Duration::from_millis(10),
@@ -337,7 +338,7 @@ async fn queued_tasks_run_concurrently_up_to_max_running() {
     // Drive the tasks through the real run_agent loop (Semaphore gate),
     // then stop it once every task has been finished
     let cfg = agent_config(&base);
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let worker = tokio::spawn(run_agent(cfg, exec, client));
     let _ = wait_finished(&mut rx, id1).await;
     let _ = wait_finished(&mut rx, id2).await;
@@ -373,7 +374,7 @@ async fn verify_enabled_anchored_task_ends_pass() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -402,7 +403,7 @@ async fn no_anchor_task_ends_noanchor_without_verify() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -431,7 +432,7 @@ async fn wrong_password_task_ends_fail_without_password_in_logs() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -468,7 +469,7 @@ async fn verify_failure_ends_fail() {
         verify_err: None,
         verify_fail: true,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -496,7 +497,7 @@ async fn verify_disabled_anchored_task_ends_skip() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
