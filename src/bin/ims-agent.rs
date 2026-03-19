@@ -25,7 +25,7 @@ pub async fn run() -> anyhow::Result<()> {
             std::process::exit(1);
         }
     };
-    let client = match Client::new(&cfg.dispatcher_url, &cfg.token) {
+    let client = match Client::new(&cfg.dispatcher_url, &cfg.token, &cfg.agent_id) {
         Ok(c) => Arc::new(c),
         Err(e) => {
             eprintln!("ims-agent: invalid dispatcher url: {e}");

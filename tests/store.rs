@@ -193,3 +193,25 @@ fn migrate_preserves_existing_rows() {
     assert_eq!(tasks[0].agent_id, None);
     let _ = std::fs::remove_file(&path);
 }
+
+/// Agents auto-register on first contact; repeat contacts refresh
+/// last_seen but never rewrite registered_at
+#[test]
+fn agent_registration_upserts_last_seen() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    db.touch_agent("net-a", 1700000000).expect("first touch");
+    let agents = db.list_agents();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].agent_id, "net-a");
+    assert_eq!(agents[0].registered_at, 1700000000);
+    assert_eq!(agents[0].last_seen, 1700000000);
+
+    db.touch_agent("net-a", 1700000042).expect("second touch");
+    db.touch_agent("net-b", 1700000042).expect("other agent");
+    let agents = db.list_agents();
+    assert_eq!(agents.len(), 2, "second agent registers separately");
+    let a = agents.iter().find(|r| r.agent_id == "net-a").expect("net-a row");
+    assert_eq!(a.last_seen, 1700000042, "last_seen refreshes");
+    assert_eq!(a.registered_at, 1700000000, "registration time is immutable");
+}

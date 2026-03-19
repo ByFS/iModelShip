@@ -6,27 +6,21 @@
 
 ## 架构
 
-```text
-┌─────────────┐   REST + SSE   ┌──────────────────────────────┐
-│  浏览器 UI   │ ◄────────────► │  ims serve (axum)            │
-└─────────────┘                │  ├─ REST API / SSE 事件流      │
-                               │  ├─ 任务队列 (claim/report)    │
-                               │  ├─ SQLite 存储 (rusqlite)     │
-                               │  └─ 内嵌静态前端 (rust-embed)   │
-                               └──────┬───────────────▲─────────┘
-                                      │ claim (HTTP)  │ report/心跳
-                                      │ Bearer token  │ (409 = 取消/过期)
-                             ┌────────▼───────────────┴─────────┐
-                             │  ims-agent (源节点侧)             │
-                             │  ├─ 任务 worker: 五段执行          │
-                             │  ├─ catalog 循环: 模型枚举上报      │
-                             │  └─ 临时钥注入 / 清理              │
-                             └──────┬──────────────┬────────────┘
-                                    │ SSH (russh)  │ rsync 数据面
-                           ┌────────▼────┐   ┌──────▼──────┐
-                           │  源节点      │──►│  目标机器    │
-                           └─────────────┘   │ 校验 + 落盘   │
-                                             └─────────────┘
+```mermaid
+flowchart LR
+    UI[浏览器 UI] <-->|REST + SSE| IMS[ims 调度器<br>任务队列 + SQLite]
+    subgraph N1[网络 A]
+        AG1[ims-agent 1] -->|SSH 编排| SRC1[源节点 A]
+        AG1 -->|SSH 管理面<br>临时钥 + icheck| T1[目标机器 X]
+        SRC1 -->|rsync 数据面直达| T1
+    end
+    subgraph N2[网络 B]
+        AG2[ims-agent 2] -->|SSH 编排| SRC2[源节点 B]
+        AG2 -->|SSH 管理面<br>临时钥 + icheck| T2[目标机器 Y]
+        SRC2 -->|rsync 数据面直达| T2
+    end
+    IMS <-->|claim / report / 心跳<br>Bearer token| AG1
+    IMS <-->|claim / report / 心跳<br>Bearer token| AG2
 ```
 
 - 控制面: `ims` 只做任务编排与状态机(claim 领取 / report 应用 / 租约与重试), 不再执行任何传输
