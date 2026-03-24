@@ -210,6 +210,7 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tasks ADD COLUMN requested_agent TEXT",
         ];
         for stmt in lease_columns {
             // A duplicate column means the migration already ran; safe to skip.
@@ -308,11 +309,18 @@ impl Sqlite {
         Ok(())
     }
 
-    /// Insert a task and return its id.
-    pub fn insert_task(&mut self, ip: &str, user: &str) -> rusqlite::Result<i64> {
+    /// Insert a task and return its id. `requested_agent` routes the task
+    /// to one agent id; None means any agent may claim it.
+    pub fn insert_task(
+        &mut self,
+        ip: &str,
+        user: &str,
+        requested_agent: Option<&str>,
+    ) -> rusqlite::Result<i64> {
         self.conn.execute(
-            "INSERT INTO tasks (created_at, ip, user, state) VALUES (?1, ?2, ?3, 'queued')",
-            params![now(), ip, user],
+            "INSERT INTO tasks (created_at, ip, user, state, requested_agent)
+             VALUES (?1, ?2, ?3, 'queued', ?4)",
+            params![now(), ip, user, requested_agent],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -536,9 +544,10 @@ impl Sqlite {
     /// Atomically claim the oldest claimable task for an agent.
     ///
     /// Claimable = still open (queued or mid-flight) with no outstanding
-    /// lease row and attempts below the retry limit. The winner gets its
-    /// generation bumped (used by reports to reject stale attempts), plus
-    /// agent/assignment/lease stamps. Returns (task_id, new_generation).
+    /// lease row and attempts below the retry limit, and either unassigned
+    /// (requested_agent IS NULL) or routed to this caller. The winner gets
+    /// its generation bumped (used by reports to reject stale attempts),
+    /// plus agent/assignment/lease stamps. Returns (task_id, new_generation).
     pub fn claim_task(
         &mut self,
         agent_id: &str,
@@ -553,8 +562,9 @@ impl Sqlite {
                  WHERE state != 'done'
                    AND lease_expires_at IS NULL
                    AND attempts < ?1
+                   AND (requested_agent IS NULL OR requested_agent = ?2)
                  ORDER BY id LIMIT 1",
-                [max_attempts],
+                params![max_attempts, agent_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok()?;

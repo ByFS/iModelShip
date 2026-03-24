@@ -75,7 +75,8 @@ impl Runner {
     }
 
     /// Insert the task and its models, register its in-memory credential,
-    /// and return its id. The password is NOT persisted.
+    /// and return its id. The password is NOT persisted. `requested_agent`
+    /// routes the task to one agent; None lets any agent claim it.
     pub fn submit(
         &self,
         ip: &str,
@@ -83,9 +84,12 @@ impl Runner {
         pass: Option<String>,
         keyless: bool,
         models: Vec<TaskModel>,
+        requested_agent: Option<&str>,
     ) -> i64 {
         let mut db = self.db.lock().unwrap();
-        let id = db.insert_task(ip, user).expect("insert task");
+        let id = db
+            .insert_task(ip, user, requested_agent)
+            .expect("insert task");
         db.insert_models(id, &models).expect("insert models");
         drop(db);
         self.creds

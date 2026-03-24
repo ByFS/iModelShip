@@ -4,7 +4,7 @@ use ims::store::db::{Outcome, Sqlite, State, TaskModel};
 fn store_roundtrip_task_models_logs() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    let id = db.insert_task("10.0.0.5", "root").expect("insert task");
+    let id = db.insert_task("10.0.0.5", "root", None).expect("insert task");
 
     let models = vec![
         TaskModel {
@@ -79,8 +79,8 @@ fn source_credential_roundtrip_upserts() {
 fn claim_task_claims_oldest_and_stamps_lease() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    let first = db.insert_task("10.0.0.5", "root").expect("insert task");
-    let second = db.insert_task("10.0.0.6", "root").expect("insert task");
+    let first = db.insert_task("10.0.0.5", "root", None).expect("insert task");
+    let second = db.insert_task("10.0.0.6", "root", None).expect("insert task");
 
     let (got1, gen1) = db
         .claim_task("agent-a", 60, 3)
@@ -112,7 +112,7 @@ fn claim_task_claims_oldest_and_stamps_lease() {
 fn claim_task_skips_expired_lease_tasks_after_requeue() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    let id = db.insert_task("10.0.0.5", "root").expect("insert task");
+    let id = db.insert_task("10.0.0.5", "root", None).expect("insert task");
     let (claimed, _) = db.claim_task("agent-a", 60, 3).expect("first claim");
     assert_eq!(claimed, id);
 
@@ -214,4 +214,31 @@ fn agent_registration_upserts_last_seen() {
     let a = agents.iter().find(|r| r.agent_id == "net-a").expect("net-a row");
     assert_eq!(a.last_seen, 1700000042, "last_seen refreshes");
     assert_eq!(a.registered_at, 1700000000, "registration time is immutable");
+}
+
+/// A task with a requested_agent is only claimable by that agent; a NULL
+/// requested_agent stays claimable by anyone (single-agent compat)
+#[test]
+fn claim_routes_task_to_requested_agent() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    let t1 = db
+        .insert_task("10.0.0.5", "root", Some("net-a"))
+        .expect("insert routed task");
+    let t2 = db
+        .insert_task("10.0.0.6", "root", None)
+        .expect("insert open task");
+
+    // net-b skips the routed task and picks the open one (older id first
+    // would be t1, routing makes it invisible to net-b)
+    let (got, _) = db.claim_task("net-b", 60, 3).expect("net-b claims open task");
+    assert_eq!(got, t2, "routed task must be invisible to other agents");
+
+    // net-a claims its routed task
+    let (got, _) = db.claim_task("net-a", 60, 3).expect("net-a claims routed task");
+    assert_eq!(got, t1);
+
+    // Queue is now exhausted for everyone
+    assert!(db.claim_task("net-a", 60, 3).is_none());
+    assert!(db.claim_task("net-b", 60, 3).is_none());
 }
