@@ -101,6 +101,8 @@ pub struct Task {
     pub generation: i64,
     /// Highest applied report sequence (dedup cursor)
     pub report_seq: i64,
+    /// Agent id this task is routed to; None = any agent
+    pub requested_agent: Option<String>,
 }
 
 /// One model within a dispatch task.
@@ -679,10 +681,11 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         attempts: row.get("attempts")?,
         generation: row.get("generation")?,
         report_seq: row.get("report_seq")?,
+        requested_agent: row.get("requested_agent")?,
     })
 }
 
 /// Columns every task query selects (lease fields included)
 const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
 transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
-attempts, generation, report_seq";
+attempts, generation, report_seq, requested_agent";

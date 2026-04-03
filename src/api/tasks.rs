@@ -50,6 +50,7 @@ fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
         "started_at": t.started_at,
         "finished_at": t.finished_at,
         "models": models.iter().map(model_label).collect::<Vec<_>>(),
+        "agent": t.requested_agent,
     })
 }
 

@@ -433,3 +433,43 @@ async fn stale_duplicate_report_is_200_not_cancel() {
         "a duplicate report must ack 200, not read as cancelled"
     );
 }
+
+#[tokio::test]
+async fn task_rows_expose_routed_agent() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    let payload = serde_json::json!({
+        "ip": "10.0.0.5",
+        "user": "root",
+        "pass": "secret",
+        "agent": "net-a",
+        "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v[0]["agent"], "net-a", "routed task exposes its agent");
+}
