@@ -811,6 +811,10 @@
               <button class="btn-primary btn-sm" id="addUserBtn">添加</button>
             </div>
           </div>
+          <div class="card" style="margin-bottom:0;">
+            <h2>传输代理</h2>
+            <div id="agentList"></div>
+          </div>
         </div>
       </section>
 
@@ -1239,6 +1243,7 @@
   /* ================= 设置(管理员) ================= */
   function renderAdmin(){
     renderUserList();
+    renderAgentList();
     // 源连接: 从后端读取已保存的 host/user, 密码不回显
     api('/api/source-credential').then(function(sc){
       $('src-host').value = sc.host || '';
@@ -1248,6 +1253,42 @@
     }).catch(function(){
       $('src-host').value = ''; $('src-user').value = ''; $('src-pass').value = '';
       $('srcStatus').textContent = '尚未配置源连接, 填好账号密码后保存';
+    });
+  }
+  // Agent 注册表: 每个 agent 一行, 在线状态 + 模型数 + 源可达
+  function renderAgentList(){
+    var el = $('agentList');
+    if(!el){ return; }
+    api('/api/agents').then(function(list){
+      el.textContent = '';
+      if(!(list || []).length){
+        var p = document.createElement('div');
+        p.className = 'hint-block';
+        p.textContent = '暂无 agent 接入, 在源节点侧启动 ims-agent 后自动注册';
+        el.appendChild(p);
+        return;
+      }
+      list.forEach(function(a){
+        var row = document.createElement('div');
+        row.className = 'st-row';
+        var dot = document.createElement('span');
+        dot.className = 'dot ' + (a.online ? 'ok' : 'err');
+        var label = document.createElement('span');
+        label.className = 'st-label';
+        label.textContent = a.agent;
+        var val = document.createElement('span');
+        val.className = 'st-val';
+        val.textContent = (a.online ? '在线' : '离线') + ' · ' + (a.models||0) + ' 模型'
+          + (a.source_ok ? ' · 源可达' : ' · 源不可达');
+        row.appendChild(dot); row.appendChild(label); row.appendChild(val);
+        el.appendChild(row);
+      });
+    }).catch(function(){
+      el.textContent = '';
+      var p = document.createElement('div');
+      p.className = 'hint-block';
+      p.textContent = 'Agent 列表加载失败';
+      el.appendChild(p);
     });
   }
   function saveSource(){
