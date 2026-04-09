@@ -20,7 +20,7 @@ pub struct Session {
 }
 
 /// Extract the session cookie into a `Session`, or return a 401.
-pub(crate) fn session_from(jar: &PrivateCookieJar) -> Result<Session, StatusCode> {
+pub fn session_from(jar: &PrivateCookieJar) -> Result<Session, StatusCode> {
     let raw = jar.get("session").ok_or(StatusCode::UNAUTHORIZED)?;
     let v: Value = serde_json::from_str(raw.value()).map_err(|_| StatusCode::UNAUTHORIZED)?;
     let id = v.get("id").and_then(|x| x.as_i64()).ok_or(StatusCode::UNAUTHORIZED)?;
@@ -39,7 +39,7 @@ pub(crate) fn require_admin(s: &Session) -> Result<(), StatusCode> {
 
 /// Wrap a handler response so the (possibly mutated) cookie jar is committed
 /// to the response. Handlers return `(PrivateCookieJar, Response)`.
-fn commit(jar: PrivateCookieJar, resp: impl IntoResponse) -> Response {
+pub fn commit(jar: PrivateCookieJar, resp: impl IntoResponse) -> Response {
     (jar, resp).into_response()
 }
 
