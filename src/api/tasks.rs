@@ -20,6 +20,10 @@ pub struct CreateTask {
     pub keyless: bool,
     #[serde(default)]
     pub verify_map: std::collections::HashMap<String, bool>,
+    /// Route the task to this agent id (`x-ims-agent-id` of the target
+    /// network's agent); None/empty -> any agent may claim it
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +50,7 @@ fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
         "started_at": t.started_at,
         "finished_at": t.finished_at,
         "models": models.iter().map(model_label).collect::<Vec<_>>(),
+        "agent": t.requested_agent,
     })
 }
 
@@ -87,8 +92,7 @@ pub async fn create_task(
     let catalog: std::collections::HashMap<String, crate::state::ModelInfo> = {
         let cache = st.catalog.lock().unwrap();
         cache
-            .models
-            .clone()
+            .merged()
             .into_iter()
             .map(|m| (format!("{}/{}", m.author, m.name), m))
             .collect()
@@ -112,7 +116,10 @@ pub async fn create_task(
         })
         .collect();
 
-    let id = st.runner.submit(&body.ip, &body.user, body.pass, body.keyless, models);
+    let requested = body.agent.as_deref().filter(|a| !a.is_empty());
+    let id = st
+        .runner
+        .submit(&body.ip, &body.user, body.pass, body.keyless, models, requested);
     Json(json!({"id": id}))
 }
 

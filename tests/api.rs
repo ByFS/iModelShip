@@ -123,6 +123,7 @@ async fn create_and_get_task_roundtrip() {
 
 fn agent_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
+    db.lock().unwrap().seed_admin().expect("seed admin");
     let runner = Runner::new(db.clone(), 2, Config::default());
     let cfg = Config {
         agent_token: Some("t0".into()),
@@ -432,4 +433,112 @@ async fn stale_duplicate_report_is_200_not_cancel() {
         StatusCode::OK,
         "a duplicate report must ack 200, not read as cancelled"
     );
+}
+
+#[tokio::test]
+async fn task_rows_expose_routed_agent() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    let payload = serde_json::json!({
+        "ip": "10.0.0.5",
+        "user": "root",
+        "pass": "secret",
+        "agent": "net-a",
+        "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v[0]["agent"], "net-a", "routed task exposes its agent");
+}
+
+#[tokio::test]
+async fn agents_endpoint_reports_registration_and_online() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // Two claims under one agent id register it (and bump last_seen)
+    for _ in 0..2 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/agent/claim")
+                    .header("authorization", "Bearer t0")
+                    .header("x-ims-agent-id", "net-a")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    }
+
+    // Log in to reach the session-guarded endpoint
+    let login = serde_json::json!({"name": "admin", "pass": "admin"});
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header("content-type", "application/json")
+                .body(Body::from(login.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie = resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie");
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agents")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = v.as_array().expect("agents list");
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["agent"], "net-a");
+    assert_eq!(arr[0]["online"], true, "just-touched agent is online");
+    assert_eq!(arr[0]["models"], 0, "no catalog reported yet");
+    assert!(arr[0]["registered_at"].is_i64());
+    assert!(arr[0]["last_seen"].is_i64());
 }

@@ -18,6 +18,7 @@ use crate::state::AppState;
 /// No task -> 204.
 pub async fn claim(State(st): State<AppState>, headers: HeaderMap) -> Response {
     let agent_id = agent_id(&headers);
+    touch_agent(&st.db, &agent_id);
     let Some((task, models)) = st.runner.claim(&agent_id) else {
         return StatusCode::NO_CONTENT.into_response();
     };
@@ -45,6 +46,7 @@ pub async fn claim(State(st): State<AppState>, headers: HeaderMap) -> Response {
         "source_pass": cfg.source_pass,
         "model_root": cfg.model_root,
         "target_root": cfg.target_root,
+        "agent": task.requested_agent,
     }))
     .into_response()
 }
@@ -58,8 +60,10 @@ pub async fn claim(State(st): State<AppState>, headers: HeaderMap) -> Response {
 pub async fn report(
     State(st): State<AppState>,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Json(rep): Json<Report>,
 ) -> StatusCode {
+    touch_agent(&st.db, &agent_id(&headers));
     let tx = st.runner.event_sender();
     let ack = apply_report(&st.db, &tx, id, rep, st.cfg.lease_secs, st.cfg.retry_limit);
     match ack {
@@ -91,17 +95,42 @@ pub struct CatalogIn {
     pub source_ok: bool,
 }
 
-pub async fn catalog(State(st): State<AppState>, Json(body): Json<CatalogIn>) -> StatusCode {
+pub async fn catalog(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CatalogIn>,
+) -> StatusCode {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    let agent_id = agent_id(&headers);
+    touch_agent(&st.db, &agent_id);
     let mut cache = st.catalog.lock().unwrap();
-    cache.models = body.models;
-    cache.source_ok = body.source_ok;
-    cache.updated_at = now;
+    let insert_seq = cache.next_insert_seq();
+    cache.entries.insert(
+        agent_id,
+        crate::state::CatalogEntry {
+            models: body.models,
+            source_ok: body.source_ok,
+            updated_at: now,
+            insert_seq,
+        },
+    );
     StatusCode::OK
 }
+/// Register/refresh the calling agent's row. First contact inserts
+/// (registered_at = now); later contacts only bump last_seen.
+fn touch_agent(db: &std::sync::Arc<std::sync::Mutex<crate::store::db::Sqlite>>, agent_id: &str) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if let Ok(mut db) = db.lock() {
+        let _ = db.touch_agent(agent_id, ts);
+    }
+}
+
 
 
 /// Agent identity for claim bookkeeping: the token's trailing segment, or

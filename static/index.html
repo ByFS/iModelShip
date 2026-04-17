@@ -724,6 +724,10 @@
                 <label class="field-label">目标机 IP</label>
                 <input id="ip" type="text" placeholder="192.0.2.161">
               </div>
+              <div class="field">
+                <label class="field-label">执行代理 (agent)</label>
+                <select id="agentSel"><option value="">任意 (自动分配)</option></select>
+              </div>
               <div class="keyless-row">
                 <span class="sw-label">免密登录</span>
                 <label class="sw">
@@ -806,6 +810,10 @@
               </div>
               <button class="btn-primary btn-sm" id="addUserBtn">添加</button>
             </div>
+          </div>
+          <div class="card" style="margin-bottom:0;">
+            <h2>传输代理</h2>
+            <div id="agentList"></div>
           </div>
         </div>
       </section>
@@ -1051,6 +1059,7 @@
   }
   function submit(){
     var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
+    var agentVal = $('agentSel') ? ($('agentSel').value || '') : '';
     var payload = {
       models: sel.map(function(m){ return {author: m.author, name: m.name}; }),
       ip: $('ip').value.trim(),
@@ -1059,6 +1068,7 @@
       keyless: !!$('keyless').checked,
       verify_map: verifyMap
     };
+    if(agentVal){ payload.agent = agentVal; }
     api('/api/tasks', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(payload) })
       .then(function(r){
         selected = {}; verifyMap = {};
@@ -1081,6 +1091,25 @@
     if(r === 'fail') return '<span class="badge err">校验失败</span>';
     if(r === 'noanchor') return '<span class="badge warn">未校验</span>';
     return '<span class="badge warn">未校验</span>';
+  }
+
+  /* ================= Agent 选择 ================= */
+  function loadAgents(){
+    // Best-effort: before /api/agents ships (or on older dispatchers)
+    // the selector just keeps its "any agent" default
+    return api('/api/agents').then(function(list){
+      var sel = $('agentSel');
+      if(!sel){ return; }
+      var keep = sel.value;
+      while(sel.options.length > 1){ sel.remove(1); }
+      (list || []).forEach(function(a){
+        var o = document.createElement('option');
+        o.value = a.agent;
+        o.textContent = a.agent + (a.online ? '' : ' (离线)');
+        sel.appendChild(o);
+      });
+      sel.value = keep;
+    }).catch(function(){ /* selector stays with the default */ });
   }
   function dotClass(t){
     var s = t.state, r = t.result;
@@ -1214,6 +1243,7 @@
   /* ================= 设置(管理员) ================= */
   function renderAdmin(){
     renderUserList();
+    renderAgentList();
     // 源连接: 从后端读取已保存的 host/user, 密码不回显
     api('/api/source-credential').then(function(sc){
       $('src-host').value = sc.host || '';
@@ -1223,6 +1253,42 @@
     }).catch(function(){
       $('src-host').value = ''; $('src-user').value = ''; $('src-pass').value = '';
       $('srcStatus').textContent = '尚未配置源连接, 填好账号密码后保存';
+    });
+  }
+  // Agent 注册表: 每个 agent 一行, 在线状态 + 模型数 + 源可达
+  function renderAgentList(){
+    var el = $('agentList');
+    if(!el){ return; }
+    api('/api/agents').then(function(list){
+      el.textContent = '';
+      if(!(list || []).length){
+        var p = document.createElement('div');
+        p.className = 'hint-block';
+        p.textContent = '暂无 agent 接入, 在源节点侧启动 ims-agent 后自动注册';
+        el.appendChild(p);
+        return;
+      }
+      list.forEach(function(a){
+        var row = document.createElement('div');
+        row.className = 'st-row';
+        var dot = document.createElement('span');
+        dot.className = 'dot ' + (a.online ? 'ok' : 'err');
+        var label = document.createElement('span');
+        label.className = 'st-label';
+        label.textContent = a.agent;
+        var val = document.createElement('span');
+        val.className = 'st-val';
+        val.textContent = (a.online ? '在线' : '离线') + ' · ' + (a.models||0) + ' 模型'
+          + (a.source_ok ? ' · 源可达' : ' · 源不可达');
+        row.appendChild(dot); row.appendChild(label); row.appendChild(val);
+        el.appendChild(row);
+      });
+    }).catch(function(){
+      el.textContent = '';
+      var p = document.createElement('div');
+      p.className = 'hint-block';
+      p.textContent = 'Agent 列表加载失败';
+      el.appendChild(p);
     });
   }
   function saveSource(){
@@ -1394,6 +1460,7 @@
       currentUser = u;
       showApp();
       loadModels().then(function(){ loadTasks(); });
+      loadAgents();
       connectSSE();
       goTo('dashboard');
       refreshStatus();

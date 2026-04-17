@@ -5,7 +5,7 @@ use axum::middleware;
 use axum::routing::{delete, get, post};
 use axum::Router;
 
-use crate::api::{agent_api, auth, events, models, source, status, tasks};
+use crate::api::{agent_api, agents, auth, events, models, source, status, tasks};
 use crate::state::AppState;
 
 /// Build the axum router for the ims service.
@@ -31,6 +31,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/users/{id}", delete(auth::delete_user))
         .route("/api/users/{id}/role", post(auth::change_role))
         .route("/api/models", get(models::list_models))
+        .route("/api/agents", get(agents::list_agents))
         .route("/api/status", get(status::status))
         .route(
             "/api/source-credential",

@@ -164,7 +164,7 @@ fn db() -> Arc<Mutex<Sqlite>> {
 }
 
 fn submit(runner: &Runner, ip: &str, models: Vec<TaskModel>) -> i64 {
-    runner.submit(ip, "root", Some("S3cret-Passw0rd".to_string()), false, models)
+    runner.submit(ip, "root", Some("S3cret-Passw0rd".to_string()), false, models, None)
 }
 
 fn anchored_model(author: &str, name: &str, verify: bool) -> TaskModel {
@@ -219,8 +219,13 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
     let app = Router::new()
         .route(
             "/api/agent/claim",
-            post(|State(st): State<St>| async move {
-                match st.runner.claim("agent-e2e") {
+            post(|State(st): State<St>, headers: axum::http::HeaderMap| async move {
+                let agent = headers
+                    .get("x-ims-agent-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("agent-e2e")
+                    .to_string();
+                match st.runner.claim(&agent) {
                     Some((task, models)) => {
                         let (pass, keyless) = st
                             .runner
@@ -300,6 +305,7 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
 
 fn agent_config(base: &str) -> Arc<AgentConfig> {
     Arc::new(AgentConfig {
+            agent_id: "net-a".to_string(),
         dispatcher_url: base.to_string(),
         token: "t0".into(),
         poll_interval: Duration::from_millis(10),
@@ -337,7 +343,7 @@ async fn queued_tasks_run_concurrently_up_to_max_running() {
     // Drive the tasks through the real run_agent loop (Semaphore gate),
     // then stop it once every task has been finished
     let cfg = agent_config(&base);
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let worker = tokio::spawn(run_agent(cfg, exec, client));
     let _ = wait_finished(&mut rx, id1).await;
     let _ = wait_finished(&mut rx, id2).await;
@@ -373,7 +379,7 @@ async fn verify_enabled_anchored_task_ends_pass() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -402,7 +408,7 @@ async fn no_anchor_task_ends_noanchor_without_verify() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -431,7 +437,7 @@ async fn wrong_password_task_ends_fail_without_password_in_logs() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -468,7 +474,7 @@ async fn verify_failure_ends_fail() {
         verify_err: None,
         verify_fail: true,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -496,7 +502,7 @@ async fn verify_disabled_anchored_task_ends_skip() {
         verify_err: None,
         verify_fail: false,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let claimed = client.claim().await.unwrap().unwrap();
     execute_task(agent_config(&base), exec, client, claimed)
         .await
@@ -506,4 +512,78 @@ async fn verify_disabled_anchored_task_ends_skip() {
     assert_eq!(outcome, Outcome::Skip);
     let g = db.lock().unwrap();
     assert_eq!(g.get_task(id).unwrap().state, TaskState::Done);
+}
+
+/// Two agents on segmented networks: each claim loop only sees tasks routed
+/// to its own agent id; a task with no routing goes to whoever asks first
+#[tokio::test]
+async fn two_agents_route_tasks_to_their_network() {
+    let db = db();
+    let runner = Runner::new(db.clone(), 2, Config::default());
+    let mut rx = runner.subscribe();
+    let base = dispatcher_app(db.clone(), runner.clone()).await;
+
+    // net-a's task, net-b's task, and one open task
+    let a_task = runner.submit(
+        "192.0.2.171",
+        "root",
+        Some("S3cret-Passw0rd".into()),
+        false,
+        vec![anchored_model("Qwen", "A", false)],
+        Some("net-a"),
+    );
+    let b_task = runner.submit(
+        "192.0.2.172",
+        "root",
+        Some("S3cret-Passw0rd".into()),
+        false,
+        vec![anchored_model("Qwen", "B", false)],
+        Some("net-b"),
+    );
+
+    // net-b claims first: it must NOT pick up net-a's task even though that
+    // task is older (lower id)
+    let client_b = Arc::new(Client::new(&base, "t0", "net-b").unwrap());
+    let claimed_b = client_b.claim().await.unwrap().expect("net-b gets its own task");
+    assert_eq!(claimed_b.id, b_task, "routed task invisible to other agents");
+
+    // net-a gets its own task next
+    let client_a = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    let claimed_a = client_a.claim().await.unwrap().expect("net-a gets its own task");
+    assert_eq!(claimed_a.id, a_task);
+
+    // Run both tasks through the real execute_task path
+    let exec = Arc::new(FakeExec {
+        connect_err: None,
+        verify_err: None,
+        verify_fail: false,
+    });
+    let cfg = agent_config(&base);
+    let h1 = tokio::spawn(execute_task(
+        cfg.clone(),
+        exec.clone(),
+        client_a.clone(),
+        claimed_a,
+    ));
+    let h2 = tokio::spawn(execute_task(cfg, exec, client_b.clone(), claimed_b));
+    let _ = h1.await.unwrap();
+    let _ = h2.await.unwrap();
+
+    let ra = wait_finished(&mut rx, a_task).await;
+    let rb = wait_finished(&mut rx, b_task).await;
+    assert_eq!(ra, Outcome::Skip);
+    assert_eq!(rb, Outcome::Skip);
+
+    // Both attempts stamped their own agent id on the task rows; drop the
+    // guard before the claim calls or the dispatcher handler deadlocks on
+    // the same mutex
+    {
+        let g = db.lock().unwrap();
+        assert_eq!(g.get_task(a_task).unwrap().agent_id.as_deref(), Some("net-a"));
+        assert_eq!(g.get_task(b_task).unwrap().agent_id.as_deref(), Some("net-b"));
+    }
+
+    // Neither agent can claim anything now: queue drained for both
+    assert!(client_a.claim().await.unwrap().is_none());
+    assert!(client_b.claim().await.unwrap().is_none());
 }

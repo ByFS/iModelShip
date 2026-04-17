@@ -101,6 +101,8 @@ pub struct Task {
     pub generation: i64,
     /// Highest applied report sequence (dedup cursor)
     pub report_seq: i64,
+    /// Agent id this task is routed to; None = any agent
+    pub requested_agent: Option<String>,
 }
 
 /// One model within a dispatch task.
@@ -132,6 +134,14 @@ fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// One registered transfer agent as stored in the agents table
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRow {
+    pub agent_id: String,
+    pub registered_at: i64,
+    pub last_seen: i64,
 }
 
 impl Sqlite {
@@ -184,6 +194,11 @@ impl Sqlite {
                 name TEXT NOT NULL UNIQUE,
                 role TEXT NOT NULL DEFAULT 'user',
                 pass_hash TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agents (
+                agent_id TEXT PRIMARY KEY,
+                registered_at INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL
             );",
         )?;
 
@@ -197,6 +212,7 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tasks ADD COLUMN requested_agent TEXT",
         ];
         for stmt in lease_columns {
             // A duplicate column means the migration already ran; safe to skip.
@@ -295,11 +311,18 @@ impl Sqlite {
         Ok(())
     }
 
-    /// Insert a task and return its id.
-    pub fn insert_task(&mut self, ip: &str, user: &str) -> rusqlite::Result<i64> {
+    /// Insert a task and return its id. `requested_agent` routes the task
+    /// to one agent id; None means any agent may claim it.
+    pub fn insert_task(
+        &mut self,
+        ip: &str,
+        user: &str,
+        requested_agent: Option<&str>,
+    ) -> rusqlite::Result<i64> {
         self.conn.execute(
-            "INSERT INTO tasks (created_at, ip, user, state) VALUES (?1, ?2, ?3, 'queued')",
-            params![now(), ip, user],
+            "INSERT INTO tasks (created_at, ip, user, state, requested_agent)
+             VALUES (?1, ?2, ?3, 'queued', ?4)",
+            params![now(), ip, user, requested_agent],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -523,9 +546,10 @@ impl Sqlite {
     /// Atomically claim the oldest claimable task for an agent.
     ///
     /// Claimable = still open (queued or mid-flight) with no outstanding
-    /// lease row and attempts below the retry limit. The winner gets its
-    /// generation bumped (used by reports to reject stale attempts), plus
-    /// agent/assignment/lease stamps. Returns (task_id, new_generation).
+    /// lease row and attempts below the retry limit, and either unassigned
+    /// (requested_agent IS NULL) or routed to this caller. The winner gets
+    /// its generation bumped (used by reports to reject stale attempts),
+    /// plus agent/assignment/lease stamps. Returns (task_id, new_generation).
     pub fn claim_task(
         &mut self,
         agent_id: &str,
@@ -540,8 +564,9 @@ impl Sqlite {
                  WHERE state != 'done'
                    AND lease_expires_at IS NULL
                    AND attempts < ?1
+                   AND (requested_agent IS NULL OR requested_agent = ?2)
                  ORDER BY id LIMIT 1",
-                [max_attempts],
+                params![max_attempts, agent_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok()?;
@@ -601,6 +626,38 @@ impl Sqlite {
         )?;
         Ok(())
     }
+
+    /// Auto-register an agent on first contact and refresh its last_seen
+    /// on every later touch. registered_at is set only on INSERT.
+    pub fn touch_agent(&mut self, agent_id: &str, ts: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO agents (agent_id, registered_at, last_seen)
+             VALUES (?1, ?2, ?2)
+             ON CONFLICT(agent_id) DO UPDATE SET last_seen = ?2",
+            params![agent_id, ts],
+        )?;
+        Ok(())
+    }
+
+    /// All registered agents ordered by agent_id
+    pub fn list_agents(&self) -> Vec<AgentRow> {
+        let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT agent_id, registered_at, last_seen FROM agents ORDER BY agent_id")
+        else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map([], |r| {
+            Ok(AgentRow {
+                agent_id: r.get(0)?,
+                registered_at: r.get(1)?,
+                last_seen: r.get(2)?,
+            })
+        }) else {
+            return Vec::new();
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
 }
 
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
@@ -624,10 +681,11 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         attempts: row.get("attempts")?,
         generation: row.get("generation")?,
         report_seq: row.get("report_seq")?,
+        requested_agent: row.get("requested_agent")?,
     })
 }
 
 /// Columns every task query selects (lease fields included)
 const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
 transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
-attempts, generation, report_seq";
+attempts, generation, report_seq, requested_agent";
