@@ -242,3 +242,46 @@ fn claim_routes_task_to_requested_agent() {
     assert!(db.claim_task("net-a", 60, 3).is_none());
     assert!(db.claim_task("net-b", 60, 3).is_none());
 }
+
+/// Agent tokens: insert, find active, revoke, list — hashes only, the
+/// plaintext never touches the store
+#[test]
+fn agent_token_lifecycle() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    let row1 = db
+        .insert_agent_token("net-a", "hash-aaa", 1700000000)
+        .expect("insert token 1");
+    let row2 = db
+        .insert_agent_token("net-b", "hash-bbb", 1700000042)
+        .expect("insert token 2");
+
+    // Active lookup hits and carries the bound agent id
+    let found = db.find_active_token("hash-aaa").expect("active token found");
+    assert_eq!(found.row_id, row1);
+    assert_eq!(found.agent_id, "net-a");
+    assert_eq!(found.revoked_at, None);
+    assert_eq!(db.count_active_agent_tokens(), 2);
+
+    // Unknown hash finds nothing
+    assert!(db.find_active_token("hash-zzz").is_none());
+
+    // Revoke kills exactly the one row, immediately visible to lookups
+    assert!(db.revoke_agent_token(row1).expect("revoke"));
+    assert!(db.find_active_token("hash-aaa").is_none());
+    assert_eq!(db.count_active_agent_tokens(), 1);
+    assert!(db.find_active_token("hash-bbb").is_some());
+
+    // List returns everything newest-first, revoked rows marked
+    let all = db.list_agent_tokens();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].row_id, row2, "newest first");
+    assert_eq!(all[0].revoked_at, None);
+    assert!(all[1].revoked_at.is_some(), "revoked row carries its timestamp");
+
+    // Revoking an unknown id reports no-op instead of an error
+    assert!(!db.revoke_agent_token(9999).expect("revoke unknown"));
+
+    // A duplicate hash is rejected by the unique constraint
+    assert!(db.insert_agent_token("net-c", "hash-bbb", 1700000050).is_err());
+}

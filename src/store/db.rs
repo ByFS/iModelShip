@@ -144,6 +144,18 @@ pub struct AgentRow {
     pub last_seen: i64,
 }
 
+
+/// One agent credential row. Only the SHA-256 hex of the token is
+/// stored; the plaintext exists solely in the create response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentTokenRow {
+    pub row_id: i64,
+    pub agent_id: String,
+    pub token_hash: String,
+    pub created_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
 impl Sqlite {
     /// Open (creating if needed) the database and ensure the schema exists.
     pub fn open(path: &str) -> rusqlite::Result<Self> {
@@ -199,6 +211,13 @@ impl Sqlite {
                 agent_id TEXT PRIMARY KEY,
                 registered_at INTEGER NOT NULL,
                 last_seen INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                created_at INTEGER NOT NULL,
+                revoked_at INTEGER
             );",
         )?;
 
@@ -657,6 +676,81 @@ impl Sqlite {
             return Vec::new();
         };
         rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Store a new agent credential by its SHA-256 hex. The unique
+    /// constraint on token_hash rejects duplicates.
+    pub fn insert_agent_token(&mut self, agent_id: &str, token_hash: &str, ts: i64) -> rusqlite::Result<i64> {
+        self.conn.execute(
+            "INSERT INTO agent_tokens (agent_id, token_hash, created_at)
+             VALUES (?1, ?2, ?3)",
+            params![agent_id, token_hash, ts],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// The active (not revoked) credential row for a token hash, if any
+    pub fn find_active_token(&self, token_hash: &str) -> Option<AgentTokenRow> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT id, agent_id, token_hash, created_at, revoked_at
+             FROM agent_tokens WHERE token_hash = ?1 AND revoked_at IS NULL",
+        ) else {
+            return None;
+        };
+        let Ok(mut rows) = stmt.query(params![token_hash]) else {
+            return None;
+        };
+        rows.next().ok().flatten().map(|r| AgentTokenRow {
+            row_id: r.get(0).expect("id"),
+            agent_id: r.get(1).expect("agent_id"),
+            token_hash: r.get(2).expect("token_hash"),
+            created_at: r.get(3).expect("created_at"),
+            revoked_at: r.get(4).expect("revoked_at"),
+        })
+    }
+
+    /// Mark a credential revoked; false when the id does not exist
+    pub fn revoke_agent_token(&mut self, row_id: i64) -> rusqlite::Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE agent_tokens SET revoked_at = ?1
+             WHERE id = ?2 AND revoked_at IS NULL",
+            params![now(), row_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Every credential row, newest first, revoked rows included
+    pub fn list_agent_tokens(&self) -> Vec<AgentTokenRow> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT id, agent_id, token_hash, created_at, revoked_at
+             FROM agent_tokens ORDER BY created_at DESC, id DESC",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map([], |r| {
+            Ok(AgentTokenRow {
+                row_id: r.get(0)?,
+                agent_id: r.get(1)?,
+                token_hash: r.get(2)?,
+                created_at: r.get(3)?,
+                revoked_at: r.get(4)?,
+            })
+        }) else {
+            return Vec::new();
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// How many active credentials exist — zero gates the legacy
+    /// global-token fallback in the auth middleware
+    pub fn count_active_agent_tokens(&self) -> i64 {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM agent_tokens WHERE revoked_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0)
     }
 }
 
