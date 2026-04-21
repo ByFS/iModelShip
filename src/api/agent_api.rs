@@ -16,8 +16,11 @@ use crate::state::AppState;
 /// token, model list, target address and the in-memory password, plus the
 /// dispatcher config the agent needs to drive source->target transfer.
 /// No task -> 204.
-pub async fn claim(State(st): State<AppState>, headers: HeaderMap) -> Response {
-    let agent_id = agent_id(&headers);
+pub async fn claim(
+    State(st): State<AppState>,
+    axum::Extension(identity): axum::Extension<crate::state::AgentIdentity>,
+) -> Response {
+    let agent_id = identity.0;
     touch_agent(&st.db, &agent_id);
     let Some((task, models)) = st.runner.claim(&agent_id) else {
         return StatusCode::NO_CONTENT.into_response();
@@ -60,10 +63,11 @@ pub async fn claim(State(st): State<AppState>, headers: HeaderMap) -> Response {
 pub async fn report(
     State(st): State<AppState>,
     Path(id): Path<i64>,
-    headers: HeaderMap,
+    axum::Extension(identity): axum::Extension<crate::state::AgentIdentity>,
     Json(rep): Json<Report>,
 ) -> StatusCode {
-    touch_agent(&st.db, &agent_id(&headers));
+    let agent_id = identity.0;
+    touch_agent(&st.db, &agent_id);
     let tx = st.runner.event_sender();
     let ack = apply_report(&st.db, &tx, id, rep, st.cfg.lease_secs, st.cfg.retry_limit);
     match ack {
@@ -97,14 +101,14 @@ pub struct CatalogIn {
 
 pub async fn catalog(
     State(st): State<AppState>,
-    headers: HeaderMap,
+    axum::Extension(identity): axum::Extension<crate::state::AgentIdentity>,
     Json(body): Json<CatalogIn>,
 ) -> StatusCode {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let agent_id = agent_id(&headers);
+    let agent_id = identity.0;
     touch_agent(&st.db, &agent_id);
     let mut cache = st.catalog.lock().unwrap();
     let insert_seq = cache.next_insert_seq();
@@ -133,39 +137,81 @@ fn touch_agent(db: &std::sync::Arc<std::sync::Mutex<crate::store::db::Sqlite>>, 
 
 
 
-/// Agent identity for claim bookkeeping: the token's trailing segment, or
-/// "agent". Agents claim with the same token; distinct ids are not required
-/// by the state machine, only for log forensics.
-fn agent_id(headers: &HeaderMap) -> String {
-    headers
-        .get("x-ims-agent-id")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| "agent".to_string())
-}
-
-/// Bearer-token middleware for every `/api/agent/*` route: compares
-/// `Authorization: Bearer <t>` against `IMS_AGENT_TOKEN`. No configured
-/// token -> 401 for all agents (endpoints disabled).
+/// Bearer-token middleware for every `/api/agent/*` route.
+///
+/// Two auth paths, in order:
+/// 1. Credential registry: SHA-256 the presented token, check the
+///    in-memory cache, fall back to the store; a hit injects the
+///    agent id the token row is bound to. The self-reported
+///    `x-ims-agent-id` header is display-only and never trusted.
+/// 2. Legacy fallback, only while the registry holds NO active
+///    credentials: compare against the global `IMS_AGENT_TOKEN`
+///    constant-time. The moment real credentials exist, the shared
+///    secret stops working.
+///
+/// No match on either path -> 401.
 pub async fn require_agent_token(
     State(st): State<AppState>,
     headers: HeaderMap,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let presented = headers
+    let Some(presented) = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|s| s.to_string());
-    let ok = match (&st.cfg.agent_token, &presented) {
-        (Some(want), Some(got)) => constant_time_eq(want.as_bytes(), got.as_bytes()),
-        _ => false,
-    };
-    if !ok {
+        .map(|s| s.to_string())
+    else {
         return StatusCode::UNAUTHORIZED.into_response();
+    };
+
+    // Path 1: registry (hash lookup, never the plaintext)
+    let hash = {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(presented.as_bytes());
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let cached = st.token_cache.lock().unwrap().get(&hash).cloned();
+    if let Some((_, agent_id)) = cached {
+        let mut req = req;
+        req.extensions_mut().insert(crate::state::AgentIdentity(agent_id));
+        return next.run(req).await;
     }
-    next.run(req).await
+    let registry_row = {
+        let db = st.db.lock().unwrap();
+        db.find_active_token(&hash)
+    };
+    if let Some(row) = registry_row {
+        st.token_cache
+            .lock()
+            .unwrap()
+            .insert(hash, (row.row_id, row.agent_id.clone()));
+        let mut req = req;
+        req.extensions_mut().insert(crate::state::AgentIdentity(row.agent_id));
+        return next.run(req).await;
+    }
+
+    // Path 2: legacy global token, only when no registry credential is live
+    let registry_empty = { st.db.lock().unwrap().count_active_agent_tokens() } == 0;
+    if registry_empty {
+        if let Some(want) = &st.cfg.agent_token {
+            if constant_time_eq(want.as_bytes(), presented.as_bytes()) {
+                let self_reported = req
+                    .headers()
+                    .get("x-ims-agent-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("default")
+                    .to_string();
+                let mut req = req;
+                req.extensions_mut()
+                    .insert(crate::state::AgentIdentity(self_reported));
+                return next.run(req).await;
+            }
+        }
+    }
+
+    StatusCode::UNAUTHORIZED.into_response()
 }
 
 /// Length-independent comparison to avoid a trivial timing oracle

@@ -92,6 +92,12 @@ impl CatalogCache {
 }
 
 
+/// The authenticated agent identity for one request, injected by the
+/// agent-token middleware. Handlers trust this, never the self-reported
+/// `x-ims-agent-id` header.
+#[derive(Debug, Clone)]
+pub struct AgentIdentity(pub String);
+
 /// State shared by every axum handler, cloned cheaply by the router.
 pub struct AppState {
     pub db: Arc<Mutex<Sqlite>>,
@@ -100,8 +106,12 @@ pub struct AppState {
     /// Seed receiver kept alive so the broadcast channel never loses its
     /// last subscriber. Handlers call `rx.resubscribe()` for a fresh stream.
     pub rx: broadcast::Receiver<Event>,
-    /// Last catalog reported by an agent; empty until then.
+    /// Per-agent model catalogs keyed by agent id
     pub catalog: Arc<Mutex<CatalogCache>>,
+    /// Auth cache for registry credentials: token sha256 hex ->
+    /// (token row id, bound agent id). The revoke endpoint evicts its own
+    /// entry so revocation is immediate even after a cache hit.
+    pub token_cache: Arc<Mutex<std::collections::HashMap<String, (i64, String)>>>,
     /// Key used to sign the session cookie.
     pub cookie_key: Key,
 }
@@ -115,10 +125,12 @@ impl AppState {
             cfg,
             rx,
             catalog: Arc::new(Mutex::new(CatalogCache::default())),
+            token_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
             cookie_key: Key::generate(),
         }
     }
 }
+
 
 impl Clone for AppState {
     fn clone(&self) -> Self {
@@ -128,6 +140,7 @@ impl Clone for AppState {
             cfg: self.cfg.clone(),
             rx: self.rx.resubscribe(),
             catalog: self.catalog.clone(),
+            token_cache: self.token_cache.clone(),
             cookie_key: self.cookie_key.clone(),
         }
     }
