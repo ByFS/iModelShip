@@ -812,10 +812,21 @@
             </div>
           </div>
           <div class="card" style="margin-bottom:0;">
+            <h2>Agent 凭据</h2>
+            <div style="display:flex;gap:8px;align-items:flex-end;">
+              <div class="field" style="flex:1;margin:0;">
+                <label class="field-label">Agent ID</label>
+                <input id="genTokenAgent" type="text" placeholder="net-a">
+              </div>
+              <button class="btn-primary btn-sm" id="genTokenBtn" onclick="generateToken()">生成凭据</button>
+            </div>
+            <div class="hint-block" id="tokenReveal" style="display:none;"></div>
+            <div id="tokenList"></div>
+          </div>
+          <div class="card" style="margin-bottom:0;">
             <h2>传输代理</h2>
             <div id="agentList"></div>
           </div>
-        </div>
       </section>
 
       <!-- 任务详情 -->
@@ -1244,6 +1255,7 @@
   function renderAdmin(){
     renderUserList();
     renderAgentList();
+    renderTokens();
     // 源连接: 从后端读取已保存的 host/user, 密码不回显
     api('/api/source-credential').then(function(sc){
       $('src-host').value = sc.host || '';
@@ -1290,6 +1302,79 @@
       p.textContent = 'Agent 列表加载失败';
       el.appendChild(p);
     });
+  }
+  // Agent 凭据: 列表/生成/吊销; 明文只在生成响应里出现一次
+  function renderTokens(){
+    var el = $('tokenList');
+    if(!el){ return; }
+    api('/api/agent-tokens').then(function(list){
+      el.textContent = '';
+      if(!(list || []).length){
+        var p = document.createElement('div');
+        p.className = 'hint-block';
+        p.textContent = '尚未生成任何凭据; 为每个 agent 生成一个后, 调度器只认这些凭据';
+        el.appendChild(p);
+        return;
+      }
+      list.forEach(function(t){
+        var row = document.createElement('div');
+        row.className = 'st-row';
+        var dot = document.createElement('span');
+        dot.className = 'dot ' + (t.revoked_at ? 'err' : 'ok');
+        var label = document.createElement('span');
+        label.className = 'st-label';
+        label.textContent = t.agent_id;
+        var val = document.createElement('span');
+        val.className = 'st-val';
+        val.textContent = t.revoked_at ? '已吊销' : '有效';
+        row.appendChild(dot); row.appendChild(label); row.appendChild(val);
+        if(!t.revoked_at){
+          var btn = document.createElement('button');
+          btn.className = 'btn btn-sm';
+          btn.style.marginLeft = '8px';
+          btn.textContent = '吊销';
+          btn.onclick = function(){ revokeToken(t.row_id, t.agent_id); };
+          row.appendChild(btn);
+        }
+        el.appendChild(row);
+      });
+    }).catch(function(){
+      el.textContent = '';
+      var p = document.createElement('div');
+      p.className = 'hint-block';
+      p.textContent = '凭据列表加载失败';
+      el.appendChild(p);
+    });
+  }
+  function generateToken(){
+    var agentId = $('genTokenAgent') ? $('genTokenAgent').value.trim() : '';
+    if(!agentId){ toast('请填写该凭据绑定的 Agent ID'); return; }
+    api('/api/agent-tokens', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({agent_id: agentId}) })
+      .then(function(r){
+        var rv = $('tokenReveal');
+        rv.style.display = '';
+        rv.textContent = '';
+        var strong = document.createElement('div');
+        strong.textContent = '凭据已生成 (仅此一次可见, 关闭页面后无法再查):';
+        strong.style.fontWeight = '600';
+        var code = document.createElement('div');
+        code.textContent = r.token;
+        code.style.fontFamily = 'monospace';
+        code.style.wordBreak = 'break-all';
+        code.style.margin = '6px 0';
+        var hint = document.createElement('div');
+        hint.textContent = '在 agent 机器上: IMS_AGENT_TOKEN=' + r.token + ' IMS_AGENT_ID=' + r.agent_id + ' ./ims-agent';
+        hint.style.opacity = '.8';
+        rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint);
+        renderTokens();
+      })
+      .catch(function(e){ toast('生成凭据失败: ' + e.message); });
+  }
+  function revokeToken(rowId, agentId){
+    if(!confirm('吊销 ' + agentId + ' 的凭据? 该 agent 将立即失去接入权限')){ return; }
+    api('/api/agent-tokens/' + rowId + '/revoke', { method:'POST' })
+      .then(function(){ toast('已吊销'); renderTokens(); renderAgentList(); })
+      .catch(function(e){ toast('吊销失败: ' + e.message); });
   }
   function saveSource(){
     var host = $('src-host').value.trim();
@@ -1370,7 +1455,7 @@
   window.setTaskFilter = setTaskFilter;
   window.openDetail = openDetail;
   window.toStep2 = function(){ setDispatchStep(2); };
-  window.toStep3 = function(){ setDispatchStep(3); };
+  window.generateToken = generateToken;
   window.backStep1 = function(){ dispatchStep=1; renderDispatch(); };
   window.backStep2 = function(){ dispatchStep=2; renderDispatch(); };
   window.launch = submit;
