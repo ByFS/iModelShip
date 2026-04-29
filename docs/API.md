@@ -2,7 +2,7 @@
 
 两类接口: 管理面 REST (session cookie 认证) 与 agent 数据面 (`Bearer` 令牌认证)
 
-agent 请求头: 所有 `/api/agent/*` 请求除 Bearer 外还带 `x-ims-agent-id: <agent 身份>`(代理 `IMS_AGENT_ID`, 缺省 `default`); 调度器按它自动注册 agent 并做任务路由
+agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 凭据从 `POST /api/agent-tokens` 生成, 绑定一个 agent_id, 认证后调度器按**凭据绑定的身份**注册与路由 (自报的 `x-ims-agent-id` 头仅展示用, 不参与鉴权)。兼容: 调度器从未生成过凭据时, 全局 `IMS_AGENT_TOKEN` 仍可作为 Bearer 使用; 生成过任何凭据后立即失效
 
 约定: 时间戳为 Unix 秒; 状态串为 `queued` `connect` `transfer` `verify` `done`; 结果串为 `pass` `fail` `no_anchor` `skip`
 
@@ -13,6 +13,8 @@ agent 请求头: 所有 `/api/agent/*` 请求除 Bearer 外还带 `x-ims-agent-i
 | POST | `/api/login` | `{"name","pass"}` 登录, 写 session cookie | 公开 |
 | POST | `/api/logout` | 清除 session | session |
 | GET | `/api/agents` | 已注册 agent 列表 | session |
+| GET/POST | `/api/agent-tokens` | 凭据列表(无敏感字段) / 生成凭据 | session |
+| POST | `/api/agent-tokens/{id}/revoke` | 吊销凭据 | session |
 | GET | `/api/me` | 当前用户 `{id,name,role}` | session |
 | POST | `/api/me/password` | 改自己的密码 | session |
 | GET | `/api/users` | 用户列表 | admin |
@@ -55,6 +57,15 @@ agent 请求头: 所有 `/api/agent/*` 请求除 Bearer 外还带 `x-ims-agent-i
 ```
 
 `online` 判定: `last_seen` 距今不超过 `max(lease_secs*2, 30)` 秒
+
+`POST /api/agent-tokens` 请求 `{"agent_id": "net-a"}`, 响应 201:
+
+```json
+{"row_id": 7, "agent_id": "net-a", "token": "ims_<43字符base64url>"}
+```
+
+- `token` 明文仅此一次可见, 库中只存 SHA-256 哈希; 列表端点只返回 `row_id` `agent_id` `created_at` `revoked_at`
+- revoke 返回 204 并同时清掉认证缓存, 被吊销凭据的下一轮请求立即 401; 重复吊销或不存在的 id 返回 404
 
 SSE 流 `GET /api/events`, 事件名与载荷:
 

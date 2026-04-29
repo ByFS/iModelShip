@@ -67,6 +67,9 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("<title>模型分发台</title>"), "title missing");
     assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
     assert!(html.contains("id=\"agentList\""), "agent registry present in settings");
+    assert!(html.contains("id=\"tokenList\""), "credential list present in settings");
+    assert!(html.contains("id=\"genTokenBtn\""), "credential generate button present");
+    assert!(html.contains("id=\"tokenReveal\""), "one-time token reveal block present");
 }
 
 #[tokio::test]
