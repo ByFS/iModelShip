@@ -62,11 +62,13 @@ Usage:
   ims-agent
 
 Environment:
-  IMS_AGENT_TOKEN        (required) shared bearer token, must match the
-                         dispatcher's IMS_AGENT_TOKEN
+  IMS_AGENT_TOKEN        (required) credential minted in the dispatcher
+                         web UI (settings -> agent credentials)
+  IMS_DISPATCHER_URL     (required) dispatcher address, e.g.
+                         http://192.168.201.23:8080 — the agent box is
+                         a different machine, never assume 127.0.0.1
   IMS_AGENT_ID           agent identity for multi-network routing
                          (default: default)
-  IMS_DISPATCHER_URL     dispatcher base URL (default: http://127.0.0.1:8080)
   IMS_POLL_INTERVAL      claim poll cadence in seconds (default: 2)
   IMS_LEASE_SECS         lease length in seconds (default: 60)
   IMS_HEARTBEAT_SECS     heartbeat cadence in seconds (default: 20, must
