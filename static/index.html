@@ -1363,7 +1363,10 @@
         code.style.wordBreak = 'break-all';
         code.style.margin = '6px 0';
         var hint = document.createElement('div');
-        hint.textContent = '在 agent 机器上: IMS_AGENT_TOKEN=' + r.token + ' IMS_AGENT_ID=' + r.agent_id + ' ./ims-agent';
+        var base = 'http://' + (r.dispatcher || window.location.host);
+        hint.textContent = '在 agent 机器上执行 (三项都必填): IMS_AGENT_TOKEN=' + r.token
+          + ' IMS_AGENT_ID=' + r.agent_id
+          + ' IMS_DISPATCHER_URL=' + base + ' ./ims-agent';
         hint.style.opacity = '.8';
         rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint);
         renderTokens();
