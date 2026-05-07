@@ -51,7 +51,6 @@ mod defaults {
     pub const HEARTBEAT_SECS: u64 = 20;
     pub const MAX_RUNNING: usize = 2;
     pub const RETRY_LIMIT: u64 = 3;
-    pub const MODEL_ROOT: &str = "/mnt/models";
     pub const TARGET_ROOT: &str = "/data/models";
 }
 
@@ -70,6 +69,19 @@ impl AgentConfig {
             .ok_or_else(|| {
                 "IMS_DISPATCHER_URL 为必填项 (调度器地址, 如 http://192.168.201.23:8080; \
                  不要猜测 127.0.0.1: agent 与调度器不在同一台机器)"
+                    .to_string()
+            })?
+            .trim_end_matches('/')
+            .to_string();
+
+        // The model root is required: it points at the source node's
+        // weight directory the catalog scan enumerates and rsync reads.
+        // A silent /mnt/models default just reports "source unreachable"
+        // from a wrong path on a misconfigured box, so fail fast.
+        let model_root = env_nonempty("IMS_MODEL_ROOT")
+            .ok_or_else(|| {
+                "IMS_MODEL_ROOT 为必填项 (源节点的模型权重目录, 如 /data/models; \
+                 catalog 枚举与 rsync 传输都从这里读取)"
                     .to_string()
             })?
             .trim_end_matches('/')
@@ -102,7 +114,7 @@ impl AgentConfig {
             source_user: env_or("IMS_SOURCE_USER", "root"),
             source_pass: env_nonempty("IMS_SOURCE_PASS"),
             identity: env_nonempty("IMS_IDENTITY"),
-            model_root: env_or("IMS_MODEL_ROOT", defaults::MODEL_ROOT),
+            model_root,
             target_root: env_or("IMS_TARGET_ROOT", defaults::TARGET_ROOT),
         })
     }
