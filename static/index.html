@@ -1360,6 +1360,26 @@
       el.appendChild(p);
     });
   }
+  /* 复制文本到剪贴板, 优先 navigator.clipboard, 失败时回退到隐藏 textarea + execCommand */
+  function copyText(text, okMsg){
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch(e){}
+      document.body.removeChild(ta);
+      if(ok){ toast(okMsg); } else { toast('复制失败, 请手动选中复制'); }
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){ toast(okMsg); }, fallback);
+    } else {
+      fallback();
+    }
+  }
   function generateToken(){
     var agentId = $('genTokenAgent') ? $('genTokenAgent').value.trim() : '';
     if(!agentId){ toast('请填写该凭据绑定的 Agent ID'); return; }
@@ -1378,11 +1398,17 @@
         code.style.margin = '6px 0';
         var hint = document.createElement('div');
         var base = 'http://' + (r.dispatcher || window.location.host);
-        hint.textContent = '在 agent 机器上执行 (三项都必填): IMS_AGENT_TOKEN=' + r.token
+        var cmdline = 'IMS_AGENT_TOKEN=' + r.token
           + ' IMS_AGENT_ID=' + r.agent_id
           + ' IMS_DISPATCHER_URL=' + base + ' ./ims-agent';
+        hint.textContent = '在 agent 机器上执行 (三项都必填): ' + cmdline;
         hint.style.opacity = '.8';
-        rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint);
+        var copyBtn = document.createElement('button');
+        copyBtn.className = 'btn btn-sm';
+        copyBtn.style.marginTop = '6px';
+        copyBtn.textContent = '复制启动命令';
+        copyBtn.onclick = function(){ copyText(cmdline, '已复制启动命令'); };
+        rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint); rv.appendChild(copyBtn);
         renderTokens();
       })
       .catch(function(e){ toast('生成凭据失败: ' + e.message); });
