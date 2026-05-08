@@ -80,8 +80,9 @@ Environment:
   IMS_SOURCE_USER        source node SSH user (default: root)
   IMS_SOURCE_PASS        source node SSH password
   IMS_IDENTITY           private key for keyless target logins
-  IMS_MODEL_ROOT         model root on the source node
-                         (default: /mnt/models)
+  IMS_MODEL_ROOT         (required) model weight directory on the source
+                         node, e.g. /data/models — catalog scans and
+                         rsync reads happen from here
   IMS_TARGET_ROOT        landing root on target machines
                          (default: /data/models)
 
