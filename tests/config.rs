@@ -91,6 +91,24 @@ fn agent_config_requires_dispatcher_url() {
 }
 
 #[test]
+fn agent_config_requires_model_root() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    std::env::set_var("IMS_AGENT_TOKEN", "tok-1");
+    std::env::set_var("IMS_DISPATCHER_URL", "http://10.0.0.5:8080");
+    std::env::remove_var("IMS_MODEL_ROOT");
+    let err = AgentConfig::from_env().expect_err("missing model root must fail");
+    assert!(
+        err.contains("IMS_MODEL_ROOT"),
+        "error names the missing variable: {err}"
+    );
+    assert!(
+        err.contains("模型"),
+        "error explains what the value should be: {err}"
+    );
+}
+
+
+#[test]
 fn agent_config_defaults_and_overrides() {
     let _guard = ENV_LOCK.lock().unwrap();
     std::env::set_var("IMS_AGENT_TOKEN", "tok-1");
@@ -111,6 +129,7 @@ fn agent_config_defaults_and_overrides() {
         std::env::remove_var(k);
     }
     std::env::set_var("IMS_DISPATCHER_URL", "http://10.0.0.5:8080/");
+    std::env::set_var("IMS_MODEL_ROOT", "/data/models-1");
     let cfg = AgentConfig::from_env().unwrap();
     assert_eq!(cfg.token, "tok-1");
     assert_eq!(cfg.dispatcher_url, "http://10.0.0.5:8080", "trailing slash trimmed");
@@ -119,6 +138,8 @@ fn agent_config_defaults_and_overrides() {
     assert!(cfg.heartbeat_secs < std::time::Duration::from_secs(cfg.lease_secs), "heartbeat must fit in the lease");
     assert_eq!(cfg.max_running, 2);
     assert_eq!(cfg.retry_limit, 3);
+    assert_eq!(cfg.model_root, "/data/models-1", "model root comes from env, no default");
+
 
     // Overrides
     std::env::set_var("IMS_DISPATCHER_URL", "http://10.1.0.9:9090/");
@@ -151,4 +172,6 @@ fn agent_config_defaults_and_overrides() {
     std::env::remove_var("IMS_AGENT_TOKEN");
     std::env::remove_var("IMS_LEASE_SECS");
     std::env::remove_var("IMS_HEARTBEAT_SECS");
+    std::env::remove_var("IMS_DISPATCHER_URL");
+    std::env::remove_var("IMS_MODEL_ROOT");
 }
