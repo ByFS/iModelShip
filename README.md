@@ -123,7 +123,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | `IMS_SOURCE_USER` | `root` | 源节点 SSH 用户 |
 | `IMS_SOURCE_PASS` | — | 源节点 SSH 密码 |
 | `IMS_IDENTITY` | — | keyless 目标机私钥路径 |
-| `IMS_MODEL_ROOT` | `/mnt/models` | 源节点模型根目录 |
+| `IMS_MODEL_ROOT` | — (必填) | 源节点模型权重目录, catalog 枚举与 rsync 传输的读取起点 |
 | `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
 
 ## API 概览
