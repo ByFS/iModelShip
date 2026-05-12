@@ -23,9 +23,10 @@ IMS_AGENT_TOKEN=<与调度器一致> ims-agent
 ```
 
 - 无子命令, 全环境变量驱动, 启动即开始两个循环: 任务领取轮询 (默认 2s) 与模型目录采集上报 (默认 30s)
-- `IMS_AGENT_TOKEN` 唯一必填: 推荐从调度器 Web 设置页 "Agent 凭据" 生成 (选绑定的 agent_id, 明文只显示一次), 用该值启动; 兼容模式: 从未生成过凭据的调度器也可直接用环境变量里的全局 token 启动, 但一旦生成了凭据, 全局 token 立即失效
+- 启动必填三项: `IMS_AGENT_TOKEN` (推荐从调度器 Web "Agent 管理" 页生成凭据, 明文只显示一次), `IMS_DISPATCHER_URL` (调度器地址, 如 `http://192.168.201.23:8080`), `IMS_MODEL_ROOT` (源节点模型权重目录, 如 `/data/models`); 缺任一项启动直接报错, 不带默认值静默跑错
+- 兼容模式: 调度器从未生成过凭据时, 全局 `IMS_AGENT_TOKEN` 也可作 Bearer 启动; 生成过任何凭据后立即失效
 - `IMS_AGENT_ID` 为该 agent 的身份标识(默认 `default`), 以 `x-ims-agent-id` 头随每个请求上报, 调度器首次接触时自动注册; 多网络部署时各 agent 必须唯一
-- 可选覆盖: `IMS_DISPATCHER_URL` (默认 `http://127.0.0.1:8080`) `IMS_MODEL_ROOT` `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_MAX_RUNNING` `IMS_LEASE_SECS` `IMS_HEARTBEAT_SECS` `IMS_RETRY_LIMIT` `IMS_POLL_INTERVAL_SECS`
+- 可选覆盖: `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` (默认 `/data/models`) `IMS_MAX_RUNNING` `IMS_LEASE_SECS` `IMS_HEARTBEAT_SECS` `IMS_RETRY_LIMIT` `IMS_POLL_INTERVAL_SECS`
 - systemd: `deploy/ims-agent.service`, 部署在源节点侧机器
 
 ## 健康检查
