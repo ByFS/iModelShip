@@ -631,7 +631,7 @@
       </a>
       <a class="nav-item" data-view="agents" id="nav-agents">
         <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><path d="M6 21v-4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4"/><path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9"/><path d="M12 13v8"/></svg></span>
-        Agent 管理
+        节点管理
       </a>
       <a class="nav-item" data-view="settings" id="nav-settings">
         设置
@@ -817,7 +817,7 @@
         </div>
       </section>
 
-      <!-- Agent 管理 -->
+      <!-- 节点管理 -->
       <section class="section" id="view-agents" hidden>
         <div class="admin-grid">
           <div class="card" style="margin-bottom:0;">
@@ -966,7 +966,7 @@
     $('app').hidden = false;
     $('pageTitle').textContent = view === 'dashboard' ? '仪表盘'
       : (view === 'dispatch' ? '模型分发'
-      : (view === 'agents' ? 'Agent 管理'
+      : (view === 'agents' ? '节点管理'
       : (view === 'settings' ? '设置' : '任务详情')));
     $('view-dashboard').hidden = view !== 'dashboard';
     $('view-dispatch').hidden = view !== 'dispatch';
