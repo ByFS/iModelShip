@@ -17,7 +17,28 @@ pub async fn run() -> anyhow::Result<()> {
         print!("{}", HELP);
         return Ok(());
     }
-
+    // Config preflight for systemd ExecStartPre: validate the same
+    // from_env + client checks the real startup path uses, then exit 0.
+    // A broken environment file makes `systemctl start` fail before the
+    // service ever loops, instead of a restart-on-failure treadmill.
+    if std::env::args().any(|a| a == "--validate-config") {
+        match AgentConfig::from_env() {
+            Ok(cfg) => match Client::new(&cfg.dispatcher_url, &cfg.token, &cfg.agent_id) {
+                Ok(_) => {
+                    println!("ims-agent: config ok");
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("ims-agent: {e}");
+                    std::process::exit(1);
+                }
+            },
+            Err(e) => {
+                eprintln!("ims-agent: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -59,7 +80,10 @@ and drives source->target SSH/rsync transfers. No subcommands; configure
 by environment.
 
 Usage:
-  ims-agent
+  ims-agent                    run the transfer agent
+  ims-agent --validate-config  check the environment then exit
+    (systemd ExecStartPre uses this; a missing required variable
+     exits 1 with the offending name on stderr)
 
 Environment:
   IMS_AGENT_TOKEN        (required) credential minted in the dispatcher
