@@ -27,7 +27,7 @@ IMS_AGENT_TOKEN=<与调度器一致> ims-agent
 - 兼容模式: 调度器从未生成过凭据时, 全局 `IMS_AGENT_TOKEN` 也可作 Bearer 启动; 生成过任何凭据后立即失效
 - `IMS_AGENT_ID` 为该 agent 的身份标识(默认 `default`), 以 `x-ims-agent-id` 头随每个请求上报, 调度器首次接触时自动注册; 多网络部署时各 agent 必须唯一
 - 可选覆盖: `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` (默认 `/data/models`) `IMS_MAX_RUNNING` `IMS_LEASE_SECS` `IMS_HEARTBEAT_SECS` `IMS_RETRY_LIMIT` `IMS_POLL_INTERVAL_SECS`
-- systemd: `deploy/ims-agent.service`, 部署在源节点侧机器
+- systemd: `deploy/ims-agent.service`, 部署在源节点侧机器; 常驻配置走环境文件 `/etc/ims/ims-agent.env` (样例 `deploy/ims-agent.env.example`, 属主 root:ims, 权限 0640), unit 的 `ExecStartPre` 先跑 `ims-agent --validate-config`, 缺必填项时服务拒绝启动
 
 ## 健康检查
 
