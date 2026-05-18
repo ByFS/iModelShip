@@ -167,25 +167,34 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 
 - 调度器二进制 `/usr/local/bin/ims`, 环境文件 `/etc/ims/ims.env`
 - 代理二进制 `/usr/local/bin/ims-agent`(部署在源节点侧机器), 环境文件 `/etc/ims/ims-agent.env`
-- 环境文件保存 `IMS_*` 密钥, 权限 0600
+- 环境文件样例入库: `deploy/ims.env.example` 与 `deploy/ims-agent.env.example`, 拷去改值即可; 文件含凭据, 属主 `root:ims`, 权限 `0640`
+- 代理启动预检: unit 的 `ExecStartPre` 先跑 `ims-agent --validate-config`, 环境文件缺必填项(令牌/调度器地址/模型目录)时服务拒绝启动而不是进入重启循环
 - 数据目录 `/var/lib/ims`(`StateDirectory=ims` 自动创建, 仅调度器写)
 - 以非 root 用户 `ims` 运行, 带 systemd 加固
 
 ```sh
 # 调度器
-sudo install -m 0755 target/release/ims /usr/local/bin/ims
+sudo useradd -r ims 2>/dev/null
+sudo install -m 0755 target/x86_64-unknown-linux-musl/release/ims /usr/local/bin/ims
 sudo install -m 0644 deploy/ims.service /etc/systemd/system/ims.service
+sudo mkdir -p /etc/ims && sudo install -o root -g ims -m 0640 deploy/ims.env.example /etc/ims/ims.env
+# 编辑 /etc/ims/ims.env 填入 IMS_AGENT_TOKEN 等值, 然后:
 sudo systemctl daemon-reload && sudo systemctl enable --now ims
 
 # 代理(源节点侧机器)
-sudo install -m 0755 target/release/ims-agent /usr/local/bin/ims-agent
+sudo useradd -r ims 2>/dev/null
+sudo install -m 0755 target/x86_64-unknown-linux-musl/release/ims-agent /usr/local/bin/ims-agent
 sudo install -m 0644 deploy/ims-agent.service /etc/systemd/system/ims-agent.service
+sudo mkdir -p /etc/ims && sudo install -o root -g ims -m 0640 deploy/ims-agent.env.example /etc/ims/ims-agent.env
+# 在调度器 Web "节点管理" 页生成凭据, 把值填进 /etc/ims/ims-agent.env 的
+# IMS_AGENT_TOKEN, 并按机器改 IMS_DISPATCHER_URL / IMS_MODEL_ROOT / IMS_AGENT_ID, 然后:
 sudo systemctl daemon-reload && sudo systemctl enable --now ims-agent
+# 配置缺漏时启动会被 ExecStartPre 拦下, journalctl -u ims-agent -e 看缺哪项
 ```
 
 > 跨 glibc 目标机部署时, 用 musl 静态构建:
 > `cargo build --release --target x86_64-unknown-linux-musl`
-
+> (上文 install 路径已按 musl 产物写)
 ## 内嵌 iCheck 二进制
 
 `embedded/icheck-x86_64` 是 iCheck 仓库的构建产物(git-ignored), 需从 `/data/iCheck` 构建后放入:
