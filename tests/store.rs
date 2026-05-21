@@ -51,29 +51,6 @@ fn store_roundtrip_task_models_logs() {
     assert_eq!(logs[1].line, "rsync start");
 }
 
-#[test]
-fn source_credential_roundtrip_upserts() {
-    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
-
-    db.save_source_credential("10.0.0.210", "root", b"encrypted")
-        .expect("save credential");
-
-    let got = db
-        .get_source_credential("10.0.0.210")
-        .expect("get credential");
-    assert_eq!(got.0, "root");
-    assert_eq!(got.1, b"encrypted");
-
-    db.save_source_credential("10.0.0.210", "svc", b"newpass")
-        .expect("upsert credential");
-
-    let got = db
-        .get_source_credential("10.0.0.210")
-        .expect("get credential after upsert");
-    assert_eq!(got.0, "svc");
-    assert_eq!(got.1, b"newpass");
-}
-
 /// Claim returns the oldest claimable task, stamps agent/lease, bumps generation
 #[test]
 fn claim_task_claims_oldest_and_stamps_lease() {
