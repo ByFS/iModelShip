@@ -513,54 +513,10 @@ impl Sqlite {
         rows.filter_map(|r| r.ok()).collect()
     }
 
-    /// Upsert the (encrypted) source credential for a host.
-    pub fn save_source_credential(
-        &mut self,
-        host: &str,
-        user: &str,
-        enc_pass: &[u8],
-    ) -> rusqlite::Result<()> {
-        self.conn.execute(
-            "INSERT INTO source_credentials (host, user, enc_pass) VALUES (?1, ?2, ?3)
-             ON CONFLICT(host) DO UPDATE SET user = excluded.user, enc_pass = excluded.enc_pass",
-            params![host, user, enc_pass],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_source_credential(&self, host: &str) -> Option<(String, Vec<u8>)> {
-        self.conn
-            .query_row(
-                "SELECT user, enc_pass FROM source_credentials WHERE host = ?1",
-                [host],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .ok()
-    }
-
-    /// Return the (host, user) of the most recently saved source credential,
-    /// if any. The password is deliberately not selected here.
-    pub fn get_current_source_credential(&self) -> Option<(String, String)> {
-        self.conn
-            .query_row(
-                "SELECT host, user FROM source_credentials ORDER BY id DESC LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .ok()
-    }
-
-    /// Return the (host, user, enc_pass) of the most recently saved source
-    /// credential, if any. Callers decrypt `enc_pass` with the runtime key.
-    pub fn get_current_source_credential_full(&self) -> Option<(String, String, Vec<u8>)> {
-        self.conn
-            .query_row(
-                "SELECT host, user, enc_pass FROM source_credentials ORDER BY id DESC LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .ok()
-    }
+    // The source_credentials table is kept (rows survive; migration does not
+    // drop data) but its API is gone: the dispatcher no longer reaches the
+    // source node itself — the transfer agent enumerates the catalog locally
+    // and reports it, so the stored credential fed nothing.
 
     /// Atomically claim the oldest claimable task for an agent.
     ///
