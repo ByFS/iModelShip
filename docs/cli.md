@@ -9,7 +9,7 @@ ims serve [--port 8080]
 ```
 
 - 多 agent 部署: 每个隔离网络各跑一个 ims-agent, 用不同的 `IMS_AGENT_ID`(如 `net-a` / `net-b`)区分; 任务提交时在 UI 下拉选择对应 agent, 该任务就只会被它领取
-- 推荐流程: 调度器设置页为 net-a 生成凭据 → 复制显示的启动行 → 在源节点机器粘贴执行; 吊销凭据后该 agent 下一轮 claim 立即 401
+- 推荐流程: 调度器 Web "节点管理" 页为 net-a 生成凭据 → 复制显示的启动行 → 在源节点机器粘贴执行; 吊销凭据后该 agent 下一轮 claim 立即 401
 
 - `--port`: HTTP 监听端口, 默认 `8080`
 - 其余配置全部走环境变量: `IMS_MODEL_ROOT` `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_DB_PATH` `IMS_MAX_RUNNING` `IMS_AGENT_TOKEN` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT`
