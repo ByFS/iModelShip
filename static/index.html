@@ -808,10 +808,6 @@
                 <label class="field-label">Agent ID</label>
                 <input id="genTokenAgent" type="text" placeholder="net-a">
               </div>
-              <div class="field" style="flex:1;margin:0;">
-                <label class="field-label">模型权重目录 (IMS_MODEL_ROOT)</label>
-                <input id="genTokenModelRoot" type="text" placeholder="/data/models">
-              </div>
               <button class="btn-primary btn-sm" id="genTokenBtn" onclick="generateToken()">生成凭据</button>
             </div>
             <div class="hint-block" id="tokenReveal" style="display:none;"></div>
@@ -1358,8 +1354,6 @@
   function generateToken(){
     var agentId = $('genTokenAgent') ? $('genTokenAgent').value.trim() : '';
     if(!agentId){ toast('请填写该凭据绑定的 Agent ID'); return; }
-    var modelRoot = $('genTokenModelRoot') ? $('genTokenModelRoot').value.trim() : '';
-    if(!modelRoot){ toast('请填写该 agent 的模型权重目录 (IMS_MODEL_ROOT)'); return; }
     api('/api/agent-tokens', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({agent_id: agentId}) })
       .then(function(r){
         var rv = $('tokenReveal');
@@ -1378,8 +1372,8 @@
         var cmdline = 'IMS_AGENT_TOKEN=' + r.token
           + ' IMS_AGENT_ID=' + r.agent_id
           + ' IMS_DISPATCHER_URL=' + base
-          + ' IMS_MODEL_ROOT=' + modelRoot + ' ./ims-agent';
-        hint.textContent = '在 agent 机器上执行 (四项都必填): ' + cmdline;
+          + ' ./ims-agent';
+        hint.textContent = '在 agent 机器上执行 (IMS_MODEL_ROOT 在 agent 机器上按实际路径填写): ' + cmdline;
         hint.style.opacity = '.8';
         var copyBtn = document.createElement('button');
         copyBtn.className = 'btn btn-sm';
