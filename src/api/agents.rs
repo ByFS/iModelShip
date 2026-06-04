@@ -189,12 +189,15 @@ pub async fn revoke_agent_token(
         return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such active credential"}))));
     }
     // Evict the auth cache entries pointing at this row (the key is the
-    // token hash; find it via the row we just revoked)
+    // token hash; find it via the row we just revoked) and drop the
+    // agent's catalog entry so its models leave /api/models at once —
+    // an untrusted machine's catalog must not linger in the merge
     {
         let db = st.db.lock().unwrap();
         let rows = db.list_agent_tokens();
         if let Some(row) = rows.iter().find(|r| r.row_id == row_id) {
             st.token_cache.lock().unwrap().remove(&row.token_hash);
+            st.catalog.lock().unwrap().entries.remove(&row.agent_id);
         }
     }
     commit(jar, StatusCode::NO_CONTENT.into_response())
