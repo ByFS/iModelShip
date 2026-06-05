@@ -18,7 +18,7 @@ fn test_state() -> AppState {
 
 #[tokio::test]
 async fn status_returns_401_without_session() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
 
     let resp = app
         .oneshot(
@@ -35,7 +35,7 @@ async fn status_returns_401_without_session() {
 
 #[tokio::test]
 async fn list_tasks_empty_returns_200_and_empty_array() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
 
     let resp = app
         .oneshot(
@@ -54,7 +54,7 @@ async fn list_tasks_empty_returns_200_and_empty_array() {
 
 #[tokio::test]
 async fn create_and_get_task_roundtrip() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
 
     let payload = serde_json::json!({
         "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
@@ -121,6 +121,19 @@ async fn create_and_get_task_roundtrip() {
 
 // ---- Agent endpoints (token-authed claim/report/catalog) ----
 
+/// Router with a mock ConnectInfo layer so handlers taking
+/// ConnectInfo<SocketAddr> work under oneshot (no real socket).
+fn test_app(st: AppState) -> axum::Router {
+    use axum::middleware::Next;
+    use axum::extract::Request;
+    let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
+    app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(addr));
+        next.run(req).await
+    }))
+}
+
 fn agent_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     db.lock().unwrap().seed_admin().expect("seed admin");
@@ -145,7 +158,7 @@ fn agent_req(method: &str, uri: &str, token: Option<&str>, body: Option<String>)
 
 #[tokio::test]
 async fn agent_endpoints_reject_wrong_token() {
-    let app = app::router(agent_state());
+    let app = test_app(agent_state());
 
     // no token -> 401
     let resp = app
@@ -190,7 +203,7 @@ async fn agent_endpoints_reject_wrong_token() {
 
 #[tokio::test]
 async fn claim_returns_204_without_tasks() {
-    let app = app::router(agent_state());
+    let app = test_app(agent_state());
 
     let resp = app
         .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
@@ -202,7 +215,7 @@ async fn claim_returns_204_without_tasks() {
 #[tokio::test]
 async fn claim_returns_payload_with_generation() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Seed a task through the public API surface
     let payload = serde_json::json!({
@@ -260,7 +273,7 @@ async fn claim_returns_payload_with_generation() {
 #[tokio::test]
 async fn report_conflicts_after_cancel() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Seed + claim a task
     let payload = serde_json::json!({
@@ -316,7 +329,7 @@ async fn report_conflicts_after_cancel() {
 #[tokio::test]
 async fn models_empty_before_agent_report() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Before any agent reports a catalog, /api/models is an empty list (C13)
     let resp = app
@@ -366,7 +379,7 @@ async fn models_empty_before_agent_report() {
 #[tokio::test]
 async fn stale_duplicate_report_is_200_not_cancel() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Submit one task first so the claim has something to hand out
     let payload = serde_json::json!({
@@ -438,7 +451,7 @@ async fn stale_duplicate_report_is_200_not_cancel() {
 #[tokio::test]
 async fn task_rows_expose_routed_agent() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     let payload = serde_json::json!({
         "ip": "10.0.0.5",
@@ -478,7 +491,7 @@ async fn task_rows_expose_routed_agent() {
 #[tokio::test]
 async fn agents_endpoint_reports_registration_and_online() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Two claims under one agent id register it (and bump last_seen)
     for _ in 0..2 {
@@ -561,7 +574,7 @@ async fn token_from_registry_authenticates_and_binds_identity() {
         db.insert_agent_token("net-a", &sha256_hex("ims_registrytoken"), 1700000000)
             .expect("insert token");
     }
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // A claim with the registry token passes the gate (204: no tasks)
     let resp = app
@@ -610,7 +623,7 @@ async fn revoked_token_rejected_after_cache_hit() {
         db.insert_agent_token("net-a", &sha256_hex("ims_cachetest"), 1700000000)
             .expect("insert token");
     }
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     let claim = |app: &axum::Router| {
         let mut b = Request::builder()
@@ -647,7 +660,7 @@ async fn global_token_ignored_when_registry_nonempty() {
         db.insert_agent_token("net-a", &sha256_hex("ims_only"), 1700000000)
             .expect("insert token");
     }
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     let resp = app
         .clone()
@@ -673,7 +686,7 @@ async fn global_token_ignored_when_registry_nonempty() {
 #[tokio::test]
 async fn token_create_list_revoke_flow() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Log in as admin
     let resp = app
@@ -822,7 +835,7 @@ async fn token_create_list_revoke_flow() {
 #[tokio::test]
 async fn revoked_credential_drops_agent_from_registry_and_catalog() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Mint credentials: net-a (the one to revoke) plus net-b so the
     // registry stays non-empty afterwards — an empty registry would flip
@@ -922,7 +935,7 @@ async fn revoked_credential_drops_agent_from_registry_and_catalog() {
 #[tokio::test]
 async fn legacy_agents_stay_listed_with_empty_token_registry() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // No agent_tokens rows; the legacy global token (t0 from agent_state) auths
     let resp = app
@@ -949,7 +962,7 @@ async fn legacy_agents_stay_listed_with_empty_token_registry() {
 
 /// Helpers for the registry tests
 async fn agents_json(st: &AppState) -> Vec<serde_json::Value> {
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
     let resp = app
         .oneshot(
             Request::builder()
@@ -965,7 +978,7 @@ async fn agents_json(st: &AppState) -> Vec<serde_json::Value> {
 }
 
 async fn admin_cookie(st: &AppState) -> String {
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
     let resp = app
         .oneshot(
             Request::builder()
@@ -983,4 +996,117 @@ async fn admin_cookie(st: &AppState) -> String {
         .and_then(|c| c.split(';').next())
         .map(|c| c.to_string())
         .expect("session cookie")
+}
+/// DELETE a credential row: revoked rows vanish, live rows refuse (409)
+#[tokio::test]
+async fn token_delete_only_after_revoke() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    // Mint a credential via the admin endpoint
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"agent_id":"net-del"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let row_id = created["row_id"].as_i64().unwrap();
+    let token = created["token"].as_str().unwrap().to_string();
+
+    // Live credential: DELETE refuses with 409 (revoke first)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/agent-tokens/{row_id}"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT, "live credential must be revoked first");
+
+    // Revoke, then DELETE succeeds and the row leaves the list
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/agent-tokens/{row_id}/revoke"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/agent-tokens/{row_id}"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // Gone from the list; the token never authenticates again
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(list.as_array().unwrap().iter().all(|r| r["row_id"].as_i64() != Some(row_id)));
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Deleting an unknown id: 404
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/agent-tokens/9999")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
