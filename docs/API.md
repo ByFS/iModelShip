@@ -15,6 +15,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | GET | `/api/agents` | 已注册 agent 列表 | session |
 | GET/POST | `/api/agent-tokens` | 凭据列表(无敏感字段) / 生成凭据 | session |
 | POST | `/api/agent-tokens/{id}/revoke` | 吊销凭据 | session |
+| DELETE | `/api/agent-tokens/{id}` | 删除已吊销的凭据行 | session |
 | GET | `/api/me` | 当前用户 `{id,name,role}` | session |
 | POST | `/api/me/password` | 改自己的密码 | session |
 | GET | `/api/users` | 用户列表 | admin |
@@ -63,6 +64,8 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 
 - `token` 明文仅此一次可见, 库中只存 SHA-256 哈希; 列表端点只返回 `row_id` `agent_id` `created_at` `revoked_at`
 - revoke 返回 204 并同时清掉认证缓存, 被吊销凭据的下一轮请求立即 401; 重复吊销或不存在的 id 返回 404
+- DELETE 物理删除凭据行, 只允许作用于已吊销的行 (有效凭据先 revoke, 否则 409), 删除后该 agent 的历史吊销记录从列表消失
+- `/api/agents` 每行新增 `last_ip`: agent 最近一次连接的 socket 地址 (取自 ConnectInfo, 无记录时为 null)
 
 SSE 流 `GET /api/events`, 事件名与载荷:
 
