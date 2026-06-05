@@ -13,6 +13,18 @@ use ims::queue::runner::Runner;
 use ims::state::AppState;
 use ims::store::db::Sqlite;
 
+/// Router with a mock ConnectInfo layer (oneshot has no socket)
+fn test_app(st: AppState) -> axum::Router {
+    use axum::extract::Request;
+    use axum::middleware::Next;
+    let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
+    app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(addr));
+        next.run(req).await
+    }))
+}
+
 fn test_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     let runner = Runner::new(db.clone(), 2, Config::default());
@@ -51,7 +63,7 @@ async fn report_catalog(app: &axum::Router) {
 
 #[tokio::test]
 async fn root_serves_index_with_title() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
     let resp = app
         .oneshot(
             Request::builder()
@@ -75,7 +87,7 @@ async fn root_serves_index_with_title() {
 
 #[tokio::test]
 async fn list_models_returns_shape() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
     report_catalog(&app).await;
 
     let resp = app
