@@ -156,6 +156,8 @@ pub struct AgentTokenRow {
     pub token_hash: String,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// Last socket address the bound agent connected from (registry join)
+    pub last_ip: Option<String>,
 }
 
 impl Sqlite {
@@ -679,6 +681,9 @@ impl Sqlite {
             token_hash: r.get(2).expect("token_hash"),
             created_at: r.get(3).expect("created_at"),
             revoked_at: r.get(4).expect("revoked_at"),
+            // Not selected in the auth path; the registry join is only
+            // for the token LIST, so leave it absent here
+            last_ip: None,
         })
     }
 
@@ -692,11 +697,15 @@ impl Sqlite {
         Ok(n > 0)
     }
 
-    /// Every credential row, newest first, revoked rows included
+    /// Every credential row, newest first, revoked rows included. The
+    /// bound agent's last known socket address rides along for the
+    /// registry list UI (NULL when that agent never connected).
     pub fn list_agent_tokens(&self) -> Vec<AgentTokenRow> {
         let Ok(mut stmt) = self.conn.prepare(
-            "SELECT id, agent_id, token_hash, created_at, revoked_at
-             FROM agent_tokens ORDER BY created_at DESC, id DESC",
+            "SELECT t.id, t.agent_id, t.token_hash, t.created_at, t.revoked_at, a.last_ip
+             FROM agent_tokens t
+             LEFT JOIN agents a ON a.agent_id = t.agent_id
+             ORDER BY t.created_at DESC, t.id DESC",
         ) else {
             return Vec::new();
         };
@@ -707,6 +716,7 @@ impl Sqlite {
                 token_hash: r.get(2)?,
                 created_at: r.get(3)?,
                 revoked_at: r.get(4)?,
+                last_ip: r.get(5)?,
             })
         }) else {
             return Vec::new();
