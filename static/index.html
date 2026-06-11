@@ -1265,21 +1265,25 @@
         el.appendChild(p);
         return;
       }
+      // 表格式注册表: ID / 来源 IP / 在线状态 / 模型数与源可达
+      var wrap = document.createElement('div');
+      wrap.className = 'tbl-wrap';
+      var tbl = document.createElement('table');
+      tbl.className = 'tbl';
+      tbl.innerHTML = '<thead><tr>'
+        + '<th>Agent ID</th><th>来源 IP</th><th>状态</th><th>模型 / 源</th>'
+        + '</tr></thead><tbody></tbody>';
+      var tb = tbl.querySelector('tbody');
       list.forEach(function(a){
-        var row = document.createElement('div');
-        row.className = 'st-row';
-        var dot = document.createElement('span');
-        dot.className = 'dot ' + (a.online ? 'ok' : 'err');
-        var label = document.createElement('span');
-        label.className = 'st-label';
-        label.textContent = a.agent;
-        var val = document.createElement('span');
-        val.className = 'st-val';
-        val.textContent = (a.online ? '在线' : '离线') + ' · ' + (a.models||0) + ' 模型'
-          + (a.source_ok ? ' · 源可达' : ' · 源不可达');
-        row.appendChild(dot); row.appendChild(label); row.appendChild(val);
-        el.appendChild(row);
+        var tr = document.createElement('tr');
+        tr.innerHTML = '<td class="num">' + esc(a.agent) + '</td>'
+          + '<td class="num">' + esc(a.last_ip || '-') + '</td>'
+          + '<td><span class="dot ' + (a.online ? 'ok' : 'err') + '"></span> ' + (a.online ? '在线' : '离线') + '</td>'
+          + '<td>' + (a.models||0) + ' 模型 · ' + (a.source_ok ? '源可达' : '源不可达') + '</td>';
+        tb.appendChild(tr);
       });
+      wrap.appendChild(tbl);
+      el.appendChild(wrap);
     }).catch(function(){
       el.textContent = '';
       var p = document.createElement('div');
@@ -1301,28 +1305,46 @@
         el.appendChild(p);
         return;
       }
+      // 表格式凭据列表: ID / 来源 IP / 状态 / 操作
+      // 前端同层守约: 只有已吊销的行才渲染删除按钮, 有效凭据只可吊销
+      var wrap = document.createElement('div');
+      wrap.className = 'tbl-wrap';
+      var tbl = document.createElement('table');
+      tbl.className = 'tbl';
+      tbl.innerHTML = '<thead><tr>'
+        + '<th>Agent ID</th><th>来源 IP</th><th>状态</th><th style="text-align:right;">操作</th>'
+        + '</tr></thead><tbody></tbody>';
+      var tb = tbl.querySelector('tbody');
       list.forEach(function(t){
-        var row = document.createElement('div');
-        row.className = 'st-row';
-        var dot = document.createElement('span');
-        dot.className = 'dot ' + (t.revoked_at ? 'err' : 'ok');
-        var label = document.createElement('span');
-        label.className = 'st-label';
-        label.textContent = t.agent_id;
-        var val = document.createElement('span');
-        val.className = 'st-val';
-        val.textContent = t.revoked_at ? '已吊销' : '有效';
-        row.appendChild(dot); row.appendChild(label); row.appendChild(val);
+        var tr = document.createElement('tr');
+        var idTd = document.createElement('td');
+        idTd.className = 'num';
+        idTd.textContent = t.agent_id;
+        var ipTd = document.createElement('td');
+        ipTd.className = 'num';
+        ipTd.textContent = t.last_ip || '-';
+        var stTd = document.createElement('td');
+        stTd.innerHTML = '<span class="dot ' + (t.revoked_at ? 'err' : 'ok') + '"></span> ' + (t.revoked_at ? '已吊销' : '有效');
+        var opTd = document.createElement('td');
+        opTd.style.textAlign = 'right';
         if(!t.revoked_at){
           var btn = document.createElement('button');
           btn.className = 'btn btn-sm';
-          btn.style.marginLeft = '8px';
           btn.textContent = '吊销';
           btn.onclick = function(){ revokeToken(t.row_id, t.agent_id); };
-          row.appendChild(btn);
+          opTd.appendChild(btn);
+        } else {
+          var del = document.createElement('button');
+          del.className = 'btn btn-sm btn-danger';
+          del.textContent = '删除';
+          del.onclick = function(){ deleteToken(t.row_id, t.agent_id); };
+          opTd.appendChild(del);
         }
-        el.appendChild(row);
+        tr.appendChild(idTd); tr.appendChild(ipTd); tr.appendChild(stTd); tr.appendChild(opTd);
+        tb.appendChild(tr);
       });
+      wrap.appendChild(tbl);
+      el.appendChild(wrap);
     }).catch(function(){
       el.textContent = '';
       var p = document.createElement('div');
@@ -1390,6 +1412,13 @@
     api('/api/agent-tokens/' + rowId + '/revoke', { method:'POST' })
       .then(function(){ toast('已吊销'); renderTokens(); renderAgentList(); })
       .catch(function(e){ toast('吊销失败: ' + e.message); });
+  }
+  // 物理删除已吊销的凭据行; 后端只放行已吊销行, 有效凭据 409
+  function deleteToken(rowId, agentId){
+    if(!confirm('删除 ' + agentId + ' 的凭据记录? 此操作不可恢复')){ return; }
+    api('/api/agent-tokens/' + rowId, { method:'DELETE' })
+      .then(function(){ toast('已删除'); renderTokens(); })
+      .catch(function(e){ toast('删除失败: ' + e.message); });
   }
   function renderUserList(){
     api('/api/users').then(function(users){
