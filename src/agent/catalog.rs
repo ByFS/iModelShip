@@ -86,11 +86,16 @@ pub async fn enumerate(cfg: &AgentConfig) -> Result<Vec<ModelInfo>, String> {
 pub struct CatalogLoop;
 
 impl CatalogLoop {
-    /// Run one enumerate+push cycle. Returns the enumeration error, if any,
-    /// after pushing the state to the dispatcher.
+    /// Run one enumerate+push cycle. Returns the enumeration error, if
+    /// any, after pushing the state to the dispatcher. A push failure
+    /// (transport or auth) is text here: the catalog loop has no exit
+    /// decision, the claim loop owns that.
     pub async fn cycle(cfg: &Arc<AgentConfig>, client: &Arc<Client>) -> Result<(), String> {
         match enumerate(cfg).await {
-            Ok(models) => client.push_catalog(&models, true).await,
+            Ok(models) => client
+                .push_catalog(&models, true)
+                .await
+                .map_err(|e| e.to_string()),
             Err(e) => {
                 // The agent holds no catalog memory: this pushes an empty
                 // model list with source_ok=false, which overwrites the
