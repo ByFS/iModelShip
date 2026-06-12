@@ -2,9 +2,10 @@
 //! source catalog. Thin wrapper around hyper's legacy client with the
 //! Bearer token applied to every request.
 //!
-//! Errors are `String`s: the agent worker logs them and retries on the next
-//! poll, so structured error types would only feed a match arm that
-//! converts back to text.
+//! Errors are `ClientError`: the worker loop retries `Transport` forever
+//! (network transients), but escalates on `Unauthorized` (revoked
+//! credential — exit after a run of them) and `Conflict` (cancelled task
+//! — drop it after key cleanup).
 
 use hyper::body::Bytes;
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -16,6 +17,39 @@ use http_body_util::{BodyExt, Full};
 
 use crate::queue::dispatch::Report;
 use crate::state::ModelInfo;
+
+/// What went wrong talking to the dispatcher
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientError {
+    /// Connection refused, timeout, DNS, malformed response body: retry
+    /// on the next poll, the dispatcher may just be restarting
+    Transport(String),
+    /// HTTP 401: the presented credential is revoked or unknown. A run of
+    /// these means the agent should stop, not spin
+    Unauthorized,
+    /// HTTP 409: the task is done/cancelled (C7) — cleanup and drop it
+    Conflict(String),
+}
+
+impl std::fmt::Display for ClientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ClientError::Transport(m) => write!(f, "{m}"),
+            ClientError::Unauthorized => write!(f, "dispatcher rejected the credential (401)"),
+            ClientError::Conflict(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+/// Map an HTTP status to `Unauthorized`/`Conflict`/`Transport` so callers
+/// can match without string parsing. `what` names the call for the message.
+fn map_status(what: &str, code: StatusCode) -> ClientError {
+    match code {
+        StatusCode::UNAUTHORIZED => ClientError::Unauthorized,
+        StatusCode::CONFLICT => ClientError::Conflict(format!("{what} conflicted (cancelled)")),
+        c => ClientError::Transport(format!("{what} failed: dispatcher returned {c}")),
+    }
+}
 
 /// One claimed task, as returned by `POST /api/agent/claim`
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,38 +108,39 @@ impl Client {
             agent_id: agent_id.to_string(),
         })
     }
-    /// `POST /api/agent/claim`: `Ok(None)` on 204 (no work), the task on 200
-    pub async fn claim(&self) -> Result<Option<Claimed>, String> {
+    /// `POST /api/agent/claim`: `Ok(None)` on 204 (no work), the task on
+    /// 200. 401 maps to `Unauthorized` so the worker can count a run of
+    /// rejections and stop instead of spinning on a revoked credential
+    pub async fn claim(&self) -> Result<Option<Claimed>, ClientError> {
         let status_body = self
             .request_json("/api/agent/claim", serde_json::json!({}))
             .await?;
         match status_body.0 {
             StatusCode::OK => {
                 let task: Claimed = serde_json::from_str(&status_body.1)
-                    .map_err(|e| format!("claim response is not valid JSON: {e}"))?;
+                    .map_err(|e| ClientError::Transport(format!("claim response is not valid JSON: {e}")))?;
                 Ok(Some(task))
             }
             StatusCode::NO_CONTENT => Ok(None),
-            code => Err(format!("claim failed: dispatcher returned {code}")),
+            code => Err(map_status("claim", code)),
         }
     }
 
     /// `POST /api/agent/tasks/{id}/report`. 200 -> Ok (applied or deduped
-    /// stale report); 409 -> Err so the worker stops and cleans up — only
-    /// a done/cancelled task answers 409 (C7).
-    pub async fn report(&self, id: i64, rep: &Report) -> Result<(), String> {
+    /// stale report); 409 -> `Conflict` so the worker stops and cleans up
+    /// — only a done/cancelled task answers 409 (C7); 401 -> `Unauthorized`
+    pub async fn report(&self, id: i64, rep: &Report) -> Result<(), ClientError> {
         let (code, _) = self
             .request_json(&format!("/api/agent/tasks/{id}/report"), serde_json::to_value(rep).unwrap_or(serde_json::Value::Null))
             .await?;
         match code {
             StatusCode::OK => Ok(()),
-            StatusCode::CONFLICT => Err(format!("report on task {id} conflicted (cancelled)")),
-            c => Err(format!("report on task {id} failed: dispatcher returned {c}")),
+            code => Err(map_status(&format!("report on task {id}"), code)),
         }
     }
 
     /// `POST /api/agent/catalog`: push the enumerated source models
-    pub async fn push_catalog(&self, models: &[ModelInfo], source_ok: bool) -> Result<(), String> {
+    pub async fn push_catalog(&self, models: &[ModelInfo], source_ok: bool) -> Result<(), ClientError> {
         let body = serde_json::json!({
             "models": models,
             "source_ok": source_ok,
@@ -114,13 +149,13 @@ impl Client {
         if code.is_success() {
             Ok(())
         } else {
-            Err(format!("catalog push failed: dispatcher returned {code}"))
+            Err(map_status("catalog push", code))
         }
     }
 
     /// POST `body` as JSON to `path`, returning `(status, response body)`.
-    /// Transport errors (connection refused, timeout) surface as Err.
-    async fn request_json(&self, path: &str, body: serde_json::Value) -> Result<(StatusCode, String), String> {
+    /// Connection-level failures surface as `Transport`.
+    async fn request_json(&self, path: &str, body: serde_json::Value) -> Result<(StatusCode, String), ClientError> {
         let uri = join_uri(&self.base, path)?;
         let req = Request::builder()
             .method(Method::POST)
@@ -129,27 +164,27 @@ impl Client {
             .header(AUTHORIZATION, format!("Bearer {}", self.token))
             .header("x-ims-agent-id", &self.agent_id)
             .body(Full::from(Bytes::from(body.to_string())))
-            .map_err(|e| format!("request build failed: {e}"))?;
+            .map_err(|e| ClientError::Transport(format!("request build failed: {e}")))?;
 
         let resp = self
             .http
             .request(req)
             .await
-            .map_err(|e| format!("dispatcher unreachable: {e}"))?;
+            .map_err(|e| ClientError::Transport(format!("dispatcher unreachable: {e}")))?;
         let status = resp.status();
         let bytes = BodyExt::collect(resp.into_body())
             .await
-            .map_err(|e| format!("response read failed: {e}"))?
+            .map_err(|e| ClientError::Transport(format!("response read failed: {e}")))?
             .to_bytes();
         Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
     }
 }
 
 /// Append `path` to the base URI, keeping scheme + authority
-fn join_uri(base: &Uri, path: &str) -> Result<Uri, String> {
-    let scheme = base.scheme().ok_or_else(|| "base URL has no scheme".to_string())?;
-    let authority = base.authority().ok_or_else(|| "base URL has no authority".to_string())?;
+fn join_uri(base: &Uri, path: &str) -> Result<Uri, ClientError> {
+    let scheme = base.scheme().ok_or_else(|| ClientError::Transport("base URL has no scheme".to_string()))?;
+    let authority = base.authority().ok_or_else(|| ClientError::Transport("base URL has no authority".to_string()))?;
     let s = format!("{scheme}://{authority}{path}");
-    s.parse().map_err(|e| format!("built invalid URI {s:?}: {e}"))
+    s.parse().map_err(|e| ClientError::Transport(format!("built invalid URI {s:?}: {e}")))
 }
 
