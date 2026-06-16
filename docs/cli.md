@@ -26,7 +26,8 @@ IMS_AGENT_TOKEN=<与调度器一致> ims-agent
 - 启动必填三项: `IMS_AGENT_TOKEN` (推荐从调度器 Web "节点管理" 页生成凭据, 明文只显示一次), `IMS_DISPATCHER_URL` (调度器地址, 如 `http://192.168.201.23:8080`), `IMS_MODEL_ROOT` (源节点模型权重目录, 如 `/data/models`); 缺任一项启动直接报错, 不带默认值静默跑错
 - 兼容模式: 调度器从未生成过凭据时, 全局 `IMS_AGENT_TOKEN` 也可作 Bearer 启动; 生成过任何凭据后立即失效
 - `IMS_AGENT_ID` 为该 agent 的身份标识(默认 `default`), 以 `x-ims-agent-id` 头随每个请求上报, 调度器首次接触时自动注册; 多网络部署时各 agent 必须唯一
-- 可选覆盖: `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` (默认 `/data/models`) `IMS_MAX_RUNNING` `IMS_LEASE_SECS` `IMS_HEARTBEAT_SECS` `IMS_RETRY_LIMIT` `IMS_POLL_INTERVAL_SECS`
+- 模型目录采集双路径: 不配 `IMS_SOURCE_HOST` = agent 与源节点同机, 直接读本机 `IMS_MODEL_ROOT` (零 SSH, 零凭据); 仅当源节点是另一台机器时才配 `IMS_SOURCE_HOST` (+ 按需 `IMS_SOURCE_USER` `IMS_SOURCE_PASS`), 走 SSH 扫描; 模型判据为 "目录直接含至少一个文件", 平台层目录 (如 HuggingFace/ModelScope) 不当作模型, 三层 root/平台/作者/模型 布局可完整扫出
+- 可选覆盖: `IMS_SOURCE_HOST` (仅远程源节点需要; 同机部署不配即走本地磁盘) `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` (默认 `/data/models`) `IMS_MAX_RUNNING` `IMS_LEASE_SECS` `IMS_HEARTBEAT_SECS` `IMS_RETRY_LIMIT` `IMS_POLL_INTERVAL_SECS`
 - systemd: `deploy/ims-agent.service`, 部署在源节点侧机器; 常驻配置走环境文件 `/etc/ims/ims-agent.env` (样例 `deploy/ims-agent.env.example`, 属主 root:ims, 权限 0640), unit 的 `ExecStartPre` 先跑 `ims-agent --validate-config`, 缺必填项时服务拒绝启动
 
 ## 健康检查
