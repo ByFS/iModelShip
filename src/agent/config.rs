@@ -31,9 +31,16 @@ pub struct AgentConfig {
     /// How often a failing task is requeued before Done(Fail)
     /// (`IMS_RETRY_LIMIT`, default 3)
     pub retry_limit: u64,
-    /// Source node the agent SSHes from (the machine running it)
-    pub source_host: String,
+    /// Source node the agent SSHes to for catalog scans
+    /// (`IMS_SOURCE_HOST`). `None` = the agent runs on (or beside) the
+    /// source node and scans the local filesystem — no SSH leg, no
+    /// credentials. Set only for a genuinely remote source node
+    pub source_host: Option<String>,
+    /// Source node SSH user (`IMS_SOURCE_USER`, default root) — only
+    /// used when `source_host` is set
     pub source_user: String,
+    /// Source node SSH password (`IMS_SOURCE_PASS`) — only used when
+    /// `source_host` is set
     pub source_pass: Option<String>,
     /// Optional SSH private key path for the source leg
     pub identity: Option<String>,
@@ -110,7 +117,7 @@ impl AgentConfig {
             heartbeat_secs,
             max_running,
             retry_limit,
-            source_host: env_or("IMS_SOURCE_HOST", "127.0.0.1"),
+            source_host: env_nonempty("IMS_SOURCE_HOST"),
             source_user: env_or("IMS_SOURCE_USER", "root"),
             source_pass: env_nonempty("IMS_SOURCE_PASS"),
             identity: env_nonempty("IMS_IDENTITY"),

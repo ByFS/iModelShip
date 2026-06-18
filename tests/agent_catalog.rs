@@ -26,7 +26,7 @@ fn agent_config(base: &str) -> AgentConfig {
         heartbeat_secs: Duration::from_secs(20),
         max_running: 2,
         retry_limit: 3,
-        source_host: "192.0.2.10".into(),
+        source_host: Some("192.0.2.10".into()),
         source_user: "svc".into(),
         source_pass: Some("pw".into()),
         identity: None,
@@ -119,4 +119,114 @@ async fn catalog_error_marks_source_unreachable() {
     let pushes = seen.pushes.lock().unwrap().clone();
     assert_eq!(pushes.len(), 1, "one push per cycle");
     assert!(!pushes[0].1, "unreachable source reports source_ok=false");
+}
+
+// ---- Local enumeration (no IMS_SOURCE_HOST: walk the disk) ----
+
+use std::fs;
+
+fn write(path: &std::path::Path, bytes: &[u8]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+#[tokio::test]
+async fn local_scan_finds_three_level_models_and_skips_platform_dirs() {
+    let tmp = tempfile_dir();
+    // The user's real layout: root/platform/author/model with HuggingFace
+    // and ModelScope as platform layers
+    write(&tmp.join("HuggingFace/Qwen/Qwen3-VL-2B/config.json"), b"{}");
+    write(&tmp.join("HuggingFace/Qwen/Qwen3-VL-2B/model.safetensors"), &[1u8; 100]);
+    write(&tmp.join("HuggingFace/DeepSeek-R1/config.json"), b"{}");
+    write(&tmp.join("ModelScope/OpenBMB/MiniCPM5-1B/config.json"), b"{}");
+
+    let models = ims::agent::catalog::enumerate(&local_cfg(&tmp)).await.unwrap();
+    assert_eq!(models.len(), 3, "platform dirs are not models: {models:?}");
+    let by_name: std::collections::BTreeMap<&str, &ModelInfo> = models
+        .iter()
+        .map(|m| (m.name.as_str(), m))
+        .collect();
+    let qwen = by_name["Qwen3-VL-2B"];
+    assert_eq!(qwen.author, "Qwen", "author = the directory right above the model");
+    assert_eq!(qwen.files, 2);
+    assert_eq!(qwen.size_bytes, 102, "recursive byte size, config.json is 2 bytes");
+    assert!(by_name.contains_key("DeepSeek-R1"), "three-deep model enumerated");
+    assert!(by_name.contains_key("MiniCPM5-1B"), "second platform enumerated");
+    // HuggingFace/DeepSeek-R1: files sit directly in DeepSeek-R1, so it is
+    // the model and its platform dir is the author
+    assert_eq!(by_name["DeepSeek-R1"].author, "HuggingFace");
+    assert_eq!(by_name["MiniCPM5-1B"].author, "OpenBMB");
+}
+
+#[tokio::test]
+async fn local_scan_reports_anchor_and_flat_layout() {
+    let tmp = tempfile_dir();
+    // Flat author/model layout, matching the SSH script's assumption
+    write(&tmp.join("Qwen/Qwen3-VL-2B/config.json"), b"{}");
+    // Anchored model: the icheck anchor marker exists
+    write(
+        &tmp.join("Qwen/Anchored-1/.iCheck/anchor/anchor_hash.json"),
+        b"{}",
+    );
+    write(&tmp.join("Qwen/Anchored-1/model.bin"), b"x");
+
+    let models = ims::agent::catalog::enumerate(&local_cfg(&tmp)).await.unwrap();
+    assert_eq!(models.len(), 2);
+    let anchored: Vec<_> = models.iter().filter(|m| m.name == "Anchored-1").collect();
+    assert_eq!(anchored.len(), 1);
+    assert!(anchored[0].anchored, ".iCheck/anchor/anchor_hash.json marks anchored");
+    assert_eq!(anchored[0].files, 2, "anchor marker counts as a file");
+    let plain: Vec<_> = models.iter().filter(|m| m.name == "Qwen3-VL-2B").collect();
+    assert!(!plain[0].anchored);
+}
+
+#[tokio::test]
+async fn local_scan_missing_root_reports_error_and_unreachable() {
+    let tmp = tempfile_dir();
+    let gone = tmp.join("does-not-exist");
+    // The loop folds the enumeration error into source_ok=false + empty push
+    let seen = Arc::new(Seen::default());
+    let base = fake_dispatcher(seen.clone()).await;
+    let mut cfg = local_cfg(&gone);
+    cfg.dispatcher_url = base.clone();
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    CatalogLoop::cycle(&Arc::new(cfg), &client).await.expect_err("cycle returns the error");
+    let pushes = seen.pushes.lock().unwrap().clone();
+    assert_eq!(pushes.len(), 1);
+    assert!(!pushes[0].1, "unreadable local root reports source_ok=false");
+    assert!(pushes[0].0.is_empty(), "no models when the root is missing");
+}
+
+/// An AgentConfig with no IMS_SOURCE_HOST: local scan mode
+fn local_cfg(root: &std::path::Path) -> AgentConfig {
+    AgentConfig {
+        agent_id: "net-a".to_string(),
+        dispatcher_url: "http://127.0.0.1:1".to_string(),
+        token: "t0".into(),
+        poll_interval: Duration::from_secs(2),
+        lease_secs: 60,
+        heartbeat_secs: Duration::from_secs(20),
+        max_running: 2,
+        retry_limit: 3,
+        source_host: None,
+        source_user: "root".into(),
+        source_pass: None,
+        identity: None,
+        model_root: root.to_string_lossy().into_owned(),
+        target_root: "/data/models".into(),
+    }
+}
+
+/// A fresh temp directory for one test
+fn tempfile_dir() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "ims-catalog-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&d).unwrap();
+    d
 }

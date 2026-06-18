@@ -1,7 +1,21 @@
-//! Catalog enumeration: the agent lists the models on its source node over
-//! SSH and pushes them to the dispatcher periodically, so the dispatcher's
-//! catalog cache stays fresh without ever holding source credentials.
+//! Catalog enumeration: the agent lists the models on its source node and
+//! pushes them to the dispatcher periodically, so the dispatcher's
+//! catalog cache stays fresh without the dispatcher holding source
+//! credentials.
+//!
+//! Two enumeration paths, chosen by `IMS_SOURCE_HOST`:
+//! - unset: the agent runs on (or beside) the source node and walks the
+//!   local filesystem directly — no SSH leg, no credentials
+//! - set: a genuinely remote source node, scanned over SSH with the
+//!   existing tab-separated script
+//!
+//! Both produce the same `ModelInfo` list. A directory counts as a model
+//! when it holds at least one non-directory entry, so three-level
+//! layouts (root/platform/author/model, e.g. HuggingFace and ModelScope
+//! platform layers) enumerate fully while platform directories
+//! themselves — pure subdirectory containers — are not reported.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -54,20 +68,38 @@ pub fn parse_catalog_output(out: &str) -> Vec<ModelInfo> {
     models
 }
 
-/// Enumerate the source node's models over SSH. The whole round-trip is
-/// capped at 5s so a wedged source cannot stall the agent loop.
+/// Enumerate the source node's models. `IMS_SOURCE_HOST` set -> SSH scan
+/// of the remote node (round-trip capped at 5s so a wedged source cannot
+/// stall the agent loop); unset -> walk the local `model_root` directly,
+/// no SSH leg and no credentials.
 pub async fn enumerate(cfg: &AgentConfig) -> Result<Vec<ModelInfo>, String> {
+    match &cfg.source_host {
+        Some(host) => enumerate_ssh(cfg, host).await,
+        None => {
+            // Local disk reads are blocking work: keep them off the
+            // async loop; the agent's claim polling stays responsive
+            let root = cfg.model_root.clone();
+            tokio::task::spawn_blocking(move || enumerate_local(&root))
+                .await
+                .map_err(|e| format!("local enumeration task failed: {e}"))?
+        }
+    }
+}
+
+/// The SSH scan: run the tab-separated enumeration script on the remote
+/// source node, then parse its output.
+async fn enumerate_ssh(cfg: &AgentConfig, host: &str) -> Result<Vec<ModelInfo>, String> {
     let script = catalog_script(&cfg.model_root);
     let ssh = tokio::time::timeout(
         Duration::from_secs(5),
         crate::exec::ssh::Ssh::connect(
-            &cfg.source_host,
+            host,
             &cfg.source_user,
             cfg.source_pass.as_deref(),
         ),
     )
     .await
-    .map_err(|_| format!("source connect timed out: {}", cfg.source_host))?
+    .map_err(|_| format!("source connect timed out: {host}"))?
     .map_err(|e| e.to_string())?;
 
     let (code, stdout, stderr) = tokio::time::timeout(Duration::from_secs(5), ssh.exec(&script))
@@ -78,6 +110,85 @@ pub async fn enumerate(cfg: &AgentConfig) -> Result<Vec<ModelInfo>, String> {
         return Err(stderr);
     }
     Ok(parse_catalog_output(&stdout))
+}
+
+/// Walk a local model root. A directory is a model when it directly holds
+/// at least one non-directory entry; pure containers (only subdirectories)
+/// descend instead. This enumerates both the flat author/model layout
+/// the SSH script assumes and deeper platform/author/model layouts
+/// (HuggingFace, ModelScope) without reporting the platform layers as
+/// models. author = parent directory name, name = the model directory's
+/// own name, so `root/HuggingFace/DeepSeek-R1` reports author=HuggingFace,
+/// name=DeepSeek-R1.
+fn enumerate_local(root: &str) -> Result<Vec<ModelInfo>, String> {
+    let root = Path::new(root);
+    let mut models = Vec::new();
+    // Directories still to consider: (path, depth from root). Depth 0 is
+    // the configured root itself, which is never a model
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let entries = dir
+            .read_dir()
+            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        // One pass over the entries: direct file content vs subdirectories
+        let mut has_file = false;
+        let mut subdirs = Vec::new();
+        for entry in entries {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if path.is_dir() {
+                subdirs.push(path);
+            } else {
+                has_file = true;
+            }
+        }
+        if depth > 0 && has_file {
+            // Holds files: this directory is a model
+            let author = dir
+                .parent()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let name = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let (size_bytes, files) = dir_stats(&dir);
+            let anchored = dir.join(".iCheck/anchor/anchor_hash.json").is_file();
+            models.push(ModelInfo {
+                author,
+                name,
+                size_bytes,
+                files,
+                anchored,
+            });
+        } else {
+            // The root, or a pure container directory: descend
+            for sub in subdirs {
+                stack.push((sub, depth + 1));
+            }
+        }
+    }
+    // Deterministic order: the stack pops in reverse, tests and the UI
+    // should not depend on readdir order
+    models.sort_by(|a, b| (&a.author, &a.name).cmp(&(&b.author, &b.name)));
+    Ok(models)
+}
+
+/// Recursive byte size and file count of a directory — the `du -sb` +
+/// `find -type f | wc -l` pair the SSH script computes.
+fn dir_stats(dir: &Path) -> (u64, u64) {
+    let mut size: u64 = 0;
+    let mut files = 0;
+    for entry in walkdir::WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                size = size.saturating_add(meta.len());
+                files += 1;
+            }
+        }
+    }
+    (size, files)
 }
 
 /// The periodic catalog loop: enumerate, push, sleep. Runs beside the task
