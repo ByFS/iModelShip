@@ -104,10 +104,13 @@ Environment:
                          stay below IMS_LEASE_SECS)
   IMS_MAX_RUNNING        concurrent task limit (default: 2)
   IMS_RETRY_LIMIT        requeue limit (default: 3)
-  IMS_SOURCE_HOST        source node host for catalog scans
-                         (default: 127.0.0.1)
-  IMS_SOURCE_USER        source node SSH user (default: root)
-  IMS_SOURCE_PASS        source node SSH password
+  IMS_SOURCE_HOST        remote source node host, when the models live
+                         on a different machine than this agent — set
+                         only for that case; unset = scan the local
+                         IMS_MODEL_ROOT directly (no SSH, no
+                         IMS_SOURCE_USER/IMS_SOURCE_PASS needed)
+  IMS_SOURCE_USER        remote source node SSH user (default: root)
+  IMS_SOURCE_PASS        remote source node SSH password
   IMS_IDENTITY           private key for keyless target logins
   IMS_MODEL_ROOT         (required) model weight directory on the source
                          node, e.g. /data/models — catalog scans and
