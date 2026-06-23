@@ -800,23 +800,17 @@
 
       <!-- 节点管理 -->
       <section class="section" id="view-agents" hidden>
-        <div class="admin-grid">
-          <div class="card" style="margin-bottom:0;">
-            <h2>Agent 凭据</h2>
-            <div style="display:flex;gap:8px;align-items:flex-end;">
-              <div class="field" style="flex:1;margin:0;">
-                <label class="field-label">Agent ID</label>
-                <input id="genTokenAgent" type="text" placeholder="net-a">
-              </div>
-              <button class="btn-primary btn-sm" id="genTokenBtn" onclick="generateToken()">生成凭据</button>
+        <div class="card" style="margin-bottom:0;">
+          <h2>节点管理</h2>
+          <div style="display:flex;gap:8px;align-items:flex-end;">
+            <div class="field" style="flex:1;margin:0;">
+              <label class="field-label">Agent ID</label>
+              <input id="genTokenAgent" type="text" placeholder="net-a">
             </div>
-            <div class="hint-block" id="tokenReveal" style="display:none;"></div>
-            <div id="tokenList"></div>
+            <button class="btn-primary btn-sm" id="genTokenBtn" onclick="generateToken()">生成凭据</button>
           </div>
-          <div class="card" style="margin-bottom:0;">
-            <h2>传输代理</h2>
-            <div id="agentList"></div>
-          </div>
+          <div class="hint-block" id="tokenReveal" style="display:none;"></div>
+          <div id="tokenList"></div>
         </div>
       </section>
 
@@ -953,7 +947,7 @@
     document.querySelectorAll('.nav-item').forEach(function(n){ n.classList.toggle('active', n.dataset.view === view); });
     if(view === 'dashboard') loadTasks();
     if(view === 'dispatch') renderDispatch();
-    if(view === 'agents') { renderTokens(); renderAgentList(); }
+    if(view === 'agents') { renderTokens(); }
     if(view === 'settings') renderAdmin();
     if(view === 'detail' && detailId != null) loadDetail(detailId);
   }
@@ -1252,103 +1246,82 @@
   function renderAdmin(){
     renderUserList();
   }
-  // Agent 注册表: 每个 agent 一行, 在线状态 + 模型数 + 源可达
-  function renderAgentList(){
-    var el = $('agentList');
-    if(!el){ return; }
-    api('/api/agents').then(function(list){
-      el.textContent = '';
-      if(!(list || []).length){
-        var p = document.createElement('div');
-        p.className = 'hint-block';
-        p.textContent = '暂无 agent 接入, 在源节点侧启动 ims-agent 后自动注册';
-        el.appendChild(p);
-        return;
-      }
-      // 表格式注册表: ID / 来源 IP / 在线状态 / 模型数与源可达
-      var wrap = document.createElement('div');
-      wrap.className = 'tbl-wrap';
-      var tbl = document.createElement('table');
-      tbl.className = 'tbl';
-      tbl.innerHTML = '<thead><tr>'
-        + '<th>Agent ID</th><th>来源 IP</th><th>状态</th><th>模型 / 源</th>'
-        + '</tr></thead><tbody></tbody>';
-      var tb = tbl.querySelector('tbody');
-      list.forEach(function(a){
-        var tr = document.createElement('tr');
-        tr.innerHTML = '<td class="num">' + esc(a.agent) + '</td>'
-          + '<td class="num">' + esc(a.last_ip || '-') + '</td>'
-          + '<td><span class="dot ' + (a.online ? 'ok' : 'err') + '"></span> ' + (a.online ? '在线' : '离线') + '</td>'
-          + '<td>' + (a.models||0) + ' 模型 · ' + (a.source_ok ? '源可达' : '源不可达') + '</td>';
-        tb.appendChild(tr);
-      });
-      wrap.appendChild(tbl);
-      el.appendChild(wrap);
-    }).catch(function(){
-      el.textContent = '';
-      var p = document.createElement('div');
-      p.className = 'hint-block';
-      p.textContent = 'Agent 列表加载失败';
-      el.appendChild(p);
-    });
-  }
-  // Agent 凭据: 列表/生成/吊销; 明文只在生成响应里出现一次
+  // 统一节点表: 凭据表为主 (每凭据一行), agents 注册表左连接提供设备/IP/模型/仓库;
+  // agents 里存在但无任何凭据的 agent (legacy 注册痕迹) 追加为行, 凭据状态列显示 "—"
   function renderTokens(){
     var el = $('tokenList');
     if(!el){ return; }
-    // 设备状态 (在线/离线) 来自 /api/agents, 按 agent_id 关联进凭据行
     var agentsReq = api('/api/agents').then(function(a){ return a; }, function(){ return []; });
     Promise.all([api('/api/agent-tokens'), agentsReq]).then(function(rs){
       var list = rs[0] || [];
-      var onlineByAgent = {};
-      (rs[1] || []).forEach(function(a){ onlineByAgent[a.agent] = a.online; });
+      var infoByAgent = {};
+      (rs[1] || []).forEach(function(a){
+        infoByAgent[a.agent] = a;
+      });
       el.textContent = '';
-      if(!list.length){
+      if(!list.length && !(rs[1] || []).length){
         var p = document.createElement('div');
         p.className = 'hint-block';
         p.textContent = '尚未生成任何凭据; 为每个 agent 生成一个后, 调度器只认这些凭据';
         el.appendChild(p);
         return;
       }
-      // 一张表: ID / IP / 凭据状态 / 设备状态 / 操作
-      // 前端同层守约: 只有已吊销的行才渲染删除按钮, 有效凭据只可吊销
       var wrap = document.createElement('div');
       wrap.className = 'tbl-wrap';
       var tbl = document.createElement('table');
       tbl.className = 'tbl';
       tbl.innerHTML = '<thead><tr>'
-        + '<th>Agent ID</th><th>来源 IP</th><th>凭据状态</th><th>设备状态</th><th style="text-align:right;">操作</th>'
+        + '<th>Agent ID</th><th>来源 IP</th><th>凭据状态</th><th>设备状态</th><th>模型与仓库</th><th style="text-align:right;">操作</th>'
         + '</tr></thead><tbody></tbody>';
       var tb = tbl.querySelector('tbody');
-      list.forEach(function(t){
+      // 行模型: 每条凭据一行, 同一 agent 多条凭据各占一行, 设备列重复
+      var rows = list.map(function(t){
+        return { id: t.agent_id, info: infoByAgent[t.agent_id], cred: t };
+      });
+      // legacy 追加: agents 表有但没有任何凭据行的 agent, 凭据状态 "—", 无操作
+      (rs[1] || []).forEach(function(a){
+        var hasCred = list.some(function(t){ return t.agent_id === a.agent; });
+        if(!hasCred){ rows.push({ id: a.agent, info: a, cred: null }); }
+      });
+      rows.sort(function(x, y){ return x.id < y.id ? -1 : (x.id > y.id ? 1 : 0); });
+      // 前端同层守约: 只有已吊销的行才渲染删除按钮, 有效凭据只可吊销
+      rows.forEach(function(r){
         var tr = document.createElement('tr');
         var idTd = document.createElement('td');
         idTd.className = 'num';
-        idTd.textContent = t.agent_id;
+        idTd.textContent = r.id;
         var ipTd = document.createElement('td');
         ipTd.className = 'num';
-        ipTd.textContent = t.last_ip || '-';
+        ipTd.textContent = (r.info && r.info.last_ip) || '-';
         var stTd = document.createElement('td');
-        stTd.innerHTML = '<span class="dot ' + (t.revoked_at ? 'err' : 'ok') + '"></span> ' + (t.revoked_at ? '已吊销' : '有效');
+        stTd.innerHTML = r.cred
+          ? '<span class="dot ' + (r.cred.revoked_at ? 'err' : 'ok') + '"></span> ' + (r.cred.revoked_at ? '已吊销' : '有效')
+          : '—';
         var devTd = document.createElement('td');
-        var online = onlineByAgent[t.agent_id];
+        var online = r.info && r.info.online;
         devTd.innerHTML = '<span class="dot ' + (online ? 'ok' : 'err') + '"></span> ' + (online ? '在线' : '离线');
+        var repoTd = document.createElement('td');
+        if(r.info){
+          repoTd.textContent = (r.info.models||0) + ' 模型 · ' + (r.info.source_ok ? '仓库可达' : '仓库不可达');
+        } else {
+          repoTd.textContent = '—';
+        }
         var opTd = document.createElement('td');
         opTd.style.textAlign = 'right';
-        if(!t.revoked_at){
+        if(r.cred && !r.cred.revoked_at){
           var btn = document.createElement('button');
           btn.className = 'btn btn-sm';
           btn.textContent = '吊销';
-          btn.onclick = function(){ revokeToken(t.row_id, t.agent_id); };
+          btn.onclick = function(){ revokeToken(r.cred.row_id, r.id); };
           opTd.appendChild(btn);
-        } else {
+        } else if(r.cred && r.cred.revoked_at){
           var del = document.createElement('button');
           del.className = 'btn btn-sm btn-danger';
           del.textContent = '删除';
-          del.onclick = function(){ deleteToken(t.row_id, t.agent_id); };
+          del.onclick = function(){ deleteToken(r.cred.row_id, r.id); };
           opTd.appendChild(del);
         }
-        tr.appendChild(idTd); tr.appendChild(ipTd); tr.appendChild(stTd); tr.appendChild(devTd); tr.appendChild(opTd);
+        tr.appendChild(idTd); tr.appendChild(ipTd); tr.appendChild(stTd); tr.appendChild(devTd); tr.appendChild(repoTd); tr.appendChild(opTd);
         tb.appendChild(tr);
       });
       wrap.appendChild(tbl);
@@ -1357,7 +1330,7 @@
       el.textContent = '';
       var p = document.createElement('div');
       p.className = 'hint-block';
-      p.textContent = '凭据列表加载失败';
+      p.textContent = '节点列表加载失败';
       el.appendChild(p);
     });
   }
@@ -1418,7 +1391,7 @@
   function revokeToken(rowId, agentId){
     if(!confirm('吊销 ' + agentId + ' 的凭据? 该 agent 将立即失去接入权限')){ return; }
     api('/api/agent-tokens/' + rowId + '/revoke', { method:'POST' })
-      .then(function(){ toast('已吊销'); renderTokens(); renderAgentList(); })
+      .then(function(){ toast('已吊销'); renderTokens(); })
       .catch(function(e){ toast('吊销失败: ' + e.message); });
   }
   // 物理删除已吊销的凭据行; 后端只放行已吊销行, 有效凭据 409
