@@ -1,8 +1,8 @@
 # iModelShip
 
-内网 LLM 模型分发与传输平台: 在隔离网络里, 把模型文件从源节点经 **rsync 直达传输** 分发到目标机器, 并用 **iCheck 锚点校验** 保证完整性, 全程进度与结果在网页上可见
+内网 LLM 模型分发与传输平台: 在隔离网络里, 调度器 `ims-agent` 把模型权重从本机**模型仓库目录**经 **rsync 直达传输**分发到目标机, 并用 **iCheck 锚点校验**保证完整性, 全程进度与结果在控制器网页可见
 
-两个二进制: 调度器 **`ims`**(控制面, 纯 HTTP/SSH 管理面)与传输代理 **`ims-agent`**(数据面, 跑在源节点侧, 负责 rsync 传输与校验执行)
+两个二进制: 控制器 **`ims`**(控制面, 纯任务编排与状态管理)与调度器 **`ims-agent`**(数据面, 领任务后从本机模型仓库目录向目标机 rsync 传输并执行校验)
 
 ## 架构
 
@@ -10,12 +10,12 @@
 flowchart LR
     UI[浏览器 UI] <-->|REST + SSE| IMS[ims 调度器<br>任务队列 + SQLite]
     subgraph N1[网络 A]
-        AG1[ims-agent 1] -->|SSH 编排| SRC1[源节点 A]
+        AG1[调度器 ims-agent 1] -->|读仓库| SRC1[模型仓库 A]
         AG1 -->|SSH 管理面<br>临时钥 + icheck| T1[目标机器 X]
         SRC1 -->|rsync 数据面直达| T1
     end
     subgraph N2[网络 B]
-        AG2[ims-agent 2] -->|SSH 编排| SRC2[源节点 B]
+        AG2[调度器 ims-agent 2] -->|读仓库| SRC2[模型仓库 B]
         AG2 -->|SSH 管理面<br>临时钥 + icheck| T2[目标机器 Y]
         SRC2 -->|rsync 数据面直达| T2
     end
@@ -24,7 +24,7 @@ flowchart LR
 ```
 
 - 控制面: `ims` 只做任务编排与状态机(claim 领取 / report 应用 / 租约与重试), 不再执行任何传输
-- 数据面: `ims-agent` 领取任务后, SSH 登录目标机注入一把临时公钥, 再用 rsync 让**源节点直接向目标机**推数据(数据不经过调度器或代理进程)
+- 数据面: `ims-agent` 领取任务后, SSH 登录目标机注入一把临时公钥, 再用 rsync 从**本机模型仓库目录直达目标机**推数据(数据不经过控制器)
 - 校验面: `ims-agent` 把内嵌的 `icheck` 二进制推到目标机临时目录原地执行 `icheck verify`, 按退出码与报告判定结果
 - 取消与回收: `ims` 取消任务后, 代理的下一次 report 收到 409 即删除目标机上的临时钥再放弃任务；代理执行期持续发心跳续租, 心跳 409 同样触发清理
 - 前端: `static/index.html`, REST + SSE(EventSource), 模型目录来自代理上报的 catalog 缓存
@@ -38,7 +38,7 @@ flowchart LR
 - iCheck 锚点校验: 内嵌二进制推送, 原地执行, 报告解析(`--json` 与人类可读两种)
 - 用户与角色: `admin` / `user`, Argon2id 口令散列, 私有 cookie 会话
 - keyless 免密登录: 目标机免密, 代理经 `IMS_IDENTITY` 私钥直连目标机(无需目标机密码)
-- 代理 catalog 循环: 每 30s 枚举源节点模型并上报, 源不可达时上报 `source_ok=false`
+- 调度器 catalog 循环: 每 30s 枚举本机模型仓库并上报, 仓库不可达时上报 `source_ok=false`
 - 多 agent 支持: 每个隔离网络一套 `ims-agent`(`IMS_AGENT_ID` 区分), 任务提交时显式选 agent, claim 只发给匹配 agent; catalog 按 agent 分键合并展示
 - Agent 凭据管理: 每个凭据绑定一个 agent_id, Web 节点管理页生成/吊销; 明文只在生成时显示一次, 库里只存 SHA-256; 生成过凭据后全局共享 token 失效
 
@@ -78,7 +78,7 @@ cargo build --release
 # 指定端口
 ./target/release/ims serve --port 8081
 
-# 在源节点侧运行代理(env 驱动, 无子命令)
+# 在调度器机器运行 ims-agent(env 驱动, 无子命令; 模型仓库目录默认在本机)
 IMS_DISPATCHER_URL=http://ims.internal:8080 IMS_AGENT_TOKEN=... \
   ./target/release/ims-agent
 
@@ -107,7 +107,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | `IMS_LEASE_SECS` | `60` | claim 租约时长(秒) |
 | `IMS_RETRY_LIMIT` | `3` | 失败重试上限 |
 
-### 传输代理 (ims-agent)
+### 调度器 (ims-agent)
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
@@ -118,11 +118,11 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | `IMS_HEARTBEAT_SECS` | `20` | 心跳间隔(秒), 必须小于租约时长 |
 | `IMS_MAX_RUNNING` | `2` | 并发任务数上限 |
 | `IMS_RETRY_LIMIT` | `3` | 与调度器一致的重试上限 |
-| `IMS_SOURCE_HOST` | — (不配) | 仅远程源节点需要: 源节点与 agent 不同机时配置, catalog 走 SSH 扫描; 不配 = agent 与源节点同机, 直接读本机 `IMS_MODEL_ROOT`, 零 SSH 零凭据 |
-| `IMS_SOURCE_USER` | `root` | 远程源节点 SSH 用户(仅 `IMS_SOURCE_HOST` 配置时使用) |
-| `IMS_SOURCE_PASS` | — | 远程源节点 SSH 密码(仅 `IMS_SOURCE_HOST` 配置时使用) |
+| `IMS_SOURCE_HOST` | — (不配) | 仅仓库目录在另一台机器时需要: 配置后 catalog 走 SSH 扫描; 不配 = 仓库在本机, 直接读 `IMS_MODEL_ROOT`, 零 SSH 零凭据 |
+| `IMS_SOURCE_USER` | `root` | 仓库所在机器的 SSH 用户(仅 `IMS_SOURCE_HOST` 配置时使用) |
+| `IMS_SOURCE_PASS` | — | 仓库所在机器的 SSH 密码(仅 `IMS_SOURCE_HOST` 配置时使用) |
 | `IMS_IDENTITY` | — | keyless 目标机私钥路径 |
-| `IMS_MODEL_ROOT` | — (必填) | 源节点模型权重目录, catalog 枚举与 rsync 传输的读取起点 |
+| `IMS_MODEL_ROOT` | — (必填) | 本机模型仓库目录, catalog 枚举与 rsync 传输的读取起点 |
 | `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
 
 ## API 概览
@@ -142,7 +142,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | GET | `/api/agents` | 已注册 agent 列表(在线状态 / 模型数 / 源可达) |
 | GET/POST | `/api/agent-tokens` | 凭据列表 / 生成凭据(明文仅创建响应可见一次) |
 | POST | `/api/agent-tokens/{id}/revoke` | 吊销凭据(立即生效) |
-| GET | `/api/status` | 分发器/队列/源节点在线状态 |
+| GET | `/api/status` | 控制器/队列/模型仓库在线状态 |
 | GET/POST | `/api/tasks` | 任务列表 / 创建任务 |
 | GET | `/api/tasks/{id}` | 任务详情 |
 | POST | `/api/tasks/{id}/cancel` | 取消任务(在途代理下次 report 收 409 后清理) |
@@ -163,7 +163,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 见 `deploy/ims.service` 与 `deploy/ims-agent.service`:
 
 - 调度器二进制 `/usr/local/bin/ims`, 环境文件 `/etc/ims/ims.env`
-- 代理二进制 `/usr/local/bin/ims-agent`(部署在源节点侧机器), 环境文件 `/etc/ims/ims-agent.env`
+- 调度器二进制 `/usr/local/bin/ims-agent`(部署在模型仓库所在机器), 环境文件 `/etc/ims/ims-agent.env`
 - 环境文件样例入库: `deploy/ims.env.example` 与 `deploy/ims-agent.env.example`, 拷去改值即可; 文件含凭据, 属主 `root:ims`, 权限 `0640`
 - 代理启动预检: unit 的 `ExecStartPre` 先跑 `ims-agent --validate-config`, 环境文件缺必填项(令牌/调度器地址/模型目录)时服务拒绝启动而不是进入重启循环
 - 数据目录 `/var/lib/ims`(`StateDirectory=ims` 自动创建, 仅调度器写)
@@ -178,7 +178,7 @@ sudo mkdir -p /etc/ims && sudo install -o root -g ims -m 0640 deploy/ims.env.exa
 # 编辑 /etc/ims/ims.env 填入 IMS_AGENT_TOKEN 等值, 然后:
 sudo systemctl daemon-reload && sudo systemctl enable --now ims
 
-# 代理(源节点侧机器)
+# 调度器 ims-agent(模型仓库所在机器)
 sudo useradd -r ims 2>/dev/null
 sudo install -m 0755 target/x86_64-unknown-linux-musl/release/ims-agent /usr/local/bin/ims-agent
 sudo install -m 0644 deploy/ims-agent.service /etc/systemd/system/ims-agent.service
