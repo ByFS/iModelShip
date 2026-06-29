@@ -180,7 +180,7 @@ pub async fn execute_task(
     client: Arc<Client>,
     claimed: Claimed,
 ) -> Result<(), ClientError> {
-    let ctx = ExecContext::from_claim(&claimed);
+    let ctx = ExecContext::from_claim(&claimed, &cfg);
     let rep = Arc::new(Reporter::new(client.clone(), claimed.id, claimed.generation));
 
     // ModelInfo for the transfer/verify phases (files/size from the claim)
