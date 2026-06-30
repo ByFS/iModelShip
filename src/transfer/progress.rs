@@ -1,11 +1,12 @@
-//! rsync `--info=progress2` output parsing and transfer driving.
+//! rsync invocation and progress parsing for the local data plane.
 //!
-//! `run_rsync` executes rsync on the *source* host (via the existing SSH
-//! session to that host) so the data plane goes source -> target directly,
-//! never through the dispatcher. Progress lines are parsed from the rsync
-//! stdout and forwarded through `on_progress`.
+//! `run_rsync` executes rsync on this machine (the model repository is
+//! always local to the agent) so the data plane goes agent -> target
+//! directly, never through the dispatcher. Progress lines are parsed
+//! from the rsync stdout and forwarded through `on_progress`.
 
-use crate::exec::ssh::{shell_escape, Ssh, SshError};
+use crate::exec::ssh::shell_escape;
+
 
 /// One parsed `--info=progress2` update.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,44 +63,57 @@ pub fn parse_progress2(line: &str) -> Option<Progress> {
     })
 }
 
-/// Run rsync on the source host to transfer `src` to `dst`, feeding each
-/// parsed progress2 line to `on_progress`.
+/// Run rsync locally to transfer `src` to `dst` on the target, feeding
+/// each parsed progress2 line to `on_progress`.
 ///
-/// The data plane is source -> target directly; rsync's `-e` remote shell is
-/// `ssh <user>@<target>`. `identity` (a private key path on the source node)
-/// authenticates the source to the target; when `None`, the source's default
-/// SSH identity is used.
+/// The data plane is this machine -> target directly; rsync's `-e`
+/// remote shell is `ssh <user>@<target>`. `identity` (a private key path
+/// on this machine, staged per task) authenticates to the target; when
+/// `None`, the default SSH identity is used.
+///
+/// Local arguments go as separate argv entries — no shell runs on this
+/// side, so the source path never needs escaping; the destination is
+/// assembled for rsync's own remote syntax.
 pub async fn run_rsync(
-    ssh: &Ssh,
     src: &str,
     target: &str,
     ssh_user: &str,
     dst: &str,
     identity: Option<&str>,
     mut on_progress: impl FnMut(Progress),
-) -> Result<(), SshError> {
+) -> Result<(), String> {
     let remote = format!("{ssh_user}@{target}:{}", shell_escape(dst));
-    let rsh = match identity {
-        Some(id) => format!(
-            "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i {}",
-            shell_escape(id)
-        ),
-        None => "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null".to_string(),
-    };
-    let cmd = format!(
-        "rsync -aP --info=progress2 --partial -e '{}' '{}' '{}'",
-        rsh,
-        shell_escape(src),
-        remote
-    );
-    let (code, stdout, stderr) = ssh.exec(&cmd).await?;
+    let mut cmd = tokio::process::Command::new("rsync");
+    cmd.arg("-aP")
+        .arg("--info=progress2")
+        .arg("--partial")
+        .arg("-e");
+    match identity {
+        Some(id) => {
+            cmd.arg(format!(
+                "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i {id}"
+            ));
+        }
+        None => {
+            cmd.arg("ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null");
+        }
+    }
+    // `--` ends option parsing: only the source and remote destination
+    // follow, so paths that start with `-` stay paths
+    cmd.arg("--").arg(src).arg(&remote);
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| format!("cannot run rsync: {e} (is it installed?)"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     for line in stdout.lines() {
         if let Some(p) = parse_progress2(line) {
             on_progress(p);
         }
     }
-    if code != 0 {
-        return Err(SshError::Channel(stderr));
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Err(format!("rsync failed ({}): {stderr}", out.status));
     }
     Ok(())
 }
