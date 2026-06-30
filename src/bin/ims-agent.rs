@@ -104,16 +104,19 @@ Environment:
                          stay below IMS_LEASE_SECS)
   IMS_MAX_RUNNING        concurrent task limit (default: 2)
   IMS_RETRY_LIMIT        requeue limit (default: 3)
-  IMS_SOURCE_HOST        remote source node host, when the models live
-                         on a different machine than this agent — set
-                         only for that case; unset = scan the local
-                         IMS_MODEL_ROOT directly (no SSH, no
-                         IMS_SOURCE_USER/IMS_SOURCE_PASS needed)
-  IMS_SOURCE_USER        remote source node SSH user (default: root)
-  IMS_SOURCE_PASS        remote source node SSH password
-  IMS_IDENTITY           private key for keyless target logins
-  IMS_MODEL_ROOT         (required) model weight directory on the source
-                         node, e.g. /data/models — catalog scans and
+  IMS_SOURCE_HOST        remote repository host, when the model weights
+                         live on a different machine than this agent —
+                         used ONLY for catalog scans; set only for that
+                         case; unset = read the local IMS_MODEL_ROOT
+                         directly (no SSH, no IMS_SOURCE_USER/
+                         IMS_SOURCE_PASS needed)
+  IMS_SOURCE_USER        remote repository SSH user (default: root)
+  IMS_SOURCE_PASS        remote repository SSH password
+  IMS_IDENTITY           private key for keyless target logins (transfers
+                         run on this machine; the controller has no
+                         identity configuration anymore)
+  IMS_MODEL_ROOT         (required) model weight directory on this
+                         machine, e.g. /data/models — catalog scans and
                          rsync reads happen from here
   IMS_TARGET_ROOT        landing root on target machines
                          (default: /data/models)

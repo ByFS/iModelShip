@@ -1,19 +1,23 @@
 //! The executor abstraction for the agent worker: the five lifecycle phases
-//! a claimed task goes through. `RealExecutor` performs them over SSH;
-//! tests inject fakes to observe ordering and cleanup behaviour.
+//! a claimed task goes through. `RealExecutor` performs them over SSH to the
+//! target and a local rsync from the model repository; tests inject fakes
+//! to observe ordering and cleanup behaviour.
 
 use std::future::Future;
 use std::pin::Pin;
 
 use crate::agent::client::Claimed;
+use crate::agent::config::AgentConfig;
 use crate::icheck::verify::VerifyReport;
 use crate::embedded::{ICHECK_AARCH64, ICHECK_X86_64};
 use crate::state::ModelInfo;
 use crate::transfer::progress::run_rsync;
 
-/// Everything one task execution needs, rebuilt from the claim payload.
-/// The target password travels only inside the claim (over the
-/// token-guarded channel) and dies with this struct.
+/// Everything one task execution needs: the dispatcher's claim plus the
+/// agent's own local configuration. The target password travels only
+/// inside the claim (over the token-guarded channel); the model repo
+/// root, target root and keyless identity come from `AgentConfig` and
+/// die with this struct.
 #[derive(Clone)]
 pub struct ExecContext {
     pub task_id: i64,
@@ -21,32 +25,30 @@ pub struct ExecContext {
     pub target_user: String,
     pub target_pass: Option<String>,
     pub keyless: bool,
+    /// Keyless private key path on this machine (`IMS_IDENTITY`)
     pub identity: Option<String>,
-    pub source_host: String,
-    pub source_user: String,
-    pub source_pass: Option<String>,
+    /// Model repository root on this machine (`IMS_MODEL_ROOT`)
     pub model_root: String,
+    /// Destination root on the target machine
     pub target_root: String,
     pub icheck_x86_64: &'static [u8],
     pub icheck_aarch64: &'static [u8],
 }
 
 impl ExecContext {
-    /// Build the context from a claim plus nothing else: every field the
-    /// phases need is either in the claim or a build-time embedded binary.
-    pub fn from_claim(claim: &Claimed) -> ExecContext {
+    /// Build the context from the claim plus the agent's local config:
+    /// the dispatcher ships only task and target credentials, every
+    /// path and identity is this machine's own.
+    pub fn from_claim(claim: &Claimed, cfg: &AgentConfig) -> ExecContext {
         ExecContext {
             task_id: claim.id,
             target_ip: claim.ip.clone(),
             target_user: claim.user.clone(),
             target_pass: claim.pass.clone(),
             keyless: claim.keyless,
-            identity: claim.identity.clone(),
-            source_host: claim.source_host.clone(),
-            source_user: claim.source_user.clone(),
-            source_pass: claim.source_pass.clone(),
-            model_root: claim.model_root.clone(),
-            target_root: claim.target_root.clone(),
+            identity: cfg.identity.clone(),
+            model_root: cfg.model_root.clone(),
+            target_root: cfg.target_root.clone(),
             icheck_x86_64: ICHECK_X86_64,
             icheck_aarch64: ICHECK_AARCH64,
         }
@@ -103,16 +105,9 @@ impl TaskExecutor for RealExecutor {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> {
         let ctx = ctx.clone();
         Box::pin(async move {
-            // Source node: where rsync will run.
-            let _source = crate::exec::ssh::Ssh::connect(
-                &ctx.source_host,
-                &ctx.source_user,
-                ctx.source_pass.as_deref(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            // Target machine: where the ephemeral key is installed. Keyless
-            // tasks authenticate with the configured identity.
+            // The model repository is on this machine: the only leg to
+            // prove is the target, where the ephemeral key is installed.
+            // Keyless tasks authenticate with the configured identity.
             let _target = connect_target(&ctx).await?;
             Ok(())
         })
@@ -134,19 +129,11 @@ impl TaskExecutor for RealExecutor {
                 .await
                 .map_err(|e| e.to_string())?;
 
-            // Drop the private key on the source node so its rsync can
-            // authenticate to the target without a password.
-            let source = crate::exec::ssh::Ssh::connect(
-                &ctx.source_host,
-                &ctx.source_user,
-                ctx.source_pass.as_deref(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            source
-                .write_file(&source_key_path(ctx.task_id), key.private_pem.as_bytes(), 0o600)
-                .await
-                .map_err(|e| e.to_string())?;
+            // Stage the private key on the local disk so rsync's remote
+            // shell can authenticate this machine to the target without
+            // a password. 0o600: it is a live private key.
+            std::fs::write(source_key_path(ctx.task_id), key.private_pem.as_bytes())
+                .map_err(|e| format!("cannot stage ephemeral key locally: {e}"))?;
             Ok(())
         })
     }
@@ -161,13 +148,6 @@ impl TaskExecutor for RealExecutor {
         let model = model.clone();
         let mut on_progress = on_progress;
         Box::pin(async move {
-            let source = crate::exec::ssh::Ssh::connect(
-                &ctx.source_host,
-                &ctx.source_user,
-                ctx.source_pass.as_deref(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
             let src = format!(
                 "{}/{}/{}",
                 ctx.model_root.trim_end_matches('/'),
@@ -181,8 +161,10 @@ impl TaskExecutor for RealExecutor {
                 model.name
             );
             let key_path = source_key_path(ctx.task_id);
+            // rsync runs right here: the repository is local, the data
+            // plane goes this machine -> target directly, never through
+            // the dispatcher
             run_rsync(
-                &source,
                 &src,
                 &ctx.target_ip,
                 &ctx.target_user,
@@ -241,18 +223,8 @@ impl TaskExecutor for RealExecutor {
                     .remove_key(&format!("ims-task-{}", ctx.task_id))
                     .await;
             }
-            // Remove the private key from the source.
-            if let Ok(source) = crate::exec::ssh::Ssh::connect(
-                &ctx.source_host,
-                &ctx.source_user,
-                ctx.source_pass.as_deref(),
-            )
-            .await
-            {
-                let _ = source
-                    .exec(&format!("rm -f {}", source_key_path(ctx.task_id)))
-                    .await;
-            }
+            // Remove the staged private key from the local disk.
+            let _ = std::fs::remove_file(source_key_path(ctx.task_id));
             Ok(())
         })
     }

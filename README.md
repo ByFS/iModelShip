@@ -98,12 +98,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 |---|---|---|
 | `--port` | `8080` | HTTP 监听端口(仅 CLI 参数) |
 | `IMS_DB_PATH` | `/var/lib/ims/ims.db` | SQLite 数据文件路径 |
-| `IMS_MODEL_ROOT` | `/mnt/models` | 源节点模型根目录(claim 下发给代理) |
-| `IMS_SOURCE_HOST` | `127.0.0.1` | 源节点主机(claim 下发给代理) |
-| `IMS_SOURCE_USER` | `root` | 源节点 SSH 用户(claim 下发给代理) |
-| `IMS_SOURCE_PASS` | — | 源节点 SSH 密码(claim 下发给代理) |
-| `IMS_IDENTITY` | — | keyless 免密登录的目标机私钥路径 |
-| `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
+| `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录(展示用; 传输实际用调度器自己的 `IMS_TARGET_ROOT`) |
 | `IMS_LEASE_SECS` | `60` | claim 租约时长(秒) |
 | `IMS_RETRY_LIMIT` | `3` | 失败重试上限 |
 
@@ -121,7 +116,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | `IMS_SOURCE_HOST` | — (不配) | 仅仓库目录在另一台机器时需要: 配置后 catalog 走 SSH 扫描; 不配 = 仓库在本机, 直接读 `IMS_MODEL_ROOT`, 零 SSH 零凭据 |
 | `IMS_SOURCE_USER` | `root` | 仓库所在机器的 SSH 用户(仅 `IMS_SOURCE_HOST` 配置时使用) |
 | `IMS_SOURCE_PASS` | — | 仓库所在机器的 SSH 密码(仅 `IMS_SOURCE_HOST` 配置时使用) |
-| `IMS_IDENTITY` | — | keyless 目标机私钥路径 |
+| `IMS_IDENTITY` | — | keyless 目标机私钥路径(调度器本机持有, keyless 任务执行时直连目标机) |
 | `IMS_MODEL_ROOT` | — (必填) | 本机模型仓库目录, catalog 枚举与 rsync 传输的读取起点 |
 | `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
 

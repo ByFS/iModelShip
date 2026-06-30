@@ -51,7 +51,13 @@ fn map_status(what: &str, code: StatusCode) -> ClientError {
     }
 }
 
-/// One claimed task, as returned by `POST /api/agent/claim`
+/// One claimed task, as returned by `POST /api/agent/claim`.
+///
+/// The payload carries only what the dispatcher alone knows. The model
+/// repo root, target root and keyless identity are the agent's own
+/// configuration (`AgentConfig`): the repo directory always lives on
+/// the machine running the agent, so the dispatcher never ships
+/// repository or identity credentials again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claimed {
     pub id: i64,
@@ -59,17 +65,9 @@ pub struct Claimed {
     pub models: Vec<ClaimedModel>,
     pub ip: String,
     pub user: String,
-    /// Target password, present unless the dispatcher was configured
-    /// keyless for this task
+    /// Target password, present unless the task was submitted keyless
     pub pass: Option<String>,
     pub keyless: bool,
-    /// SSH private key path for the source leg, when configured
-    pub identity: Option<String>,
-    pub source_host: String,
-    pub source_user: String,
-    pub source_pass: Option<String>,
-    pub model_root: String,
-    pub target_root: String,
 }
 
 /// Model entry inside a claim

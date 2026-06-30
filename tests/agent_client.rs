@@ -56,12 +56,6 @@ fn fake_dispatcher(
                         "user": "root",
                         "pass": "secret",
                         "keyless": false,
-                        "identity": serde_json::Value::Null,
-                        "source_host": "src.internal",
-                        "source_user": "svc",
-                        "source_pass": "pw",
-                        "model_root": "/nfs/models",
-                        "target_root": "/data/models",
                     });
                     (claim_status, axum::Json(v)).into_response()
                 }
@@ -127,7 +121,8 @@ async fn client_sends_bearer_and_parses_claim() {
     assert_eq!(claimed.pass.as_deref(), Some("secret"));
     assert_eq!(claimed.models.len(), 1);
     assert_eq!(claimed.models[0].author, "Qwen");
-    assert_eq!(claimed.source_host, "src.internal");
+    // The claim no longer carries repository/identity fields: the agent
+    // owns them locally (see Claimed struct). Contract-checked in api tests.
 
     let calls = seen.lock().unwrap();
     assert_eq!(calls.len(), 1);

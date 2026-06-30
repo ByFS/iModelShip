@@ -12,7 +12,7 @@ ims serve [--port 8080]
 - 推荐流程: 控制器 Web "节点管理" 页为 net-a 生成凭据 → 复制显示的启动行 → 在调度器机器粘贴执行; 吊销凭据后该调度器下一轮 claim 立即 401
 
 - `--port`: HTTP 监听端口, 默认 `8080`
-- 其余配置全部走环境变量: `IMS_MODEL_ROOT` `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_DB_PATH` `IMS_MAX_RUNNING` `IMS_AGENT_TOKEN` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT`
+- 其余配置全部走环境变量: `IMS_TARGET_ROOT` `IMS_DB_PATH` `IMS_MAX_RUNNING` `IMS_AGENT_TOKEN` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT`; 控制器不再持有任何仓库/身份配置 (`IMS_MODEL_ROOT` `IMS_SOURCE_*` `IMS_IDENTITY` 已移除, 全部在调度器侧)
 - 首次启动自动建库建表并写入默认管理员 `admin` / `admin` (Argon2id 哈希), 生产环境首次登录后立即改密
 - systemd: `deploy/ims.service` (含 StateDirectory=/var/lib/ims, 对应默认 `IMS_DB_PATH`)
 

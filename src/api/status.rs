@@ -28,13 +28,13 @@ pub async fn status(
             .max_by_key(|e| e.updated_at);
         match newest {
             Some(e) if e.source_ok => {
-                json!({"reachable": true, "host": st.cfg.source_host, "error": null, "updated_at": e.updated_at})
+                json!({"reachable": true, "error": null, "updated_at": e.updated_at})
             }
             Some(e) => {
-                json!({"reachable": false, "host": null, "error": "source unreachable per latest agent report", "updated_at": e.updated_at})
+                json!({"reachable": false, "error": "repository unreachable per latest agent report", "updated_at": e.updated_at})
             }
             None => {
-                json!({"reachable": false, "host": null, "error": "no agent report yet", "updated_at": 0})
+                json!({"reachable": false, "error": "no agent report yet", "updated_at": 0})
             }
         }
     };
