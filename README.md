@@ -72,8 +72,10 @@ tests/        集成测试
 cargo build --release
 # 产出 target/release/ims 与 target/release/ims-agent
 
-# 运行调度器(默认监听 :8080)
-./target/release/ims serve
+# 运行控制器(默认监听 :8080)
+# 普通用户前台试跑时默认数据库路径 /var/lib/ims 不可写, 会直接报错;
+# 用 IMS_DB_PATH 指向当前用户可写的路径:
+IMS_DB_PATH=./ims.db ./target/release/ims serve
 
 # 指定端口
 ./target/release/ims serve --port 8081
@@ -86,7 +88,7 @@ IMS_DISPATCHER_URL=http://ims.internal:8080 IMS_AGENT_TOKEN=... \
 curl http://127.0.0.1:8080/healthz   # -> ok
 ```
 
-首次启动会用默认口令 **`admin` / `admin`** 播种一个管理员用户, 登录后请立即修改
+首次启动会用默认口令 **`admin` / `admin`** 播种一个管理员用户, 登录后请立即修改; 正式部署用 systemd (`deploy/ims.service`, StateDirectory 提供 /var/lib/ims) 时不需要改 `IMS_DB_PATH`
 
 ## 配置
 
