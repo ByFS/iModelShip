@@ -908,7 +908,23 @@ async fn revoked_credential_drops_agent_from_registry_and_catalog() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
-    // The agent is gone from the registry even though it claimed seconds ago
+    // The agent is gone from the registry even though it claimed seconds
+    // ago — and, no-trace principle, its registry row is PHYSICALLY gone:
+    // re-minting the same agent_id starts from a clean registration
+    {
+        let db = st.db.lock().unwrap();
+        let rows: Vec<String> = db
+            .list_agents()
+            .into_iter()
+            .map(|a| a.agent_id)
+            .collect();
+        assert!(!rows.iter().any(|a| a == "net-a"), "row deleted, not filtered: {rows:?}");
+        assert_eq!(
+            db.count_agent_rows(),
+            0,
+            "physical row gone: net-b has a credential but never registered, so no row remains"
+        );
+    }
     let v = agents_json(&st).await;
     assert!(
         v.iter().all(|a| a["agent"] != "net-a"),

@@ -262,3 +262,116 @@ fn agent_token_lifecycle() {
     // A duplicate hash is rejected by the unique constraint
     assert!(db.insert_agent_token("net-c", "hash-bbb", 1700000050).is_err());
 }
+
+/// The no-trace startup purge: revoked credential rows and orphan agent
+/// registry rows are traces and never survive a restart; business data
+/// (tasks, models, logs, users) is never touched.
+#[test]
+fn purge_traces_keeps_credentialed_agents_and_business_data() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    // Business data that must survive the purge
+    let task = db.insert_task("10.0.0.5", "root", None).expect("insert task");
+    db.insert_models(
+        task,
+        &[TaskModel {
+            author: "Qwen".into(),
+            name: "Qwen3-VL-2B-Instruct".into(),
+            size_bytes: 4,
+            files: 2,
+            anchored: true,
+            verify: false,
+        }],
+    )
+    .expect("insert models");
+    db.append_log(task, "business log line").expect("append log");
+
+    // net-a: one active credential — its registry row must survive
+    db.insert_agent_token("net-a", "hash-aaa", 1700000000).expect("insert");
+    db.touch_agent("net-a", 1700000000, Some("10.0.0.1")).expect("touch");
+
+    // net-b: only a REVOKED credential — its registry row is a trace
+    let revoked_row = db.insert_agent_token("net-b", "hash-bbb", 1700000042).expect("insert");
+    db.touch_agent("net-b", 1700000042, None).expect("touch");
+    assert!(db.revoke_agent_token(revoked_row).expect("revoke"));
+
+    // net-c: no credential at all — a legacy-mode registry row, also a trace
+    db.touch_agent("net-c", 1700000042, None).expect("touch");
+
+    db.purge_traces().expect("purge");
+
+    // Active-credential agent kept; credential-less agents purged
+    let agents = db.list_agents();
+    assert_eq!(agents.len(), 1, "only net-a survives: {agents:?}");
+    assert_eq!(agents[0].agent_id, "net-a");
+
+    // The revoked credential row itself is gone (physically deleted)
+    let tokens = db.list_agent_tokens();
+    assert_eq!(tokens.len(), 1, "revoked row purged: {tokens:?}");
+    assert_eq!(tokens[0].agent_id, "net-a");
+    assert_eq!(tokens[0].revoked_at, None);
+
+    // Business data untouched
+    assert_eq!(db.list_tasks().len(), 1);
+    assert_eq!(db.task_models(task).len(), 1);
+    assert_eq!(db.task_logs(task).len(), 1);
+}
+
+/// Purge in pure legacy mode (no credential ever minted): every agent
+/// registry row is a transient trace and the wipe is total.
+#[test]
+fn purge_traces_legacy_mode_wipes_all_agents() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    db.touch_agent("net-a", 1700000000, None).expect("touch a");
+    db.touch_agent("net-b", 1700000042, None).expect("touch b");
+
+    db.purge_traces().expect("purge");
+
+    assert!(db.list_agents().is_empty(), "legacy rows are all traces");
+    // An agent re-registering after the purge works
+    db.touch_agent("net-a", 1700000100, None).expect("re-touch");
+    let agents = db.list_agents();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].registered_at, 1700000100, "fresh registration after wipe");
+}
+
+/// The order inside purge matters: revoked rows are deleted BEFORE the
+/// legacy check. Revoking the last remaining credential must NOT
+/// resurrect legacy mode and keep the agent row — after the purge the
+/// store is in pure-legacy shape and every registry row is a trace.
+#[test]
+fn purge_traces_after_revoking_last_credential_is_total() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    let row = db.insert_agent_token("net-a", "hash-aaa", 1700000000).expect("insert");
+    db.touch_agent("net-a", 1700000000, None).expect("touch");
+    // Revoke the only credential; the registry row is now orphaned
+    assert!(db.revoke_agent_token(row).expect("revoke"));
+
+    db.purge_traces().expect("purge");
+
+    assert!(
+        db.list_agents().is_empty(),
+        "no active credential = pure legacy: the orphan row must not survive"
+    );
+    assert!(db.list_agent_tokens().is_empty(), "revoked row deleted");
+    assert_eq!(db.count_active_agent_tokens(), 0);
+}
+
+/// delete_agent removes exactly one registry row and nothing else.
+#[test]
+fn delete_agent_removes_only_the_named_row() {
+    let mut db = Sqlite::open(":memory:").expect("open in-memory db");
+
+    db.touch_agent("net-a", 1700000000, None).expect("touch a");
+    db.touch_agent("net-b", 1700000042, None).expect("touch b");
+
+    assert!(db.delete_agent("net-a").expect("delete"));
+    let agents = db.list_agents();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].agent_id, "net-b");
+
+    // Unknown agent: no-op false, not an error
+    assert!(!db.delete_agent("net-zzz").expect("delete unknown"));
+}
