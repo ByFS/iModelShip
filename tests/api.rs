@@ -1195,3 +1195,98 @@ async fn token_list_rows_carry_last_ip() {
     // No secret ever rides along
     assert!(row.get("token").is_none() && row.get("token_hash").is_none());
 }
+
+/// GET /api/models/{author}/{name}/history: every task that ever
+/// included this exact model, newest first; other models' tasks and
+/// other models in the same task do not leak in. Session-guarded.
+#[tokio::test]
+async fn model_history_lists_matching_tasks_newest_first() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    use ims::store::db::{Outcome, State, TaskModel};
+
+    fn model(author: &str, name: &str) -> TaskModel {
+        TaskModel {
+            author: author.into(),
+            name: name.into(),
+            size_bytes: 1,
+            files: 1,
+            anchored: true,
+            verify: false,
+        }
+    }
+
+    // task-1 (older): Qwen3-VL + an unrelated model
+    // task-2 (newer): Qwen3-VL again; task-3: another model only
+    let (t1, t2, t3) = {
+        let mut db = st.db.lock().unwrap();
+        let t1 = db.insert_task("10.0.0.1", "root", None).expect("t1");
+        db.insert_models(t1, &[model("Qwen", "Qwen3-VL-2B-Instruct"), model("OpenBMB", "MiniCPM5-1B")])
+            .expect("models t1");
+        db.set_state(t1, State::Done, Some(Outcome::Pass), 1.0, 1, 1).expect("state t1");
+        let t2 = db.insert_task("10.0.0.2", "root", None).expect("t2");
+        db.insert_models(t2, &[model("Qwen", "Qwen3-VL-2B-Instruct")]).expect("models t2");
+        db.set_state(t2, State::Done, Some(Outcome::Fail), 1.0, 1, 1).expect("state t2");
+        let t3 = db.insert_task("10.0.0.3", "root", None).expect("t3");
+        db.insert_models(t3, &[model("Qwen", "Other-Model")]).expect("models t3");
+        (t1, t2, t3)
+    };
+
+    // No session -> 401
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Qwen3-VL-2B-Instruct/history")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "history is session-guarded");
+
+    // With a session: exactly the two Qwen3-VL tasks, newest first
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Qwen3-VL-2B-Instruct/history")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let hist: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = hist.as_array().expect("array");
+    assert_eq!(arr.len(), 2, "only the two Qwen3-VL tasks: {hist}");
+    assert_eq!(arr[0]["id"], t2 as i64, "newest first");
+    assert_eq!(arr[0]["ip"], "10.0.0.2");
+    assert_eq!(arr[0]["state"], "done");
+    assert_eq!(arr[0]["result"], "fail");
+    assert!(arr[0]["finished_at"].is_number(), "done task has a finish date");
+    assert_eq!(arr[1]["id"], t1 as i64, "older second");
+    assert_eq!(arr[1]["result"], "pass");
+    assert_ne!(arr[0]["id"].as_i64().unwrap(), t3 as i64, "other model's task must not leak");
+
+    // Unknown model: empty array, not an error and not 404
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Nobody/Never-Shipped/history")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let hist: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(hist.as_array().unwrap().len(), 0, "never shipped -> empty array");
+}
