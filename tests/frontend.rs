@@ -82,7 +82,8 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("id=\"tokenList\""), "unified node table present in node admin");
     assert!(html.contains("id=\"genTokenBtn\""), "credential generate button present");
     assert!(html.contains("function copyText("), "one-click copy helper present");
-    assert!(!html.contains("genTokenModelRoot"), "model root input stays out of the credential form: agent-side concern");
+    assert!(html.contains("showModelDetail"), "model row click opens detail preview");
+    assert!(html.contains("点击模型查看详情"), "preview empty-state text matches click behavior");
 }
 
 #[tokio::test]
