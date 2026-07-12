@@ -230,3 +230,107 @@ fn tempfile_dir() -> std::path::PathBuf {
     fs::create_dir_all(&d).unwrap();
     d
 }
+
+// ---- Fast retry until the first successful push ----
+
+
+/// Until the first push SUCCEEDS, push failures retry on the fast
+/// cadence (~2s): a dispatcher that starts after the agent gets the
+/// catalog within one fast period, not up to 30s later.
+#[tokio::test]
+async fn push_failures_retry_fast_before_first_success() {
+    let seen = Arc::new(Seen::default());
+    // A dispatcher answering 503 to every push: attempts are recorded,
+    // never a success — the fast cadence must show up in the count.
+    // Local scan mode with a real (empty) root so enumeration succeeds
+    // and the failure is genuinely on the push side.
+    let base = failing_dispatcher(seen.clone()).await;
+    let mut cfg = local_cfg(&tempfile_dir());
+    cfg.dispatcher_url = base.clone();
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+
+    let loop_cfg = Arc::new(cfg);
+    let loop_client = client.clone();
+    tokio::spawn(async move {
+        CatalogLoop::run(loop_cfg, loop_client).await;
+    });
+
+    // Real time: within ~7s the fast cadence (2s) must have fired the
+    // immediate attempt plus at least two fast retries; the 30s period
+    // would have made exactly one attempt
+    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+    let attempts = seen.pushes.lock().unwrap().len();
+    assert!(attempts >= 3, "fast retries fired {attempts}x in 7s, expected >= 3");
+}
+
+/// After the first successful push the loop is back on the 30s period —
+/// a dispatcher that goes down later never gets hammered at 2s.
+#[tokio::test]
+async fn push_failures_slow_down_after_first_success() {
+    let seen = Arc::new(Seen::default());
+    let base = fake_dispatcher(seen.clone()).await;
+    // Local scan mode with a real empty root: the immediate push lands
+    // instantly. agent_config's SSH leg would stall ~5s against its
+    // TEST-NET source and race the assertion window.
+    let mut cfg = local_cfg(&tempfile_dir());
+    cfg.dispatcher_url = base.clone();
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+
+    let loop_cfg = Arc::new(cfg);
+    let loop_client = client.clone();
+    tokio::spawn(async move {
+        CatalogLoop::run(loop_cfg, loop_client).await;
+    });
+
+    // ~5s: the immediate success plus zero retries (next attempt at 30s)
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    let pushes = seen.pushes.lock().unwrap().len();
+    assert_eq!(pushes, 1, "no fast retries after a successful push, got {pushes}");
+}
+
+/// Enumerate failures keep the slow cadence even before the first
+/// success: a bad local model root must not turn into a 2s disk hammer.
+#[tokio::test]
+async fn enumerate_failures_never_retry_fast() {
+    let seen = Arc::new(Seen::default());
+    let base = fake_dispatcher(seen.clone()).await;
+    // Local mode with a missing root: enumerate fails, the best-effort
+    // empty push succeeds, so the cycle error is Enumerate
+    let mut cfg = local_cfg(&std::env::temp_dir().join("ims-no-such-root"));
+    cfg.dispatcher_url = base.clone();
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+
+    let cfg = Arc::new(cfg);
+    let loop_client = client.clone();
+    tokio::spawn(async move {
+        CatalogLoop::run(cfg, loop_client).await;
+    });
+
+    // ~7s: the immediate cycle, then nothing until 30s
+    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+    let pushes = seen.pushes.lock().unwrap().len();
+    assert_eq!(pushes, 1, "enumerate failure keeps the 30s cadence, got {pushes} pushes in 7s");
+}
+
+/// A dispatcher answering 503 to every catalog push, recording each try
+async fn failing_dispatcher(seen: Arc<Seen>) -> String {
+    let app = Router::new().route(
+        "/api/agent/catalog",
+        post(move |_req: Request<Body>| {
+            let seen = seen.clone();
+            async move {
+                seen.pushes.lock().unwrap().push((vec![], false));
+                axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response()
+            }
+        }),
+    );
+    let srv = axum::serve(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        app,
+    );
+    let addr = srv.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = srv.await;
+    });
+    format!("http://{addr}")
+}
