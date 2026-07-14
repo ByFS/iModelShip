@@ -175,6 +175,7 @@ fn claimed() -> ims::agent::client::Claimed {
         user: "root".into(),
         pass: Some("secret".into()),
         keyless: false,
+        target_root: None,
     }
 }
 
@@ -305,4 +306,41 @@ async fn heartbeat_sent_during_long_verify() {
         reports.iter().all(|(_, v)| v["generation"] == 3),
         "heartbeat carries the claim generation"
     );
+}
+
+/// The target_root override chain: a task-pinned root wins; without one
+/// the agent's own `IMS_TARGET_ROOT` default applies. Checked on
+/// ExecContext directly — it is the artifact every phase consumes.
+#[test]
+fn exec_context_target_root_task_override_beats_local_default() {
+    use ims::agent::client::ClaimedModel;
+
+    let cfg = agent_config("http://unused");
+
+    // Pinned task root: the claim's root lands in the context
+    let pinned = ims::agent::client::Claimed {
+        id: 1,
+        generation: 1,
+        models: vec![ClaimedModel {
+            author: "Qwen".into(),
+            name: "Pinned".into(),
+            size_bytes: 1,
+            files: 1,
+            anchored: false,
+            verify: false,
+        }],
+        ip: "192.0.2.1".into(),
+        user: "root".into(),
+        pass: Some("x".into()),
+        keyless: false,
+        target_root: Some("/data/weights".into()),
+    };
+    let ctx = ExecContext::from_claim(&pinned, &cfg);
+    assert_eq!(ctx.target_root, "/data/weights", "task-level root overrides the local default");
+
+    // Unpinned task: falls back to the agent's own IMS_TARGET_ROOT
+    let mut unpinned = pinned.clone();
+    unpinned.target_root = None;
+    let ctx = ExecContext::from_claim(&unpinned, &cfg);
+    assert_eq!(ctx.target_root, "/data/models", "empty pin falls back to the local default");
 }

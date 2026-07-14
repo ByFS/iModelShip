@@ -76,7 +76,7 @@ async fn create_and_get_task_roundtrip() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["id"], 1);
@@ -237,7 +237,7 @@ async fn claim_returns_payload_with_generation() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED, "create now answers 201");
 
     // Agent claims it
     let resp = app
@@ -258,11 +258,13 @@ async fn claim_returns_payload_with_generation() {
     assert_eq!(v["models"][0]["author"], "Qwen");
     assert_eq!(v["models"][0]["verify"], false);
     // The claim carries no repository or identity configuration: the
-    // model repo root, target root and keyless identity are the agent's
-    // own environment. The dispatcher holds no repository credentials.
-    for key in ["identity", "source_host", "source_user", "source_pass", "model_root", "target_root"] {
+    // model repo root and keyless identity are the agent's own
+    // environment. target_root is the ONE task-level field the claim
+    // may carry: null here because this submitter did not pin one.
+    for key in ["identity", "source_host", "source_user", "source_pass", "model_root"] {
         assert!(v.get(key).is_none(), "claim must not carry {key}");
     }
+    assert!(v["target_root"].is_null(), "unpinned task -> null target_root");
 
     // Nothing left for a second agent
     let resp = app
@@ -299,7 +301,7 @@ async fn report_conflicts_after_cancel() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
     let resp = app
         .clone()
         .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
@@ -404,7 +406,7 @@ async fn stale_duplicate_report_is_200_not_cancel() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
 
     // Claim it and apply one report so the task is running
     let resp = app
@@ -476,7 +478,7 @@ async fn task_rows_expose_routed_agent() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
 
     let resp = app
         .oneshot(
@@ -1222,14 +1224,14 @@ async fn model_history_lists_matching_tasks_newest_first() {
     // task-2 (newer): Qwen3-VL again; task-3: another model only
     let (t1, t2, t3) = {
         let mut db = st.db.lock().unwrap();
-        let t1 = db.insert_task("10.0.0.1", "root", None).expect("t1");
+        let t1 = db.insert_task("10.0.0.1", "root", None, None).expect("t1");
         db.insert_models(t1, &[model("Qwen", "Qwen3-VL-2B-Instruct"), model("OpenBMB", "MiniCPM5-1B")])
             .expect("models t1");
         db.set_state(t1, State::Done, Some(Outcome::Pass), 1.0, 1, 1).expect("state t1");
-        let t2 = db.insert_task("10.0.0.2", "root", None).expect("t2");
+        let t2 = db.insert_task("10.0.0.2", "root", None, None).expect("t2");
         db.insert_models(t2, &[model("Qwen", "Qwen3-VL-2B-Instruct")]).expect("models t2");
         db.set_state(t2, State::Done, Some(Outcome::Fail), 1.0, 1, 1).expect("state t2");
-        let t3 = db.insert_task("10.0.0.3", "root", None).expect("t3");
+        let t3 = db.insert_task("10.0.0.3", "root", None, None).expect("t3");
         db.insert_models(t3, &[model("Qwen", "Other-Model")]).expect("models t3");
         (t1, t2, t3)
     };
@@ -1289,4 +1291,74 @@ async fn model_history_lists_matching_tasks_newest_first() {
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let hist: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(hist.as_array().unwrap().len(), 0, "never shipped -> empty array");
+}
+
+/// Task-level target_root: submit with a pinned absolute root -> stored,
+/// carried in the claim; relative path -> 422; unset -> null in claim.
+#[tokio::test]
+async fn task_target_root_pinned_carried_rejected_when_relative() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // Relative path rejected with 422 and a Chinese hint
+    let bad = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Rel"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "target_root": "relative/path"
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(bad.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let e: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(e["error"].as_str().unwrap().contains("绝对路径"), "hint names the rule: {e}");
+
+    // Pinned absolute root accepted and persisted
+    let good = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Pinned"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "target_root": "/data/weights"
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(good.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    // The claim carries the pinned root verbatim
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["target_root"], "/data/weights", "pinned root travels to the claiming agent");
+
+    // And it is the row's own value in the store
+    let row_root = st.db.lock().unwrap().get_task(1).unwrap().target_root;
+    assert_eq!(row_root.as_deref(), Some("/data/weights"));
 }

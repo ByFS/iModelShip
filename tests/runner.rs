@@ -27,7 +27,7 @@ fn runner() -> (Arc<Mutex<Sqlite>>, Arc<Runner>) {
 #[test]
 fn submit_registers_creds_and_makes_task_claimable() {
     let (db, runner) = runner();
-    let id = runner.submit("10.0.0.5", "root", Some("PASSWORD".into()), false, vec![test_model()], None);
+    let id = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: Some("PASSWORD".into()), keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
 
     let t = db.lock().unwrap().get_task(id).unwrap();
     assert_eq!(t.state, State::Queued);
@@ -57,7 +57,7 @@ fn submit_registers_creds_and_makes_task_claimable() {
 #[test]
 fn submit_keyless_task_stores_keyless_flag() {
     let (_db, runner) = runner();
-    let id = runner.submit("10.0.0.6", "root", None, true, vec![test_model()], None);
+    let id = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.6", user: "root", pass: None, keyless: true, models: vec![test_model()], requested_agent: None, target_root: None });
     assert_eq!(runner.creds_for(id), Some((None, true)));
     assert!(runner.claim("agent-a").is_some(), "keyless tasks have creds");
 }
@@ -65,7 +65,7 @@ fn submit_keyless_task_stores_keyless_flag() {
 #[test]
 fn cancel_is_terminal_and_releases_creds() {
     let (db, runner) = runner();
-    let id = runner.submit("10.0.0.5", "root", Some("PASSWORD".into()), false, vec![test_model()], None);
+    let id = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: Some("PASSWORD".into()), keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
 
     let mut rx = runner.subscribe();
     assert!(runner.cancel(id));
@@ -95,7 +95,7 @@ fn cancel_is_terminal_and_releases_creds() {
 #[test]
 fn orphan_task_without_creds_is_pinned() {
     let (db, runner) = runner();
-    let id = runner.submit("10.0.0.5", "root", None, false, vec![test_model()], None);
+    let id = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: None, keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
 
     // Simulate a dispatcher restart: the registry forgets the task
     runner.drop_creds(id);
