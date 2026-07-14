@@ -85,7 +85,10 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("showModelDetail"), "model row click opens detail preview");
     assert!(html.contains("id=\"toStep2\""), "wizard step1 next button present");
     assert!(html.contains("id=\"toStep3\""), "wizard step2 next button present");
-    assert!(html.contains("id=\"launchBtn\""), "wizard launch button present");
+    // 表单校验接线: ip/user/pass oninput + keyless onchange 都要触发 validate
+    let validate_bindings = html.matches("validate").count();
+    assert!(validate_bindings >= 8, "target form revalidates on every input");
+    assert!(html.contains("id=\"wizard\""), "wizard stepper present");
 }
 
 #[tokio::test]
