@@ -54,10 +54,13 @@ fn map_status(what: &str, code: StatusCode) -> ClientError {
 /// One claimed task, as returned by `POST /api/agent/claim`.
 ///
 /// The payload carries only what the dispatcher alone knows. The model
-/// repo root, target root and keyless identity are the agent's own
-/// configuration (`AgentConfig`): the repo directory always lives on
-/// the machine running the agent, so the dispatcher never ships
-/// repository or identity credentials again.
+/// repo root and keyless identity are the agent's own configuration
+/// (`AgentConfig`): the repo directory always lives on the machine
+/// running the agent, so the dispatcher never ships repository or
+/// identity credentials. `target_root` is the one exception — a
+/// submitter may pin a task-level landing root; `None` means the
+/// agent's own `IMS_TARGET_ROOT` default applies. It deserializes as
+/// missing too, so an older dispatcher's claim still parses.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claimed {
     pub id: i64,
@@ -68,6 +71,9 @@ pub struct Claimed {
     /// Target password, present unless the task was submitted keyless
     pub pass: Option<String>,
     pub keyless: bool,
+    /// Task-level landing root override; missing/None = local default
+    #[serde(default)]
+    pub target_root: Option<String>,
 }
 
 /// Model entry inside a claim
