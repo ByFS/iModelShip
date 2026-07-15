@@ -38,7 +38,10 @@ pub struct ExecContext {
 impl ExecContext {
     /// Build the context from the claim plus the agent's local config:
     /// the dispatcher ships only task and target credentials, every
-    /// path and identity is this machine's own.
+    /// path and identity is this machine's own. One exception: a
+    /// task-level `target_root` from the claim overrides the local
+    /// `IMS_TARGET_ROOT` default — the submitter pinned where this one
+    /// task must land.
     pub fn from_claim(claim: &Claimed, cfg: &AgentConfig) -> ExecContext {
         ExecContext {
             task_id: claim.id,
@@ -48,7 +51,10 @@ impl ExecContext {
             keyless: claim.keyless,
             identity: cfg.identity.clone(),
             model_root: cfg.model_root.clone(),
-            target_root: cfg.target_root.clone(),
+            target_root: claim
+                .target_root
+                .clone()
+                .unwrap_or_else(|| cfg.target_root.clone()),
             icheck_x86_64: ICHECK_X86_64,
             icheck_aarch64: ICHECK_AARCH64,
         }
