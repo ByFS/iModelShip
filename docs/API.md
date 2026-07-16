@@ -30,7 +30,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | GET | `/api/tasks/{id}` | 任务详情, 含模型与日志 | session |
 | POST | `/api/tasks/{id}/cancel` | 取消任务 | session |
 
-创建任务请求体:
+创建任务请求体 (成功返回 201 `{"id": ...}`):
 
 ```json
 {
@@ -40,13 +40,15 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
   "keyless": false,
   "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
   "verify_map": {"Qwen/Qwen3-VL-2B-Instruct": true},
-  "agent": "net-a"
+  "agent": "net-a",
+  "target_root": "/data/weights"
 }
 ```
 
 - `pass` 缺省且 `keyless=false` 时任务无目标凭据, 会被钉死并提示重新提交
 - `verify_map` 为可选的按模型覆盖校验开关, 未列出的模型沿用 catalog 里的 `verify` 字段
 - `agent` 可选: 指定该任务只能被对应 `IMS_AGENT_ID` 的代理领取; 缺省或空串时任意代理可领
+- `target_root` 可选: 本任务的落盘根目录, 必须是绝对路径, 相对路径返回 422; 缺省或空串 = 领取它的调度器自己的 `IMS_TARGET_ROOT` 默认; 该值随 claim 下发给执行该任务的调度器
 
 `GET /api/agents` 响应示例:
 
@@ -93,7 +95,7 @@ SSE 流 `GET /api/events`, 事件名与载荷:
 
 claim 只会返回「未指定 agent」或「requested_agent 与请求头 `x-ims-agent-id` 相同」的任务; 每次成功 claim 同时刷新该 agent 的 `last_seen`
 
-claim 响应只携带控制器独知的信息 (任务, 目标机凭据, 路由): 模型仓库目录, 目标机落盘根目录与 keyless 私钥都是调度器本机自己的环境 (`IMS_MODEL_ROOT` / `IMS_TARGET_ROOT` / `IMS_IDENTITY`), 控制器不再下发任何仓库侧或身份配置
+claim 响应携带控制器独知的信息 (任务, 目标机凭据, 路由) 外加一个例外: 任务级 `target_root` (提交者钉了就下发, 没钉为 null)。模型仓库目录与 keyless 私钥仍是调度器本机自己的环境 (`IMS_MODEL_ROOT` / `IMS_IDENTITY`), 控制器不下发任何仓库侧或身份配置
 
 claim 响应 (任务时):
 
@@ -106,6 +108,7 @@ claim 响应 (任务时):
   "pass": "secret",
   "keyless": false,
   "agent": "net-a",
+  "target_root": null,
   "models": [{
     "author": "Qwen", "name": "Qwen3-VL-2B-Instruct",
     "size_bytes": 4, "files": 2, "anchored": true, "verify": true
