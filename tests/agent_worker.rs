@@ -269,6 +269,10 @@ async fn error_report_sent_on_failure() {
     let (_, terminal) = reports.last().expect("terminal report after failure");
     assert_eq!(terminal["result"], "fail", "failure reports result=fail");
     assert_eq!(terminal["state"], "done");
+    assert_eq!(
+        terminal["phase"], "transfer",
+        "the terminal report carries the phase the task died in"
+    );
     // The error message rides the logs of the terminal report
     let logs = terminal["logs"].as_array().unwrap();
     assert!(
@@ -343,4 +347,53 @@ fn exec_context_target_root_task_override_beats_local_default() {
     unpinned.target_root = None;
     let ctx = ExecContext::from_claim(&unpinned, &cfg);
     assert_eq!(ctx.target_root, "/data/models", "empty pin falls back to the local default");
+}
+
+/// An SSH/execution error inside the verify phase reports phase="verify"
+/// — the badge labels the stage, the logs carry the raw error ("no exit
+/// status" in the production case that started this fix).
+#[tokio::test]
+async fn verify_phase_execution_error_labels_verify() {
+    let (base, st) = fake_dispatcher(None).await;
+    let exec = Arc::new(FakeExec {
+        calls: Mutex::new(Vec::new()),
+        fail_at: Some(("verify", "no exit status".into())),
+        verify_stall: None,
+    });
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    let res = execute_task(agent_config(&base), exec, client, claimed()).await;
+    assert!(res.is_ok(), "verify execution error fails the attempt cleanly");
+
+    let reports = st.reports.lock().unwrap().clone();
+    let (_, terminal) = reports.last().expect("terminal report");
+    assert_eq!(terminal["result"], "fail");
+    assert_eq!(
+        terminal["phase"], "verify",
+        "an execution error inside verify labels the phase verify"
+    );
+    let logs = terminal["logs"].as_array().unwrap();
+    assert!(
+        logs.iter().any(|l| l.as_str().unwrap().contains("no exit status")),
+        "the raw SSH error reaches the logs"
+    );
+}
+
+/// A connect-phase failure labels phase="connect" — the badge tells
+/// "连不上" from "传不动" from "校验不过".
+#[tokio::test]
+async fn connect_phase_error_labels_connect() {
+    let (base, st) = fake_dispatcher(None).await;
+    let exec = Arc::new(FakeExec {
+        calls: Mutex::new(Vec::new()),
+        fail_at: Some(("connect", "target refused".into())),
+        verify_stall: None,
+    });
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    let res = execute_task(agent_config(&base), exec, client, claimed()).await;
+    assert!(res.is_ok());
+
+    let reports = st.reports.lock().unwrap().clone();
+    let (_, terminal) = reports.last().expect("terminal report");
+    assert_eq!(terminal["result"], "fail");
+    assert_eq!(terminal["phase"], "connect");
 }
