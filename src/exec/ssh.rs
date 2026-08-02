@@ -146,6 +146,12 @@ impl Ssh {
     }
 
     /// Run a command and return (exit_code, stdout, stderr).
+    ///
+    /// The no-exit-status error carries the channel's dying words: which
+    /// terminator arrived (Eof/Close), whether any ExitStatus ever came,
+    /// and how much data made it through — enough to tell "server closed
+    /// before running anything" from "output arrived, then the channel
+    /// dropped" in the field, from the log line alone.
     pub async fn exec(&self, cmd: &str) -> Result<(i32, String, String)> {
         let mut channel = self.session.channel_open_session().await?;
         channel.exec(true, cmd).await?;
@@ -153,18 +159,39 @@ impl Ssh {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit = None;
+        let mut terminator = "channel.wait returned None";
+        let mut got_exit_status = false;
 
         while let Some(msg) = channel.wait().await {
             match msg {
                 ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
                 ChannelMsg::ExtendedData { data, .. } => stderr.extend_from_slice(&data),
-                ChannelMsg::ExitStatus { exit_status } => exit = Some(exit_status),
-                ChannelMsg::Eof | ChannelMsg::Close => break,
+                ChannelMsg::ExitStatus { exit_status } => {
+                    got_exit_status = true;
+                    exit = Some(exit_status);
+                }
+                ChannelMsg::Eof => {
+                    terminator = "Eof";
+                    break;
+                }
+                ChannelMsg::Close => {
+                    terminator = "Close";
+                    break;
+                }
                 _ => {}
             }
         }
 
-        let exit = exit.ok_or_else(|| SshError::Channel("no exit status".into()))?;
+        let Some(exit) = exit else {
+            let diag = format!(
+                "no exit status: channel ended by {terminator}, exit_status_seen={got_exit_status}, \
+                 stdout={} bytes, stderr={} bytes, cmd={cmd:?}",
+                stdout.len(),
+                stderr.len()
+            );
+            tracing::debug!("ssh channel diagnostics: {diag}");
+            return Err(SshError::Channel(diag));
+        };
         Ok((
             exit as i32,
             String::from_utf8_lossy(&stdout).into_owned(),
