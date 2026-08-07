@@ -92,15 +92,15 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 
 ## 配置
 
-调度器配置由 CLI 参数 + 环境变量共同决定, 环境变量覆盖默认值(systemd 环境文件驱动)
+配置按二进制分节; 环境变量覆盖默认值 (systemd 环境文件驱动)
 
-### 调度器 (ims serve)
+### 控制器 (ims serve)
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `--port` | `8080` | HTTP 监听端口(仅 CLI 参数) |
 | `IMS_DB_PATH` | `/var/lib/ims/ims.db` | SQLite 数据文件路径 |
-| `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录(展示用; 传输实际用调度器自己的 `IMS_TARGET_ROOT`) |
+| `IMS_AGENT_TOKEN` | — | 兼容共享令牌: 仅当从未在 Web 生成过任何 agent 凭据时生效; 生成过即失效 |
 | `IMS_LEASE_SECS` | `60` | claim 租约时长(秒) |
 | `IMS_RETRY_LIMIT` | `3` | 失败重试上限 |
 
@@ -108,19 +108,21 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `IMS_DISPATCHER_URL` | `http://127.0.0.1:8080` | 调度器地址 |
-| `IMS_AGENT_TOKEN` | — (必填) | 接入凭据: 从调度器 Web "节点管理"页生成后填入 (兼容: 未生成过凭据时也可与调度器 `IMS_AGENT_TOKEN` 一致) |
+| `IMS_DISPATCHER_URL` | `http://127.0.0.1:8080` | 控制器地址 |
+| `IMS_AGENT_TOKEN` | — (必填) | 接入凭据: 从控制器 Web "节点管理"页生成后填入 |
 | `IMS_AGENT_ID` | `default` | agent 身份标识: 每个隔离网络部署一个 agent 时各自唯一, 任务提交可指定路由到该 agent |
 | `IMS_POLL_INTERVAL` | `2` | claim 轮询间隔(秒) |
 | `IMS_HEARTBEAT_SECS` | `20` | 心跳间隔(秒), 必须小于租约时长 |
 | `IMS_MAX_RUNNING` | `2` | 并发任务数上限 |
-| `IMS_RETRY_LIMIT` | `3` | 与调度器一致的重试上限 |
+| `IMS_RETRY_LIMIT` | `3` | 与控制器一致的重试上限 |
 | `IMS_SOURCE_HOST` | — (不配) | 仅仓库目录在另一台机器时需要: 配置后 catalog 走 SSH 扫描; 不配 = 仓库在本机, 直接读 `IMS_MODEL_ROOT`, 零 SSH 零凭据 |
 | `IMS_SOURCE_USER` | `root` | 仓库所在机器的 SSH 用户(仅 `IMS_SOURCE_HOST` 配置时使用) |
 | `IMS_SOURCE_PASS` | — | 仓库所在机器的 SSH 密码(仅 `IMS_SOURCE_HOST` 配置时使用) |
 | `IMS_IDENTITY` | — | keyless 目标机私钥路径(调度器本机持有, keyless 任务执行时直连目标机) |
 | `IMS_MODEL_ROOT` | — (必填) | 本机模型仓库目录, catalog 枚举与 rsync 传输的读取起点 |
-| `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
+| `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘默认根; 任务提交时填了 "存放目录" 则被任务级值覆盖 |
+
+CLI 诊断: `ims-agent --probe-ssh HOST USER --pass IMS_PW` 用生产 russh 路径对单台目标机分步体检, 详见 docs/cli.md
 
 ## API 概览
 
@@ -206,7 +208,7 @@ cp target/x86_64-unknown-linux-musl/release/icheck /data/iModelShip/embedded/ich
 cargo test
 ```
 
-当前 98 个测试全绿(config / store / runner / dispatch / key_inject / progress / api / auth / frontend / verify_report / agent_client / agent_worker / agent_e2e / agent_catalog / catalog, 含 claim/report 状态机, 代理 worker 五段执行/心跳/409 清理与全链路 e2e)
+当前 133 个测试全绿(config / store / runner / dispatch / key_inject / progress / api / auth / frontend / verify_report / agent_client / agent_worker / agent_e2e / agent_catalog / catalog / probe, 含 claim/report 状态机, worker 分段执行/心跳/409 清理/失败阶段标注/全链路 e2e 与 SSH 探针参数解析)
 
 ## 文档
 
