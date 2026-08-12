@@ -45,7 +45,7 @@ pub async fn run() -> anyhow::Result<()> {
         db.seed_admin()
             .map_err(|e| anyhow::anyhow!("seed admin: {e}"))?;
     }
-    let runner = Runner::new(db.clone(), cfg.max_running, cfg.clone());
+    let runner = Runner::new(db.clone(), cfg.clone());
     let runner_for_sweep = runner.clone();
 
     // Lease sweeper: a crashed agent leaves its claimed task in a running
