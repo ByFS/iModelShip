@@ -225,7 +225,7 @@ fn requeues_on_error_until_retry_limit() {
 #[test]
 fn orphan_task_without_creds_is_not_claimed() {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    let runner = Runner::new(db.clone(), 2, ims::config::Config::default());
+    let runner = Runner::new(db.clone(), ims::config::Config::default());
 
     // Submit with no password and no keyless flag, then lose the registry
     // entry (simulates a dispatcher restart)
@@ -248,7 +248,7 @@ fn orphan_task_without_creds_is_not_claimed() {
 #[test]
 fn sweep_requeues_expired_lease_and_respects_retry_limit() {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    let runner = Runner::new(db.clone(), 2, ims::config::Config::default());
+    let runner = Runner::new(db.clone(), ims::config::Config::default());
 
     let id1 = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: None, keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
     let id2 = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.6", user: "root", pass: None, keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
@@ -328,7 +328,7 @@ fn sweep_requeues_expired_lease_and_respects_retry_limit() {
 #[test]
 fn runner_submit_routes_task_to_requested_agent() {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    let runner = Runner::new(db.clone(), 2, ims::config::Config::default());
+    let runner = Runner::new(db.clone(), ims::config::Config::default());
 
     let id = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: Some("pw".into()), keyless: false, models: vec![test_model()], requested_agent: Some("net-a"), target_root: None });
 
