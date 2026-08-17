@@ -147,59 +147,59 @@ impl Ssh {
 
     /// Run a command and return (exit_code, stdout, stderr).
     ///
+    /// Two guarantees on the read loop:
+    /// 1. Eof never terminates it — the exit status may arrive after the
+    ///    Eof (russh does not reorder and some sshd paths send
+    ///    exit-status post-eof), so the loop reads until Close or the
+    ///    channel ends.
+    /// 2. No single message may take longer than `MSG_TIMEOUT` — a wedged
+    ///    sshd that stopped sending anything fails fast instead of
+    ///    hanging the task until the lease expires.
+    ///
     /// The no-exit-status error carries the channel's dying words: which
-    /// terminator arrived (Eof/Close), whether any ExitStatus ever came,
-    /// and how much data made it through — enough to tell "server closed
-    /// before running anything" from "output arrived, then the channel
-    /// dropped" in the field, from the log line alone.
+    /// terminator arrived, whether any ExitStatus ever came, and how much
+    /// data made it through.
     pub async fn exec(&self, cmd: &str) -> Result<(i32, String, String)> {
         let mut channel = self.session.channel_open_session().await?;
         channel.exec(true, cmd).await?;
 
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut exit = None;
-        let mut terminator = "channel.wait returned None";
-        let mut got_exit_status = false;
-
-        while let Some(msg) = channel.wait().await {
+        let mut sink = ChannelSink::new();
+        loop {
+            let msg = tokio::time::timeout(MSG_TIMEOUT, channel.wait()).await;
             match msg {
-                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, .. } => stderr.extend_from_slice(&data),
-                ChannelMsg::ExitStatus { exit_status } => {
-                    got_exit_status = true;
-                    exit = Some(exit_status);
-                    // Keep waiting: Eof usually follows, then Close
+                Err(_) => {
+                    let diag = format!(
+                        "no channel message for {}s (wedged sshd?): stdout={} bytes, stderr={} bytes, cmd={cmd:?}",
+                        MSG_TIMEOUT.as_secs(),
+                        sink.stdout.len(),
+                        sink.stderr.len()
+                    );
+                    tracing::debug!("ssh channel diagnostics: {diag}");
+                    return Err(SshError::Channel(diag));
                 }
-                ChannelMsg::Eof => {
-                    // Eof only means "no more data". The exit status can
-                    // arrive AFTER it (russh does not reorder, and some
-                    // sshd paths send exit-status post-eof), so keep
-                    // reading until the channel actually closes.
-                    terminator = "Eof";
+                Ok(None) => break,
+                Ok(Some(m)) => {
+                    if sink.feed(m) {
+                        break;
+                    }
                 }
-                ChannelMsg::Close => {
-                    terminator = "Close";
-                    break;
-                }
-                _ => {}
             }
         }
 
-        let Some(exit) = exit else {
+        let Some(exit) = sink.exit else {
             let diag = format!(
-                "no exit status: channel ended by {terminator}, exit_status_seen={got_exit_status}, \
-                 stdout={} bytes, stderr={} bytes, cmd={cmd:?}",
-                stdout.len(),
-                stderr.len()
+                "no exit status: channel ended by {}, stdout={} bytes, stderr={} bytes, cmd={cmd:?}",
+                sink.terminator,
+                sink.stdout.len(),
+                sink.stderr.len()
             );
             tracing::debug!("ssh channel diagnostics: {diag}");
             return Err(SshError::Channel(diag));
         };
         Ok((
             exit as i32,
-            String::from_utf8_lossy(&stdout).into_owned(),
-            String::from_utf8_lossy(&stderr).into_owned(),
+            String::from_utf8_lossy(&sink.stdout).into_owned(),
+            String::from_utf8_lossy(&sink.stderr).into_owned(),
         ))
     }
 
@@ -248,6 +248,68 @@ impl Ssh {
 
     pub fn user(&self) -> &str {
         &self.user
+    }
+}
+
+/// How long a single channel message may take to arrive. A healthy but
+/// slow command streams SOMETHING (progress data, at worst Eof) far
+/// under this; a wedged sshd sends nothing — the timeout turns that
+/// hang into a fast, diagnosable error instead of waiting for the task
+/// lease to expire.
+const MSG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The exec read loop as a pure state machine: feed it channel
+/// messages, ask whether the channel ended. Extracted so the message
+/// ordering invariants (Eof does not end the loop; ExitStatus may
+/// arrive after Eof; only Close or end-of-stream does) are unit-test
+/// over synthetic sequences without a live SSH server.
+struct ChannelSink {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit: Option<u32>,
+    terminator: &'static str,
+}
+
+impl ChannelSink {
+    fn new() -> ChannelSink {
+        ChannelSink {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit: None,
+            terminator: "channel.wait returned None",
+        }
+    }
+
+    /// Feed one channel message. Returns true when the channel has ended
+    /// and no further messages should be read.
+    fn feed(&mut self, msg: ChannelMsg) -> bool {
+        match msg {
+            ChannelMsg::Data { data } => {
+                self.stdout.extend_from_slice(&data);
+                false
+            }
+            ChannelMsg::ExtendedData { data, .. } => {
+                self.stderr.extend_from_slice(&data);
+                false
+            }
+            ChannelMsg::ExitStatus { exit_status } => {
+                self.exit = Some(exit_status);
+                // Keep waiting: Eof usually follows, then Close
+                false
+            }
+            ChannelMsg::Eof => {
+                // Eof only means "no more data". The exit status can
+                // arrive AFTER it, so keep reading until the channel
+                // actually closes.
+                self.terminator = "Eof";
+                false
+            }
+            ChannelMsg::Close => {
+                self.terminator = "Close";
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -374,4 +436,82 @@ pub fn build_keys_update(op: &KeyOp) -> String {
          exec 9>{lock} && flock 9 && \
          {apply} && mv {result_file} {keys}"
     )
+}
+
+#[cfg(test)]
+mod channel_sink_tests {
+    use super::*;
+    use russh::ChannelMsg;
+
+    fn data(b: &[u8]) -> ChannelMsg {
+        ChannelMsg::Data { data: b.to_vec().into() }
+    }
+
+    fn extended(b: &[u8]) -> ChannelMsg {
+        ChannelMsg::ExtendedData {
+            data: b.to_vec().into(),
+            ext: 1,
+        }
+    }
+
+    fn exit_status(code: u32) -> ChannelMsg {
+        ChannelMsg::ExitStatus { exit_status: code }
+    }
+
+    fn eof() -> ChannelMsg {
+        ChannelMsg::Eof
+    }
+
+    fn close() -> ChannelMsg {
+        ChannelMsg::Close
+    }
+
+    /// The exact production race that caused "no exit status"
+    /// (fixed in f880c87): Eof arrives BEFORE ExitStatus. The sink must
+    /// keep reading after Eof and still capture the exit status.
+    #[test]
+    fn exit_status_after_eof_is_kept() {
+        let mut sink = ChannelSink::new();
+        assert!(!sink.feed(eof()), "Eof does not end the loop");
+        assert!(!sink.feed(exit_status(0)), "exit-status after Eof is kept");
+        assert!(sink.feed(close()), "Close ends the loop");
+        assert_eq!(sink.exit, Some(0));
+        assert_eq!(sink.terminator, "Close");
+    }
+
+    /// The ordinary order (data, status, eof, close) stays intact.
+    #[test]
+    fn normal_order_still_works() {
+        let mut sink = ChannelSink::new();
+        assert!(!sink.feed(data(b"hello")));
+        assert!(!sink.feed(exit_status(0)));
+        assert!(!sink.feed(eof()), "Eof after ExitStatus still does not end it");
+        assert!(sink.feed(close()));
+        assert_eq!(sink.stdout, b"hello".to_vec());
+        assert_eq!(sink.exit, Some(0));
+    }
+
+    /// The production failure shape: Eof, then the stream ends with no
+    /// ExitStatus at all — the diagnostics must name the terminator.
+    #[test]
+    fn eof_without_exit_remembers_terminator() {
+        let mut sink = ChannelSink::new();
+        assert!(!sink.feed(data(b"some")));
+        assert!(!sink.feed(eof()));
+        // (the real loop breaks when wait() returns None here)
+        assert_eq!(sink.exit, None);
+        assert_eq!(sink.terminator, "Eof", "diagnostics name the terminator");
+        assert_eq!(sink.stdout, b"some".to_vec());
+    }
+
+    /// stderr accumulates separately; a non-zero exit is passed through.
+    #[test]
+    fn stderr_and_nonzero_exit() {
+        let mut sink = ChannelSink::new();
+        assert!(!sink.feed(extended(b"warn")));
+        assert_eq!(sink.stderr, b"warn".to_vec());
+        assert!(!sink.feed(exit_status(3)));
+        assert!(sink.feed(close()));
+        assert_eq!(sink.exit, Some(3));
+    }
 }

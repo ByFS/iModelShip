@@ -58,8 +58,6 @@ pub struct Runner {
     db: Arc<Mutex<Sqlite>>,
     tx: broadcast::Sender<Event>,
     cfg: crate::config::Config,
-    /// Concurrency hint for agents pulling tasks (no longer a local gate).
-    pub max_running: usize,
     /// In-memory credential registry: task_id -> (target password, keyless).
     /// Written on submit, dropped when the task finishes or is cancelled.
     /// Restarting the dispatcher loses these — orphan tasks refuse to be
@@ -69,13 +67,12 @@ pub struct Runner {
 
 impl Runner {
     /// Create a runner using the shared store and config.
-    pub fn new(db: Arc<Mutex<Sqlite>>, max_running: usize, cfg: crate::config::Config) -> Arc<Self> {
+    pub fn new(db: Arc<Mutex<Sqlite>>, cfg: crate::config::Config) -> Arc<Self> {
         let (tx, _rx) = broadcast::channel(256);
         Arc::new(Runner {
             db,
             tx,
             cfg,
-            max_running,
             creds: Mutex::new(HashMap::new()),
         })
     }
