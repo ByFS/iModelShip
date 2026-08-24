@@ -1457,10 +1457,11 @@
         code.style.margin = '6px 0';
         var hint = document.createElement('div');
         var base = 'http://' + (r.dispatcher || window.location.host);
-        var cmdline = 'IMS_AGENT_TOKEN=' + r.token
-          + ' IMS_AGENT_ID=' + r.agent_id
-          + ' IMS_DISPATCHER_URL=' + base
-          + ' ./ims-agent';
+        // 一变量一行 + 续行符: 视觉一行一变量, 整段粘贴到 shell 直接可执行
+        var cmdline = 'IMS_AGENT_TOKEN=' + r.token + ' \\\n'
+          + 'IMS_AGENT_ID=' + r.agent_id + ' \\\n'
+          + 'IMS_DISPATCHER_URL=' + base + ' \\\n'
+          + './ims-agent';
         // 说明与命令分离: 命令进代码块, 右上角内嵌复制按钮, 复制纯命令文本
         hint.textContent = '在 agent 机器上执行 (IMS_MODEL_ROOT 在 agent 机器上按实际路径填写):';
         hint.style.opacity = '.8';

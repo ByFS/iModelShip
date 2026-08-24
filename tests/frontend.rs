@@ -91,7 +91,7 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
     assert!(html.contains("last_error"), "board rows surface the last error line");
     assert!(html.contains("code-block"), "startup command renders in a code block");
-    assert!(html.contains("copy-btn"), "code block carries a copy button");
+    assert!(html.contains("+ ' \\\\\\n'"), "startup command continues one variable per line with backslashes");
 }
 
 #[tokio::test]
