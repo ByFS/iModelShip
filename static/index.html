@@ -402,6 +402,18 @@
     overflow-x:auto;white-space:pre-wrap;word-break:break-all;color:var(--fg-muted);
     max-height:260px;overflow-y:auto;
   }
+  /* 凭据启动命令代码块: 博客风格, 右上角内嵌复制按钮 */
+  .code-block-wrap{position:relative;margin:6px 0;}
+  .code-block{
+    font-family:var(--mono);font-size:12px;line-height:1.7;
+    background:var(--surface-2);border:1px solid var(--border);
+    border-radius:var(--radius-sm);padding:11px 42px 11px 13px;margin:0;
+    overflow-x:auto;white-space:pre-wrap;word-break:break-all;color:var(--fg);
+  }
+  .code-block-wrap .copy-btn{
+    position:absolute;top:6px;right:6px;opacity:.65;transition:opacity .15s;
+  }
+  .code-block-wrap:hover .copy-btn{opacity:1;}
   .log:empty{display:none;}
   .log .pass{color:var(--ok);}
   .log .fail{color:var(--err);}
@@ -1449,14 +1461,20 @@
           + ' IMS_AGENT_ID=' + r.agent_id
           + ' IMS_DISPATCHER_URL=' + base
           + ' ./ims-agent';
-        hint.textContent = '在 agent 机器上执行 (IMS_MODEL_ROOT 在 agent 机器上按实际路径填写): ' + cmdline;
+        // 说明与命令分离: 命令进代码块, 右上角内嵌复制按钮, 复制纯命令文本
+        hint.textContent = '在 agent 机器上执行 (IMS_MODEL_ROOT 在 agent 机器上按实际路径填写):';
         hint.style.opacity = '.8';
+        var wrap = document.createElement('div');
+        wrap.className = 'code-block-wrap';
+        var pre = document.createElement('pre');
+        pre.className = 'code-block';
+        pre.textContent = cmdline;
         var copyBtn = document.createElement('button');
-        copyBtn.className = 'btn btn-sm';
-        copyBtn.style.marginTop = '6px';
-        copyBtn.textContent = '复制启动命令';
+        copyBtn.className = 'btn btn-sm copy-btn';
+        copyBtn.textContent = '复制';
         copyBtn.onclick = function(){ copyText(cmdline, '已复制启动命令'); };
-        rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint); rv.appendChild(copyBtn);
+        wrap.appendChild(pre); wrap.appendChild(copyBtn);
+        rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint); rv.appendChild(wrap);
         renderTokens();
       })
       .catch(function(e){ toast('生成凭据失败: ' + e.message); });
