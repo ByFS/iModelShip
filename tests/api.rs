@@ -352,10 +352,12 @@ async fn models_empty_before_agent_report() {
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     assert_eq!(&body[..], b"[]");
 
-    // After a catalog report, the models appear
+    // After a catalog report, the models appear — platform included,
+    // exactly as the agent reported it
     let cat = serde_json::json!({
         "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct",
-                    "size_bytes": 4, "files": 2, "anchored": true}],
+                    "size_bytes": 4, "files": 2, "anchored": true,
+                    "platform": "HuggingFace"}],
         "source_ok": true
     });
     let resp = app
@@ -365,7 +367,7 @@ async fn models_empty_before_agent_report() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let resp = app
+    let resp = app.clone()
         .oneshot(
             Request::builder()
                 .uri("/api/models")
@@ -380,6 +382,35 @@ async fn models_empty_before_agent_report() {
     assert_eq!(v.as_array().unwrap().len(), 1);
     assert_eq!(v[0]["author"], "Qwen");
     assert_eq!(v[0]["anchored"], true);
+    assert_eq!(v[0]["platform"], "HuggingFace", "platform reaches /api/models verbatim");
+
+    // A catalog WITHOUT the platform (older agent) still parses and
+    // reports an empty platform — the field never breaks the payload
+    let cat = serde_json::json!({
+        "models": [{"author": "OpenBMB", "name": "MiniCPM5-1B",
+                    "size_bytes": 2, "files": 1, "anchored": false}],
+        "source_ok": true
+    });
+    let resp = app.clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = app.clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let legacy = v.as_array().unwrap().iter()
+        .find(|m| m["name"] == "MiniCPM5-1B")
+        .expect("legacy-payload model listed");
+    assert_eq!(legacy["platform"], "", "missing platform degrades to empty");
 }
 
 #[tokio::test]

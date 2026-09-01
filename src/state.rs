@@ -19,6 +19,14 @@ pub struct ModelInfo {
     pub size_bytes: u64,
     pub files: u64,
     pub anchored: bool,
+    /// The first-level directory under the repository root this model
+    /// lives in ("HuggingFace" / "ModelScope" for three-level layouts;
+    /// equal to the author for two-level ones; the archive directory
+    /// shows its own name, unfiltered). Display-only — the tree stays
+    /// author/model two-level. Empty when an older agent reports without
+    /// the field (serde default keeps old payloads parsing).
+    #[serde(default)]
+    pub platform: String,
 }
 
 impl ModelInfo {
@@ -29,6 +37,7 @@ impl ModelInfo {
             "size_bytes": self.size_bytes,
             "files": self.files,
             "anchored": self.anchored,
+            "platform": self.platform,
         })
     }
 }
