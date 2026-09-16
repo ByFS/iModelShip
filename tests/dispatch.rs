@@ -20,6 +20,7 @@ fn test_model() -> TaskModel {
         files: 12,
         anchored: true,
         verify: true,
+            platform: String::new(),
     }
 }
 
