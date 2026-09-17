@@ -144,7 +144,7 @@ catalog 报文 (agent 侧枚举的模型行; `platform` = 仓库根下第一层�
 }
 ```
 
-每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图 (同名模型取最新上报, 排序稳定; `platform` 仅作显示信息, 模型树保持 作者/模型 两层)
+每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图, 合并键 = (platform, author, name) 三元组 — 同名不同源两行并存; `platform` 是路径实体: agent 传输/校验路径为 `仓库根/platform/author/name` (空 platform 回退 `仓库根/author/name` 旧三段); 提交任务的 `models[]` 可带 `platform`, `verify_map` 键有 platform 时为 `platform/author/name`; history 寻址 `?platform=P` 按三元组分离
 
 ## 错误约定
 
