@@ -107,6 +107,10 @@ pub struct Task {
     /// Task-level landing root on the target machine. None = the claiming
     /// agent's own `IMS_TARGET_ROOT` default applies
     pub target_root: Option<String>,
+    /// Which phase a terminal Fail died in ("connect"/"transfer"/
+    /// "verify"/"remove_key"); None = the task did not fail (or predates
+    /// the field)
+    pub fail_phase: Option<String>,
 }
 
 /// One model within a dispatch task.
@@ -118,6 +122,11 @@ pub struct TaskModel {
     pub files: u64,
     pub anchored: bool,
     pub verify: bool,
+    /// Repository platform this model was selected from (the catalog's
+    /// first-level directory). Empty = two-level layout. Part of the
+    /// model identity: same author+name from different platforms is two
+    /// distinct rows everywhere — task_models, claim payloads and paths.
+    pub platform: String,
 }
 
 /// One log line for a task.
@@ -205,6 +214,7 @@ impl Sqlite {
                 task_id INTEGER NOT NULL,
                 author TEXT NOT NULL,
                 name TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT '',
                 size_bytes INTEGER NOT NULL,
                 files INTEGER NOT NULL,
                 anchored INTEGER NOT NULL,
@@ -255,11 +265,15 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN requested_agent TEXT",
             "ALTER TABLE tasks ADD COLUMN target_root TEXT",
+            "ALTER TABLE tasks ADD COLUMN fail_phase TEXT",
+        ];
+        let model_columns = [
+            "ALTER TABLE task_models ADD COLUMN platform TEXT NOT NULL DEFAULT ''",
         ];
         let agent_columns = [
             "ALTER TABLE agents ADD COLUMN last_ip TEXT",
         ];
-        for stmt in lease_columns.iter().chain(agent_columns.iter()) {
+        for stmt in lease_columns.iter().chain(model_columns.iter()).chain(agent_columns.iter()) {
             // A duplicate column means the migration already ran; safe to skip.
             // SQLite reports it as SQLITE_ERROR (extended code 1).
             if let Err(rusqlite::Error::SqliteFailure(e, _)) = self.conn.execute(stmt, []) {
@@ -388,14 +402,15 @@ impl Sqlite {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO task_models (task_id, author, name, size_bytes, files, anchored, verify)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO task_models (task_id, author, name, platform, size_bytes, files, anchored, verify)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
             for m in models {
                 stmt.execute(params![
                     task_id,
                     m.author,
                     m.name,
+                    m.platform,
                     m.size_bytes as i64,
                     m.files as i64,
                     m.anchored as i64,
@@ -457,6 +472,27 @@ impl Sqlite {
         Ok(())
     }
 
+    /// Record which phase a terminal Fail died in. Called by the report
+    /// applier when a Fail report carries a phase; requeueing clears it
+    /// implicitly (the next attempt writes its own verdict) and the
+    /// terminal report rewrites it for good.
+    pub fn set_fail_phase(&mut self, task_id: i64, phase: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET fail_phase = ?1 WHERE id = ?2",
+            params![phase, task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Clear the recorded failure phase (a requeued attempt starts clean)
+    pub fn clear_fail_phase(&mut self, task_id: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET fail_phase = NULL WHERE id = ?1",
+            params![task_id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_task(&self, id: i64) -> Option<Task> {
         self.conn
             .query_row(
@@ -508,7 +544,7 @@ impl Sqlite {
 
     pub fn task_models(&self, id: i64) -> Vec<TaskModel> {
         let mut stmt = match self.conn.prepare(
-            "SELECT author, name, size_bytes, files, anchored, verify
+            "SELECT author, name, platform, size_bytes, files, anchored, verify
              FROM task_models WHERE task_id = ?1 ORDER BY rowid",
         ) {
             Ok(s) => s,
@@ -518,6 +554,7 @@ impl Sqlite {
             Ok(TaskModel {
                 author: row.get("author")?,
                 name: row.get("name")?,
+                platform: row.get("platform")?,
                 size_bytes: row.get::<_, i64>("size_bytes")? as u64,
                 files: row.get::<_, i64>("files")? as u64,
                 anchored: row.get::<_, i64>("anchored")? != 0,
@@ -530,21 +567,21 @@ impl Sqlite {
         rows.filter_map(|r| r.ok()).collect()
     }
 
-    /// Every task that ever included this exact model (author/name
-    /// case-sensitive match against `task_models`), newest first. The
-    /// join is on the business record only — trace tables are never
-    /// consulted.
-    pub fn model_history(&self, author: &str, name: &str) -> Vec<ModelHistoryEntry> {
+    /// Every task that ever included this exact model — identity is the
+    /// (platform, author, name) triple (same author+name from different
+    /// platforms are distinct models), newest first. The join is on the
+    /// business record only — trace tables are never consulted.
+    pub fn model_history(&self, platform: &str, author: &str, name: &str) -> Vec<ModelHistoryEntry> {
         let Ok(mut stmt) = self.conn.prepare(
             "SELECT t.id, t.ip, t.state, t.result, t.created_at, t.finished_at
              FROM tasks t
              JOIN task_models m ON m.task_id = t.id
-             WHERE m.author = ?1 AND m.name = ?2
+             WHERE m.platform = ?1 AND m.author = ?2 AND m.name = ?3
              ORDER BY t.created_at DESC, t.id DESC",
         ) else {
             return Vec::new();
         };
-        let Ok(rows) = stmt.query_map(params![author, name], |row| {
+        let Ok(rows) = stmt.query_map(params![platform, author, name], |row| {
             let state: String = row.get(2)?;
             let result: Option<String> = row.get(3)?;
             Ok(ModelHistoryEntry {
@@ -934,10 +971,11 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         report_seq: row.get("report_seq")?,
         requested_agent: row.get("requested_agent")?,
         target_root: row.get("target_root")?,
+        fail_phase: row.get("fail_phase")?,
     })
 }
 
 /// Columns every task query selects (lease fields included)
 const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
 transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
-attempts, generation, report_seq, requested_agent, target_root";
+attempts, generation, report_seq, requested_agent, target_root, fail_phase";
