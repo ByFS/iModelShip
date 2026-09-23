@@ -137,9 +137,20 @@ impl TaskExecutor for RealExecutor {
 
             // Stage the private key on the local disk so rsync's remote
             // shell can authenticate this machine to the target without
-            // a password. 0o600: it is a live private key.
-            std::fs::write(source_key_path(ctx.task_id), key.private_pem.as_bytes())
+            // a password. ssh REJECTS private keys that are readable by
+            // others, so the mode is forced to 0600 — fs::write alone
+            // inherits the process umask (0644 under the common 022),
+            // which would make every keyless-less transfer fail with
+            // "UNPROTECTED PRIVATE KEY FILE".
+            let path = source_key_path(ctx.task_id);
+            std::fs::write(&path, key.private_pem.as_bytes())
                 .map_err(|e| format!("cannot stage ephemeral key locally: {e}"))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| format!("cannot chmod staged key: {e}"))?;
+            }
             Ok(())
         })
     }
@@ -159,14 +170,31 @@ impl TaskExecutor for RealExecutor {
             let key_path = source_key_path(ctx.task_id);
             // rsync runs right here: the repository is local, the data
             // plane goes this machine -> target directly, never through
-            // the dispatcher
+            // the dispatcher. The sink derives the transfer speed from
+            // consecutive progress bytes: (bytes_now - bytes_then) /
+            // elapsed seconds, bytes/s the report carries
+            let mut last: Option<(std::time::Instant, u64)> = None;
             run_rsync(
                 &src,
                 &ctx.target_ip,
                 &ctx.target_user,
                 &dst,
                 Some(&key_path),
-                move |p| on_progress(p.percent, 0),
+                move |p| {
+                    let speed = match last {
+                        Some((t, b)) => {
+                            let dt = t.elapsed().as_secs_f64();
+                            if dt > 0.0 && p.bytes >= b {
+                                ((p.bytes - b) as f64 / dt) as u64
+                            } else {
+                                0
+                            }
+                        }
+                        None => 0,
+                    };
+                    last = Some((std::time::Instant::now(), p.bytes));
+                    on_progress(p.percent, speed);
+                },
             )
             .await
             .map_err(|e| e.to_string())

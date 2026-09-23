@@ -342,11 +342,35 @@ async fn transfer_and_verify(
     for (idx, m) in models.iter().enumerate() {
         let rep = rep.clone();
         let idx_f = idx as f32;
+        // Throttled report sink: rsync emits progress lines far faster
+        // than any display needs (and 525GB transfers would otherwise
+        // spawn tens of thousands of report tasks). A line becomes a
+        // report when >=500ms passed OR the overall task progress moved
+        // a full percent — the tail end of a transfer (slow single-digit
+        // progress crawl) stays live via the time arm, fast bursts stay
+        // cheap via the percent arm.
+        let last: std::cell::RefCell<(Option<std::time::Instant>, f32)> =
+            std::cell::RefCell::new((None, f32::NEG_INFINITY));
         let sink: ProgressSink = Box::new(move |percent, speed| {
             // Blend per-model progress into overall task progress. The
             // sink is sync, so the report future detaches; a conflict
             // surfaces on the next awaited report (heartbeat or phase)
             let overall = (idx_f + percent.clamp(0.0, 1.0)) / total;
+            let fire = {
+                let mut last = last.borrow_mut();
+                let now = std::time::Instant::now();
+                let time_ok = last.0.is_none_or(|t| now.duration_since(t).as_millis() >= 500);
+                let step_ok = overall - last.1 >= 0.01;
+                if time_ok || step_ok {
+                    *last = (Some(now), overall);
+                    true
+                } else {
+                    false
+                }
+            };
+            if !fire {
+                return;
+            }
             let rep = rep.clone();
             tokio::spawn(async move {
                 let form = SendForm {
