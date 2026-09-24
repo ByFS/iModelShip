@@ -78,7 +78,10 @@ impl Reporter {
         self.client.report(self.id, &rep).await
     }
 
-    /// A lease-renewal heartbeat: no state change, no result
+    /// A lease-renewal heartbeat: no state change, no result. Debug
+    /// level — the cadence is seconds-to-tens-of-seconds, INFO would
+    /// flood the journal on long transfers.
+    #[tracing::instrument(level = "debug", skip(self), fields(task = self.id, seq = self.seq.load(Ordering::SeqCst)))]
     async fn heartbeat(&self) -> Result<(), ClientError> {
         self.send(SendForm::default()).await
     }
@@ -145,6 +148,14 @@ pub async fn run_agent(cfg: Arc<AgentConfig>, exec: Arc<dyn TaskExecutor>, clien
         let claimed = match client.claim().await {
             Ok(Some(c)) => {
                 unauthorized.record(None);
+                tracing::info!(
+                    "claim received: task {} (generation {}, {} model(s), target {}@{})",
+                    c.id,
+                    c.generation,
+                    c.models.len(),
+                    c.user,
+                    c.ip
+                );
                 c
             }
             Ok(None) => {
@@ -239,6 +250,7 @@ pub async fn execute_task(
         heartbeat.abort();
         return fail(&rep, &exec, &ctx, "connect", e).await;
     }
+    tracing::info!("task {}: target leg open ({}@{})", ctx.task_id, ctx.target_user, ctx.target_ip);
 
     // Phase 2: install the ephemeral key
     let form = SendForm { state: Some(State::Connect), ..SendForm::default() };
@@ -252,6 +264,7 @@ pub async fn execute_task(
         // still the connect leg in spirit; the board shows it as connect
         return fail(&rep, &exec, &ctx, "connect", e).await;
     }
+    tracing::info!("task {}: ephemeral key installed (marker ims-task-{})", ctx.task_id, ctx.task_id);
 
     // Phases 3-4: transfer, then verify
     let form = SendForm {
@@ -322,6 +335,13 @@ pub async fn execute_task(
         let _ = exec.remove_key(&ctx).await;
         return Err(e);
     }
+    tracing::info!(
+        "task {}: terminal {} ({} model(s), phase={})",
+        ctx.task_id,
+        outcome.as_str(),
+        models.len(),
+        failed_in.unwrap_or("-")
+    );
     Ok(())
 }
 
@@ -340,6 +360,15 @@ async fn transfer_and_verify(
 ) -> Result<bool, (&'static str, String)> {
     let total = models.len().max(1) as f32;
     for (idx, m) in models.iter().enumerate() {
+        tracing::info!(
+            "task {}: transfer start {}/{}: {}{}",
+            ctx.task_id,
+            idx + 1,
+            models.len(),
+            if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+            m.name
+        );
+        let t_model = std::time::Instant::now();
         let rep = rep.clone();
         let idx_f = idx as f32;
         // Throttled report sink: rsync emits progress lines far faster
@@ -385,6 +414,15 @@ async fn transfer_and_verify(
         exec.transfer(ctx, m, sink)
             .await
             .map_err(|e| ("transfer", e))?;
+        tracing::info!(
+            "task {}: transfer done: {}{} ({} bytes, {:.1}s, {:.0} MB/s avg)",
+            ctx.task_id,
+            if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+            m.name,
+            m.size_bytes,
+            t_model.elapsed().as_secs_f64(),
+            m.size_bytes as f64 / 1_048_576.0 / t_model.elapsed().as_secs_f64().max(0.001)
+        );
     }
 
     // Verify phase
@@ -416,6 +454,23 @@ async fn transfer_and_verify(
             .map_err(|e| ("verify", e.to_string()))?;
         if report.result == VerifyResult::Fail {
             any_failed = true;
+            tracing::warn!(
+                "task {}: verify FAILED: {}{} ({} passed, {} failed)",
+                ctx.task_id,
+                if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+                m.name,
+                report.passed,
+                report.failed
+            );
+        } else {
+            tracing::info!(
+                "task {}: verify pass: {}{} ({} files, {} passed)",
+                ctx.task_id,
+                if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+                m.name,
+                report.files,
+                report.passed
+            );
         }
     }
     Ok(any_failed)
