@@ -50,10 +50,13 @@ pub async fn run() -> anyhow::Result<()> {
             }
         }
     }
+    // Default filter is plain "info": the crate target is `ims` for the
+    // whole binary (there is no ims_agent target), and INFO events from
+    // everything this process links stay visible out of the box.
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "ims=info,ims_agent=info".into()),
+                .unwrap_or_else(|_| "info".into()),
         )
         .init();
 
@@ -72,6 +75,19 @@ pub async fn run() -> anyhow::Result<()> {
             std::process::exit(1);
         }
     };
+    // Startup summary: what this agent is, never the credential values.
+    // (token presence, not its content — the secret red line)
+    tracing::info!(
+        "ims-agent starting: agent_id={} dispatcher={} model_root={} target_root={} max_running={} poll_interval={}s lease={}s token=present({} chars)",
+        cfg.agent_id,
+        cfg.dispatcher_url,
+        cfg.model_root,
+        cfg.target_root,
+        cfg.max_running,
+        cfg.poll_interval.as_secs(),
+        cfg.lease_secs,
+        cfg.token.len()
+    );
 
     // Catalog reporting runs beside the task worker
     let catalog = CatalogLoop::run(cfg.clone(), client.clone());
@@ -137,6 +153,10 @@ Environment:
                          rsync reads happen from here
   IMS_TARGET_ROOT        landing root on target machines
                          (default: /data/models)
+  RUST_LOG               log filter (default: info — startup summary,
+                         claim, key install, transfer start/done with
+                         speed, verify verdict, terminal state; debug
+                         adds heartbeats and SSH channel forensics)
 
 Example:
   IMS_AGENT_TOKEN=secret IMS_AGENT_ID=net-a ./ims-agent

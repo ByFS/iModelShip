@@ -145,6 +145,13 @@ pub fn apply_report(
     }
     if state == State::Done {
         let outcome = result.unwrap_or(Outcome::Fail);
+        tracing::info!(
+            "report applied: task {} terminal {} (progress {:.0}%, phase={})",
+            id,
+            outcome.as_str(),
+            progress * 100.0,
+            rep.phase.as_deref().unwrap_or("-")
+        );
         let _ = tx.send(Event::Finished { id, result: outcome });
         // Terminal tasks release their credential from the runner registry;
         // the runner drops creds on Finished via its own sweep when claimed
