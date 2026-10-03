@@ -22,7 +22,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | POST | `/api/users` | 建用户 | admin |
 | DELETE | `/api/users/{id}` | 删用户 | admin |
 | POST | `/api/users/{id}/role` | 改角色 | admin |
-| GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图) | session |
+| GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图), 每行含派生的 `dispatch_count` + `last_dispatch_at` (调度热度画像, 尝试口径) | session |
 | GET | `/api/models/{author}/{name}/history` | 该模型的全部历史任务, 按 `created_at` 倒序; 空结果返回 `[]` | session |
 | GET | `/api/status` | 队列状态 | session |
 | GET | `/api/tasks` | 任务列表, 每行含 `last_error` (失败原因摘要: 最新一条含 fail/error 的日志行, 无则取最新日志, 无日志为 null) | session |
@@ -135,16 +135,16 @@ report 报文 (每次尝试内 `seq` 从 1 单调递增):
 - `state`/`result` 缺省时沿用存量值; 终态 report 置 `done` 并清租约
 - 旧 generation 或重复 seq → 200 (去重 ack), agent 继续执行; 只有 409 代表取消
 - `phase` 只随 Fail 出现 (`connect`/`transfer`/`verify`): 标任务死在哪个阶段, 落库为 `tasks.fail_phase`, 列表与详情行以 `fail_phase` 暴露, 看板徽章按它显示"连接失败/传输失败/校验失败"; 无 phase 的旧失败任务回退显示"校验失败"
-catalog 报文 (agent 侧枚举的模型行; `platform` = 仓库根下第一层子目录名 — 三层布局 (如 HuggingFace/ModelScope) 报平台名, 二层布局与 author 同名, 归档区报自己的名字; 旧版 agent 报文缺该字段解析为空串, `/api/models` 原样透传):
+catalog 报文:
 
 ```json
 {
-  "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct", "size_bytes": 4, "files": 2, "anchored": true, "platform": "HuggingFace"}],
+  "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct", "size_bytes": 4, "files": 2, "anchored": true}],
   "source_ok": true
 }
 ```
 
-每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图, 合并键 = (platform, author, name) 三元组 — 同名不同源两行并存; `platform` 是路径实体: agent 传输/校验路径为 `仓库根/platform/author/name` (空 platform 回退 `仓库根/author/name` 旧三段); 提交任务的 `models[]` 可带 `platform`, `verify_map` 键有 platform 时为 `platform/author/name`; history 寻址 `?platform=P` 按三元组分离
+每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图 (同名模型取最新上报, 排序稳定)。每行另附派生调度画像 `dispatch_count` 与 `last_dispatch_at`: 尝试口径 = 任务创建即算 (所有终态/在跑/取消都计), 从 `task_models` JOIN `tasks` GROUP BY 实时派生, 不落任何存储; 账本从未见过的模型报 0/null
 
 ## 错误约定
 

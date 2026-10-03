@@ -352,12 +352,10 @@ async fn models_empty_before_agent_report() {
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     assert_eq!(&body[..], b"[]");
 
-    // After a catalog report, the models appear — platform included,
-    // exactly as the agent reported it
+    // After a catalog report, the models appear
     let cat = serde_json::json!({
         "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct",
-                    "size_bytes": 4, "files": 2, "anchored": true,
-                    "platform": "HuggingFace"}],
+                    "size_bytes": 4, "files": 2, "anchored": true}],
         "source_ok": true
     });
     let resp = app
@@ -367,7 +365,7 @@ async fn models_empty_before_agent_report() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let resp = app.clone()
+    let resp = app
         .oneshot(
             Request::builder()
                 .uri("/api/models")
@@ -382,35 +380,6 @@ async fn models_empty_before_agent_report() {
     assert_eq!(v.as_array().unwrap().len(), 1);
     assert_eq!(v[0]["author"], "Qwen");
     assert_eq!(v[0]["anchored"], true);
-    assert_eq!(v[0]["platform"], "HuggingFace", "platform reaches /api/models verbatim");
-
-    // A catalog WITHOUT the platform (older agent) still parses and
-    // reports an empty platform — the field never breaks the payload
-    let cat = serde_json::json!({
-        "models": [{"author": "OpenBMB", "name": "MiniCPM5-1B",
-                    "size_bytes": 2, "files": 1, "anchored": false}],
-        "source_ok": true
-    });
-    let resp = app.clone()
-        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let resp = app.clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/models")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let legacy = v.as_array().unwrap().iter()
-        .find(|m| m["name"] == "MiniCPM5-1B")
-        .expect("legacy-payload model listed");
-    assert_eq!(legacy["platform"], "", "missing platform degrades to empty");
 }
 
 #[tokio::test]
@@ -1248,7 +1217,6 @@ async fn model_history_lists_matching_tasks_newest_first() {
             files: 1,
             anchored: true,
             verify: false,
-            platform: String::new(),
         }
     }
 
@@ -1448,21 +1416,19 @@ async fn list_tasks_carries_last_error_reason() {
     assert!(t3["last_error"].is_null(), "no logs -> null");
 }
 
-/// Platform is part of the model identity: same author+name from two
-/// platforms merge into TWO catalog rows, a task selecting both keeps
-/// two task_models rows (never overwriting), the claim carries both,
-/// and history separates by platform.
+/// /api/models rows carry derived dispatch statistics: dispatched
+/// models show count + last date; catalog models the ledger never saw
+/// report 0/null. Attempt-based counting includes terminal tasks.
 #[tokio::test]
-async fn same_name_two_platforms_are_two_models_end_to_end() {
+async fn models_list_carries_dispatch_stats() {
     let st = agent_state();
     let app = test_app(st.clone());
-    let cookie = admin_cookie(&st).await;
 
-    // Catalog with the same author+name on two platforms
+    // Two catalog models; only Qwen/A was ever dispatched
     let cat = serde_json::json!({
         "models": [
-            {"author": "Qwen", "name": "Twin", "size_bytes": 1, "files": 1, "anchored": false, "platform": "HuggingFace"},
-            {"author": "Qwen", "name": "Twin", "size_bytes": 2, "files": 2, "anchored": false, "platform": "ModelScope"}
+            {"author": "Qwen", "name": "A", "size_bytes": 1, "files": 1, "anchored": false},
+            {"author": "OpenBMB", "name": "Never", "size_bytes": 1, "files": 1, "anchored": false}
         ],
         "source_ok": true
     });
@@ -1473,28 +1439,10 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // /api/models keeps both rows
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder().uri("/api/models").body(Body::empty()).unwrap(),
-        )
-        .await
-        .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    let twins: Vec<_> = v.as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
-    assert_eq!(twins.len(), 2, "same name on two platforms = two rows: {v}");
-    let platforms: Vec<&str> = twins.iter().map(|m| m["platform"].as_str().unwrap()).collect();
-    assert!(platforms.contains(&"HuggingFace") && platforms.contains(&"ModelScope"));
-
-    // A task selecting BOTH twins: two rows in task_models
+    // One task containing Qwen/A, driven to a terminal state
     let payload = serde_json::json!({
         "ip": "10.0.0.5", "user": "root", "pass": "x",
-        "models": [
-            {"author": "Qwen", "name": "Twin", "platform": "HuggingFace"},
-            {"author": "Qwen", "name": "Twin", "platform": "ModelScope"}
-        ],
+        "models": [{"author": "Qwen", "name": "A"}],
     });
     let resp = app
         .clone()
@@ -1509,78 +1457,32 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let id: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let id: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let id = id["id"].as_i64().unwrap();
     {
-        let db = st.db.lock().unwrap();
-        let rows = db.task_models(id);
-        assert_eq!(rows.len(), 2, "both twins stored, no overwrite");
-        let platforms: Vec<&str> = rows.iter().map(|m| m.platform.as_str()).collect();
-        assert!(platforms.contains(&"HuggingFace") && platforms.contains(&"ModelScope"));
+        let mut db = st.db.lock().unwrap();
+        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Skip), 1.0, 1, 1)
+            .unwrap();
     }
 
-    // The claim carries both models with their platforms (the agent
-    // addresses root/platform/author/name per twin)
     let resp = app
-        .clone()
-        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
-        .await
-        .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    let claimed: Vec<_> = v["models"].as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
-    assert_eq!(claimed.len(), 2, "claim carries both twins");
-    assert!(claimed.iter().any(|m| m["platform"] == "HuggingFace"));
-    assert!(claimed.iter().any(|m| m["platform"] == "ModelScope"));
-
-    // History separates by platform (query parameter)
-    let resp = app
-        .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/models/Qwen/Twin/history?platform=HuggingFace")
-                .header("cookie", &cookie)
+                .uri("/api/models")
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(v.as_array().unwrap().len(), 1, "HuggingFace twin's history");
-    // The other platform: the same task row is NOT its history
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/models/Qwen/Twin/history?platform=ModelScope")
-                .header("cookie", &cookie)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(
-        v.as_array().unwrap().len(),
-        1,
-        "ModelScope twin's history has its own task row"
-    );
-    // Legacy URL (no platform) = the two-level twin: none here
-    let resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/models/Qwen/Twin/history")
-                .header("cookie", &cookie)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(v.as_array().unwrap().len(), 0, "no two-level twin was dispatched");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = v.as_array().unwrap();
+    let qa = arr.iter().find(|m| m["name"] == "A").expect("Qwen/A listed");
+    let never = arr.iter().find(|m| m["name"] == "Never").expect("Never listed");
+    assert_eq!(qa["dispatch_count"], 1, "dispatched once");
+    assert!(qa["last_dispatch_at"].is_number(), "last date is the task's creation time");
+    assert_eq!(never["dispatch_count"], 0, "never dispatched -> 0");
+    assert!(never["last_dispatch_at"].is_null(), "never dispatched -> null");
 }
