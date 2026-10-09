@@ -1,8 +1,8 @@
-<title>权重分发台</title>
+<title>模型分发台</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
   /* ============================================================
-     设计 token: 内网权重分发运维工具
+     设计 token: 内网模型分发运维工具
      - 主色 teal, 冷灰中性色带蓝绿倾向, 语义色与主色分离
      - 左侧功能栏随明暗主题切换(亮色白色 / 深色深海军蓝)
      - 字体: 系统字体栈(中文 PingFang SC / Microsoft YaHei / Noto Sans CJK)
@@ -441,8 +441,6 @@
   .mini-badge.warn{color:var(--warn);background:var(--warn-soft);}
   .mini-badge.run{color:var(--run);background:var(--run-soft);}
   .mini-badge.err{color:var(--err);background:var(--err-soft);}
-  .plat-tag{font-size:11px;color:var(--fg-muted);white-space:nowrap;}
-  .mini-badge:not(.ok):not(.warn):not(.err):not(.run){color:var(--fg-muted);background:var(--surface-2);border:1px solid var(--border);}
 
   /* ============================================================
      分发向导
@@ -469,6 +467,9 @@
   .picker-search .icon svg{width:15px;height:15px;}
   .chips{display:flex;gap:6px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--border);background:var(--surface-2);}
   .tree{max-height:calc(100vh - 320px);min-height:360px;overflow:auto;}
+  .tree-head{display:flex;gap:14px;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:11.5px;color:var(--fg-muted);position:sticky;top:0;z-index:2;}
+  .tree-head .th-sort{cursor:pointer;user-select:none;white-space:nowrap;}
+  .tree-head .th-sort:hover{color:var(--accent);}
   .sec-head{
     position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:10px;
     padding:8px 12px;background:var(--surface-2);border-bottom:1px solid var(--border);
@@ -599,8 +600,8 @@
     <div class="login-brand">
       <div class="mono-mark">im</div>
       <div>
-        <div class="b-name">权重分发台</div>
-        <div class="b-sub">内网权重分发 · rsync 直达 + iCheck 校验</div>
+        <div class="b-name">模型分发台</div>
+        <div class="b-sub">内网模型分发 · rsync 直达 + iCheck 校验</div>
       </div>
     </div>
     <h1>登录</h1>
@@ -629,8 +630,8 @@
     <div class="side-brand">
       <div class="mono-mark">im</div>
       <div>
-        <div class="b-name">权重分发台</div>
-        <div class="b-sub">内网权重分发</div>
+        <div class="b-name">模型分发台</div>
+        <div class="b-sub">内网模型分发</div>
       </div>
     </div>
     <nav class="side-nav" id="sideNav">
@@ -640,7 +641,7 @@
       </a>
       <a class="nav-item" data-view="dispatch">
         <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span>
-        权重分发
+        模型分发
       </a>
       <a class="nav-item" data-view="agents" id="nav-agents">
         <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><path d="M6 21v-4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4"/><path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9"/><path d="M12 13v8"/></svg></span>
@@ -700,7 +701,7 @@
         <div id="taskList"></div>
       </section>
 
-      <!-- 权重分发 -->
+      <!-- 模型分发 -->
       <section class="section" id="view-dispatch" hidden>
         <div class="wiz-bar">
           <ul class="stepper" id="wizard">
@@ -901,7 +902,7 @@
   var view = 'dashboard';
   var detailId = null;
   var dispatchStep = 1;
-  var modelFocus = null;   // 详情焦点: {platform, author, name}, 点击行设置, 独立于勾选
+  var modelFocus = null;   // 详情焦点: {author, name}, 点击行设置, 独立于勾选
   var authorFilter = '全部';
   var searchVal = '';
   var taskFilter = 'all';
@@ -915,10 +916,40 @@
     if(n >= 1e6) return (n/1e6).toFixed(1)+' MB';
     return n+' B';
   }
-  // 模型唯一键: (platform, author, name) 三元组; 无 platform 的旧报文走二层 'author/name' 兼容
-  function mkey(m){ return m.platform ? m.platform + '/' + m.author + '/' + m.name : m.author + '/' + m.name; }
-  // 树行 onclick 传参到 key 的对齐版 (散点拼法统一走 mkey 语义)
-  function modelKey(platform, author, name){ return platform ? platform + '/' + author + '/' + name : author + '/' + name; }
+  function mkey(m){ return m.author+'/'+m.name; }
+  // 相对时间: null=从未(调用方判), 负值/未来时间(时钟漂移)兜底 "刚刚"
+  function fmtRel(ts){
+    if(ts == null){ return null; }
+    var now = Math.floor(Date.now()/1000);
+    var d = now - ts;
+    if(d < 0){ return '刚刚'; }
+    if(d < 60){ return '刚刚'; }
+    if(d < 3600){ return Math.floor(d/60) + ' 分钟前'; }
+    if(d < 86400){ return Math.floor(d/3600) + ' 小时前'; }
+    if(d < 86400*30){ return Math.floor(d/86400) + ' 天前'; }
+    return Math.floor(d/(86400*30)) + ' 个月前';
+  }
+  // 树排序: 组内排序, sortKey=last/name/size, 再点切换方向
+  var treeSort = { key: 'default', dir: 'asc' };
+  function setTreeSort(key){
+    if(treeSort.key === key){ treeSort.dir = treeSort.dir === 'asc' ? 'desc' : 'asc'; }
+    else { treeSort.key = key; treeSort.dir = 'asc'; }
+    renderTree();
+  }
+  function sortGroup(g){
+    if(treeSort.key === 'default'){ return g; }
+    var dir = treeSort.dir === 'asc' ? 1 : -1;
+    return g.slice().sort(function(a, b){
+      if(treeSort.key === 'last'){
+        // 从未调度视作最陈旧: null 映射 -1, 升序时永远置顶
+        var av = (a.last_dispatch_at == null) ? -1 : a.last_dispatch_at;
+        var bv = (b.last_dispatch_at == null) ? -1 : b.last_dispatch_at;
+        return (av - bv) * dir;
+      }
+      if(treeSort.key === 'size'){ return (a.size_bytes - b.size_bytes) * dir; }
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -dir : (a.name.toLowerCase() > b.name.toLowerCase() ? dir : 0);
+    });
+  }
   function toast(msg){
     var el = $('toast'); el.textContent = msg; el.classList.add('show');
     clearTimeout(el._t); el._t = setTimeout(function(){ el.classList.remove('show'); }, 2200);
@@ -972,7 +1003,7 @@
     $('login').hidden = true;
     $('app').hidden = false;
     $('pageTitle').textContent = view === 'dashboard' ? '仪表盘'
-      : (view === 'dispatch' ? '权重分发'
+      : (view === 'dispatch' ? '模型分发'
       : (view === 'agents' ? '节点管理'
       : (view === 'settings' ? '用户管理' : '任务详情')));
     $('view-dashboard').hidden = view !== 'dashboard';
@@ -1032,19 +1063,26 @@
     var list = visibleModels();
     var groups = {};
     list.forEach(function(m){ (groups[m.author] = groups[m.author]||[]).push(m); });
-    var html = '';
+    // 可点列头: 排序状态指示, 点击切换 (组内排序, 分组结构稳定)
+    var arrow = function(k){ return treeSort.key === k ? (treeSort.dir === 'asc' ? ' ↑' : ' ↓') : ''; };
+    var html = '<div class="tree-head">'
+      + '<span class="th-sort" onclick="setTreeSort(\'name\')">模型'+arrow('name')+'</span>'
+      + '<span class="th-sort" onclick="setTreeSort(\'size\')">大小'+arrow('size')+'</span>'
+      + '<span class="th-sort" onclick="setTreeSort(\'last\')">上次调度'+arrow('last')+'</span>'
+      + '</div>';
     Object.keys(groups).sort().forEach(function(author){
-      var g = groups[author];
+      var g = sortGroup(groups[author]);
       html += '<div class="sec-head"><span class="auth">'+esc(author)+'</span><span class="cnt">'+g.length+'</span></div>';
       g.forEach(function(m){
         var k = mkey(m), isSel = !!selected[k];
         // 点击行 = 查看详情 (焦点态独立于勾选); 勾选框 stopPropagation 保持独立
-        var isFocus = modelFocus && modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === k;
-        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
-          + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        var isFocus = modelFocus && modelFocus.author === m.author && modelFocus.name === m.name;
+        var rel = fmtRel(m.last_dispatch_at);
+        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+          + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<div class="mbody"><div class="model-name">'+esc(m.name)+'</div>'
           + '<div class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' files</span>'
-          + (m.platform ? '<span class="plat-tag">'+esc(m.platform)+'</span>' : '')
+          + '<span class="plat-tag">'+(rel || '从未调度')+'</span>'
           + '<span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div></div></div>';
       });
     });
@@ -1054,26 +1092,29 @@
   function renderPreview(){
     var el = $('preview');
     if(!modelFocus){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
-    var m = models.find(function(x){ return modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === mkey(x); });
+    var m = models.find(function(x){ return x.author===modelFocus.author && x.name===modelFocus.name; });
     if(!m){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
     el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'</div>'
-      + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span>'
-      + (m.platform ? '<span class="mini-badge">来源: '+esc(m.platform)+'</span>' : '')+'</div>'
+      + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div>'
       + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
       + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>'
-      + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">加载分发记录…</div>';
-    loadModelHistory(m.platform, m.author, m.name);
+      + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">' + heatSummary(m) + '</div>';
+    loadModelHistory(m.author, m.name);
   }
-  // 历史分发记录: 该模型出现在哪些任务里, 倒序; 双源模型按平台分离 (?platform=)
-  function loadModelHistory(platform, author, name){
+  // 调度热度摘要: 替代裸 "暂无分发记录" (空态), 数据来自 /api/models 行
+  function heatSummary(m){
+    var n = m.dispatch_count || 0;
+    var rel = fmtRel(m.last_dispatch_at);
+    if(!n || !rel){ return '从未被调度过'; }
+    return '调度 ' + n + ' 次 · 上次 ' + rel;
+  }
+  // 历史分发记录: 该模型出现在哪些任务里, 倒序
+  function loadModelHistory(author, name){
     var host = $('modelHistory');
     if(!host){ return; }
-    var url = '/api/models/'+encodeURIComponent(author)+'/'+encodeURIComponent(name)+'/history'
-      + (platform ? '?platform='+encodeURIComponent(platform) : '');
-    var focused = function(){ return modelFocus && modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === modelKey(platform, author, name); };
-    api(url).then(function(rows){
-      if(!focused()){ return; }
-      if(!(rows || []).length){ host.textContent = '暂无分发记录'; return; }
+    api('/api/models/'+encodeURIComponent(author)+'/'+encodeURIComponent(name)+'/history').then(function(rows){
+      if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
+      if(!(rows || []).length){ return; }   // 空历史保留热度摘要 (调度 N 次 · 上次 X 前)
       host.textContent = '';
       host.style.background = 'none';
       host.style.border = 'none';
@@ -1088,8 +1129,8 @@
       });
       host.appendChild(list);
     }).catch(function(){
-      if(!focused()){ return; }
-      host.textContent = '暂无分发记录';
+      if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
+      return;   // 失败保留热度摘要
     });
   }
   function renderStep1Count(){
@@ -1105,12 +1146,11 @@
     el.innerHTML = sel.map(function(m){
       var k = mkey(m);
       var v = m.anchored
-        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+' onchange="toggleVerify(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+' onchange="toggleVerify(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<span class="sw-track"><span class="sw-knob"></span></span><span class="sw-label">校验</span></label>'
         : '<span class="v-na">不支持自动校验</span>';
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
-        + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files'
-        + (m.platform ? ' · <span class="plat-tag">'+esc(m.platform)+'</span>' : '')+'</div></div>'+v+'</div>';
+        + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files</div></div>'+v+'</div>';
     }).join('');
   }
   function renderStep3(){
@@ -1149,7 +1189,7 @@
     var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
     var agentVal = $('agentSel') ? ($('agentSel').value || '') : '';
     var payload = {
-      models: sel.map(function(m){ return {platform: m.platform || '', author: m.author, name: m.name}; }),
+      models: sel.map(function(m){ return {author: m.author, name: m.name}; }),
       ip: $('ip').value.trim(),
       user: $('user').value.trim(),
       pass: $('pass').value,
@@ -1238,7 +1278,7 @@
         + '<td class="time">'+esc(t.ip)+'</td>'
         + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+(t.last_error ? ' <span class="err-summ" title="'+esc(t.last_error)+'">'+esc(String(t.last_error).slice(0,60))+(String(t.last_error).length>60?'…':'')+'</span>' : '')+'</td></tr>';
     }).join('');
-    if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"权重分发"发起一次分发</td></tr>';
+    if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"模型分发"发起一次分发</td></tr>';
     html += '</tbody></table></div>';
     $('taskList').innerHTML = html;
   }
@@ -1551,17 +1591,18 @@
 
   /* ================= 暴露 ================= */
   window.setAuthor = function(a){ authorFilter = a; renderDispatch(); };
-  window.toggleModel = function(platform, author, name){
-    var k = modelKey(platform, author, name);
+  window.setTreeSort = setTreeSort;
+  window.toggleModel = function(author, name){
+    var k = author+'/'+name;
     if(selected[k]){ delete selected[k]; delete verifyMap[k]; } else selected[k] = true;
     renderDispatch();
   };
-  window.showModelDetail = function(platform, author, name){
-    modelFocus = { platform: platform, author: author, name: name };
+  window.showModelDetail = function(author, name){
+    modelFocus = { author: author, name: name };
     if(dispatchStep === 1){ renderTree(); renderPreview(); }
   };
-  window.toggleVerify = function(platform, author, name){
-    var k = modelKey(platform, author, name);
+  window.toggleVerify = function(author, name){
+    var k = author+'/'+name;
     if(verifyMap[k]) delete verifyMap[k]; else verifyMap[k] = true;
     renderStep2List(); renderStep3();
   };
