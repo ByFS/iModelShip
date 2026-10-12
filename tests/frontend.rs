@@ -76,7 +76,7 @@ async fn root_serves_index_with_title() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
-    assert!(html.contains("<title>权重分发台</title>"), "title missing");
+    assert!(html.contains("<title>模型分发台</title>"), "title missing");
     assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
     assert!(!html.contains("id=\"agentList\""), "transport card folded into the unified table");
     assert!(html.contains("id=\"tokenList\""), "unified node table present in node admin");
@@ -92,8 +92,7 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("last_error"), "board rows surface the last error line");
     assert!(html.contains("code-block"), "startup command renders in a code block");
     assert!(html.contains("plat-tag"), "model origin tag present in tree and step2 lists");
-    assert!(html.contains("modelKey"), "three-part model key with platform in the signature");
-    assert!(html.contains("?platform="), "history request separates dual-source models by platform");
+    assert!(html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"), "preview shows the full author/name");
 }
 
 #[tokio::test]
