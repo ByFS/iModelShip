@@ -73,7 +73,7 @@ impl Reporter {
             speed: form.speed,
             transferred: form.transferred,
             phase: form.phase.map(|p| p.to_string()),
-            logs: form.logs,
+            logs: cap_logs(form.logs, MAX_REPORT_LOGS),
         };
         self.client.report(self.id, &rep).await
     }
@@ -85,6 +85,50 @@ impl Reporter {
     async fn heartbeat(&self) -> Result<(), ClientError> {
         self.send(SendForm::default()).await
     }
+}
+
+/// Total byte cap for the logs one report carries. The dispatcher
+/// rejects oversized bodies (2MB): the production verify failure
+/// inlined a 4.6MB command string into the logs and every report
+/// 413'd, killing the attempt in a loop. This cap is a quarter of the
+/// dispatcher limit, so even several markers of overshoot stay far
+/// below it.
+const MAX_REPORT_LOGS: usize = 512 * 1024;
+
+/// Cap the total byte size of report logs: lines are kept in order
+/// until `cap_bytes` is reached; the first line that overflows is cut
+/// char-safely (three bytes reserved for the ellipsis so the cap still
+/// holds), everything after it is dropped, and an explicit marker
+/// records the drop — truncation must be visible, never silent.
+fn cap_logs(logs: Vec<String>, cap_bytes: usize) -> Vec<String> {
+    let mut total = 0usize;
+    let mut kept = Vec::new();
+    let mut dropped = 0usize;
+    for line in logs {
+        if total + line.len() <= cap_bytes {
+            total += line.len();
+            kept.push(line);
+            continue;
+        }
+        let room = cap_bytes - total;
+        if room >= 4 {
+            let mut end = room - 3;
+            while end > 0 && !line.is_char_boundary(end) {
+                end -= 1;
+            }
+            let mut head = line[..end].to_string();
+            head.push('…');
+            total += head.len();
+            kept.push(head);
+        }
+        dropped += line.len();
+    }
+    if dropped > 0 {
+        kept.push(format!(
+            "… logs truncated: {dropped} bytes dropped (report log cap {cap_bytes} bytes)"
+        ));
+    }
+    kept
 }
 
 /// How many consecutive claim rejections (401) to tolerate before
@@ -425,15 +469,19 @@ async fn transfer_and_verify(
         );
     }
 
-    // Verify phase
-    let form = SendForm {
-        state: Some(State::Verify),
-        progress: Some(1.0),
-        ..SendForm::default()
-    };
-    rep.send(form)
-        .await
-        .map_err(|e| ("verify", e.to_string()))?;
+    // Verify phase — only when at least one model actually asked for a
+    // check: a no-verify task must never flash "校验中" on the board
+    let any_verify = verify_flags.iter().any(|f| *f);
+    if any_verify {
+        let form = SendForm {
+            state: Some(State::Verify),
+            progress: Some(1.0),
+            ..SendForm::default()
+        };
+        rep.send(form)
+            .await
+            .map_err(|e| ("verify", e.to_string()))?;
+    }
     let mut any_failed = false;
     for (m, want) in models.iter().zip(verify_flags.iter()) {
         if !*want {
@@ -508,4 +556,46 @@ async fn fail(
         ..SendForm::default()
     };
     rep.send(form).await
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+
+    /// Logs under the cap pass through untouched — the common case.
+    #[test]
+    fn cap_logs_keeps_under_limit_unchanged() {
+        let logs = vec!["a".repeat(100), "b".repeat(100)];
+        assert_eq!(cap_logs(logs, 512 * 1024), vec!["a".repeat(100), "b".repeat(100)]);
+    }
+
+    /// Exactly at the cap: no truncation, no marker.
+    #[test]
+    fn cap_logs_exact_cap_is_kept() {
+        let logs = vec!["a".repeat(1000)];
+        assert_eq!(cap_logs(logs.clone(), 1000), logs);
+    }
+
+    /// A giant middle line (the production 4.6MB error shape) is cut
+    /// char-safely, the lines after it are dropped, and an explicit
+    /// marker records the drop.
+    #[test]
+    fn cap_logs_truncates_and_marks() {
+        let giant = "x".repeat(600 * 1024);
+        let out = cap_logs(vec!["head".into(), giant, "tail".into()], 512 * 1024);
+        assert_eq!(out[0], "head", "first line survives intact");
+        assert!(
+            out.last().unwrap().contains("logs truncated"),
+            "marker present: {out:?}"
+        );
+        let total: usize = out.iter().map(|l| l.len()).sum();
+        assert!(
+            total < 512 * 1024 + 128,
+            "only the marker overshoots the cap: {total} bytes"
+        );
+        assert!(
+            !out.iter().any(|l| l.len() == 600 * 1024),
+            "the giant line never survives in full"
+        );
+    }
 }
