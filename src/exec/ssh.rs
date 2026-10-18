@@ -169,10 +169,11 @@ impl Ssh {
             match msg {
                 Err(_) => {
                     let diag = format!(
-                        "no channel message for {}s (wedged sshd?): stdout={} bytes, stderr={} bytes, cmd={cmd:?}",
+                        "no channel message for {}s (wedged sshd?): stdout={} bytes, stderr={} bytes, cmd={:?}",
                         MSG_TIMEOUT.as_secs(),
                         sink.stdout.len(),
-                        sink.stderr.len()
+                        sink.stderr.len(),
+                        forensics_cmd(cmd)
                     );
                     tracing::debug!("ssh channel diagnostics: {diag}");
                     return Err(SshError::Channel(diag));
@@ -188,10 +189,11 @@ impl Ssh {
 
         let Some(exit) = sink.exit else {
             let diag = format!(
-                "no exit status: channel ended by {}, stdout={} bytes, stderr={} bytes, cmd={cmd:?}",
+                "no exit status: channel ended by {}, stdout={} bytes, stderr={} bytes, cmd={:?}",
                 sink.terminator,
                 sink.stdout.len(),
-                sink.stderr.len()
+                sink.stderr.len(),
+                forensics_cmd(cmd)
             );
             tracing::debug!("ssh channel diagnostics: {diag}");
             return Err(SshError::Channel(diag));
@@ -225,15 +227,34 @@ impl Ssh {
         Ok(())
     }
 
-    /// Push raw bytes to a remote path by piping base64 through the shell.
-    /// `path` is created (parent dirs included) and written atomically enough
-    /// for the MVP (tmp file + mv). Used for the embedded icheck binary.
+    /// Push raw bytes to a remote path by piping base64 through the
+    /// shell, one chunk per exec. `path` is created (parent dirs
+    /// included) and written atomically enough for the MVP (tmp file +
+    /// mv). Used for the embedded icheck binary — at ~3.5MB a single
+    /// inlined exec command blew the SSH packet size (sshd logs
+    /// "Bad packet length" and drops the connection, the channel then
+    /// reports "no exit status"). Chunks land in `<path>.tmp`, the final
+    /// exec decodes into `<path>.b64d`, chmods, moves it into place and
+    /// removes the tmp file. A failed attempt leaves `.tmp` residue,
+    /// which the next attempt truncates with its first chunk (`>`).
     pub async fn write_file(&self, path: &str, data: &[u8], mode: u32) -> Result<()> {
-        let encoded = base64(data);
         let p = shell_escape(path);
+        let chunks = chunk_base64(data, MAX_EXEC_PAYLOAD);
+        for (i, chunk) in chunks.iter().enumerate() {
+            let cmd = if i == 0 {
+                // First chunk creates the temp file and its parent chain
+                format!("mkdir -p \"$(dirname '{p}')\" && printf '%s' '{chunk}' > '{p}.tmp'")
+            } else {
+                format!("printf '%s' '{chunk}' >> '{p}.tmp'")
+            };
+            let (code, _, stderr) = self.exec(&cmd).await?;
+            if code != 0 {
+                return Err(SshError::Channel(stderr));
+            }
+        }
         let (code, _, stderr) = self
             .exec(&format!(
-                "mkdir -p \"$(dirname '{p}')\" && echo {encoded} | base64 -d > '{p}.tmp' && chmod {mode:o} '{p}.tmp' && mv '{p}.tmp' '{p}'"
+                "base64 -d '{p}.tmp' > '{p}.b64d' && chmod {mode:o} '{p}.b64d' && mv '{p}.b64d' '{p}' && rm -f '{p}.tmp'"
             ))
             .await?;
         if code != 0 {
@@ -348,6 +369,46 @@ fn base64(data: &[u8]) -> String {
 /// Escape a string for use inside a single-quoted shell argument.
 pub fn shell_escape(s: &str) -> String {
     s.replace('\'', "'\\''")
+}
+
+/// One exec command must stay far under Linux's MAX_ARG_STRLEN (128KB
+/// per argument) and OpenSSH's PACKET_MAX_SIZE (256KB per packet):
+/// base64 payload chunks are capped at 60KB, so the wrapped shell
+/// command stays ~61KB worst case
+const MAX_EXEC_PAYLOAD: usize = 60 * 1024;
+
+/// Split a base64-encoded payload into chunks of at most `chunk_bytes`
+/// ASCII characters. The base64 alphabet is pure ASCII (bytes == chars)
+/// and shell-safe, so the chunks rejoin into the exact original
+/// encoding. Empty input yields one empty chunk, so a zero-byte file is
+/// still created on the remote end.
+pub fn chunk_base64(data: &[u8], chunk_bytes: usize) -> Vec<String> {
+    let encoded = base64(data);
+    if encoded.is_empty() {
+        return vec![String::new()];
+    }
+    encoded
+        .as_bytes()
+        .chunks(chunk_bytes)
+        .map(|c| String::from_utf8(c.to_vec()).expect("base64 output is ASCII"))
+        .collect()
+}
+
+/// Truncate a command for channel diagnostics: at most 256 characters,
+/// with an explicit total-length marker beyond that. Keeps every error
+/// string far under the report/serialization limits even when the
+/// command itself is tens of kilobytes (or megabytes, as the original
+/// base64-inlined write_file produced).
+fn forensics_cmd(cmd: &str) -> String {
+    const KEEP: usize = 256;
+    if cmd.len() <= KEEP {
+        return cmd.to_string();
+    }
+    let mut end = KEEP;
+    while !cmd.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...(total {} bytes)", &cmd[..end], cmd.len())
 }
 
 /// Append `pubkey` to `lines`, skipping it if it is already present
@@ -513,5 +574,50 @@ mod channel_sink_tests {
         assert!(!sink.feed(exit_status(3)));
         assert!(sink.feed(close()));
         assert_eq!(sink.exit, Some(3));
+    }
+
+    /// The base64 chunker: every chunk stays under the exec-command
+    /// budget and the chunks rejoin into the exact original encoding —
+    /// byte-level reassembly for a >4MB payload, the shape of the
+    /// embedded icheck binary that broke production.
+    #[test]
+    fn chunk_base64_reassembles_large_payload() {
+        // 4MB + 123456 bytes of distinct bytes: any reordering, loss or
+        // duplication breaks the reassembly check
+        let mut data = vec![0u8; 4 * 1024 * 1024 + 123_456];
+        for (i, b) in data.iter_mut().enumerate() {
+            *b = ((i * 31 + 7) % 251) as u8;
+        }
+        let chunks = chunk_base64(&data, 60 * 1024);
+        assert!(chunks.len() > 1, "payload must span several exec commands");
+        for c in &chunks {
+            assert!(
+                c.len() <= 60 * 1024,
+                "every chunk stays under the exec budget: {} bytes",
+                c.len()
+            );
+        }
+        assert_eq!(chunks.concat(), base64(&data), "chunks rejoin to the exact encoding");
+    }
+
+    /// Empty payload: one empty chunk, so write_file still creates an
+    /// empty remote file through the same chunked path.
+    #[test]
+    fn chunk_base64_empty_payload() {
+        assert_eq!(chunk_base64(b"", 60 * 1024), vec![String::new()]);
+    }
+
+    /// Forensics truncation: long commands keep a 256-char head plus an
+    /// explicit total marker, so no channel error string can inline a
+    /// megabyte of command text (the source of the 4.6MB report bodies
+    /// that 413'd the dispatcher).
+    #[test]
+    fn forensics_cmd_truncates_long_commands() {
+        let long = "x".repeat(500_000);
+        let out = forensics_cmd(&long);
+        assert!(out.starts_with(&"x".repeat(256)), "head survives");
+        assert!(out.contains("(total 500000 bytes)"), "total marker present: {out}");
+        assert!(out.len() < 300, "head + marker only: {} bytes", out.len());
+        assert_eq!(forensics_cmd("short cmd"), "short cmd", "short commands pass through");
     }
 }
