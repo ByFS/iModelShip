@@ -231,6 +231,34 @@ async fn executes_five_phases_in_order() {
     assert!(seqs.iter().all(|s| *s >= 1), "seq starts at 1");
 }
 
+/// A task with no model flagged for verification never runs the verify
+/// phase and never sends the Verify state — the board must not flash
+/// "校验中" on a plain transfer.
+#[tokio::test]
+async fn no_verify_flags_skip_verify_state() {
+    let (base, st) = fake_dispatcher(None).await;
+    let exec = FakeExec::new();
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    let mut c = claimed();
+    c.models[0].verify = false;
+    execute_task(agent_config(&base), exec.clone(), client, c).await.unwrap();
+
+    let calls = exec.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        vec!["connect", "install_key", "transfer", "remove_key"],
+        "no verify phase without verify flags"
+    );
+    let reports = st.reports.lock().unwrap().clone();
+    assert!(
+        !reports.iter().any(|(_, v)| v["state"] == "verify"),
+        "no Verify state in any report: {reports:?}"
+    );
+    let (_, terminal) = reports.last().expect("terminal report sent");
+    assert_eq!(terminal["state"], "done");
+    assert_ne!(terminal["result"], "fail");
+}
+
 #[tokio::test]
 async fn cancel_runs_key_cleanup_on_conflict() {
     // The dispatcher 409s at the report AFTER install_key: connect(1),
