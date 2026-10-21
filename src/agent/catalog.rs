@@ -50,9 +50,16 @@ walk() {{
       sub_platform=$(basename "$entry")
     fi
     if find "$entry" -maxdepth 1 -type f 2>/dev/null | head -1 | grep -q .; then
-      # This directory holds files directly: it is a model
-      files=$(find "$entry" -type f 2>/dev/null | wc -l)
-      size=$(du -sb "$entry" 2>/dev/null | cut -f1)
+      # This directory holds files directly: it is a model. Stats
+      # exclude the same set icheck itself ignores: anchor bookkeeping
+      # (.iCheck), VCS (.git), caches (.cache/__pycache__) and lock
+      # files — otherwise anchoring a 3-file model counts its own
+      # .iCheck contents as model files
+      files=$(find "$entry" \
+        \( -name .iCheck -o -name .git -o -name .cache -o -name __pycache__ \) -prune -o \
+        -type f ! -name '*.lock' -print 2>/dev/null | wc -l)
+      size=$(du -sb --exclude=.iCheck --exclude=.git --exclude=.cache \
+        --exclude=__pycache__ --exclude='*.lock' "$entry" 2>/dev/null | cut -f1)
       anchor=0
       [ -f "$entry.iCheck/anchor/anchor_hash.json" ] && anchor=1
       a=$(basename "$(dirname "$entry")")
@@ -222,12 +229,37 @@ fn enumerate_local(root: &str) -> Result<Vec<ModelInfo>, String> {
     Ok(models)
 }
 
+/// Directories excluded from model stats — the same set icheck itself
+/// ignores: its own anchor bookkeeping, VCS, and caches must not inflate
+/// a model's file count or byte size (anchoring a 3-file model counted
+/// its .iCheck contents as model files, 3 became 6).
+const EXCLUDED_DIRS: [&str; 4] = [".iCheck", ".git", ".cache", "__pycache__"];
+
+fn excluded_dir(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    EXCLUDED_DIRS.iter().any(|d| *d == name.as_ref())
+}
+
 /// Recursive byte size and file count of a directory — the `du -sb` +
-/// `find -type f | wc -l` pair the SSH script computes.
+/// `find -type f | wc -l` pair the SSH script computes, with the same
+/// exclusions (`.iCheck`/`.git`/`.cache`/`__pycache__` directories,
+/// `*.lock` files). The model directory itself (depth 0) always counts,
+/// matching the script, where `find` only ever prunes the model's
+/// children.
 fn dir_stats(dir: &Path) -> (u64, u64) {
     let mut size: u64 = 0;
     let mut files = 0;
-    for entry in walkdir::WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
+    let walker = walkdir::WalkDir::new(dir).into_iter().filter_entry(|e| {
+        if e.depth() == 0 {
+            return true;
+        }
+        if e.file_type().is_dir() {
+            !excluded_dir(e.file_name())
+        } else {
+            !e.file_name().to_string_lossy().ends_with(".lock")
+        }
+    });
+    for entry in walker.filter_map(|e| e.ok()) {
         if let Ok(meta) = entry.metadata() {
             if meta.is_file() {
                 size = size.saturating_add(meta.len());
@@ -317,5 +349,35 @@ impl CatalogLoop {
             };
             tokio::time::sleep(if fast { RETRY_SECS_FAST } else { CATALOG_INTERVAL }).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod dir_stats_tests {
+    use super::*;
+    use std::fs;
+
+    /// The production miscount: anchoring a 3-file model created
+    /// .iCheck bookkeeping that got counted as model files (3 became 6).
+    /// Stats must exclude .iCheck/.git/.cache/__pycache__ directories
+    /// and *.lock files, exactly like the SSH script.
+    #[test]
+    fn dir_stats_excludes_icheck_and_locks() {
+        let base = std::env::temp_dir().join(format!("ims-dirstats-{}", std::process::id()));
+        let model = base.join("M1");
+        fs::create_dir_all(model.join(".iCheck/anchor")).unwrap();
+        fs::create_dir_all(model.join(".git")).unwrap();
+        fs::create_dir_all(model.join("__pycache__")).unwrap();
+        fs::write(model.join("a.bin"), vec![0u8; 100]).unwrap();
+        fs::write(model.join("b.bin"), vec![0u8; 200]).unwrap();
+        fs::write(model.join("c.bin"), vec![0u8; 300]).unwrap();
+        fs::write(model.join("leftover.lock"), vec![0u8; 400]).unwrap();
+        fs::write(model.join(".iCheck/anchor/anchor_hash.json"), vec![0u8; 500]).unwrap();
+        fs::write(model.join(".git/config"), vec![0u8; 600]).unwrap();
+        fs::write(model.join("__pycache__/m.cpython-313.pyc"), vec![0u8; 700]).unwrap();
+        let (size, files) = dir_stats(&model);
+        assert_eq!(files, 3, "only the model's own files count");
+        assert_eq!(size, 600, "size excludes anchor/vcs/cache/lock bytes");
+        let _ = fs::remove_dir_all(&base);
     }
 }
