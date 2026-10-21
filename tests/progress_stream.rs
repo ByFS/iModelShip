@@ -21,6 +21,16 @@ fn parse_progress2_shapes() {
 /// the REAL rsync) must never overlap: a shared lock serializes them.
 static RSYNC_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The LIVE tests below (real rsync through a real local sshd, real
+/// key installs into ~/.ssh/authorized_keys) are skipped when nothing
+/// answers on 127.0.0.1:22: CI runners have no sshd, the dev box does.
+fn local_sshd_available() -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let addr: SocketAddr = "127.0.0.1:22".parse().unwrap();
+    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
 /// A fake rsync: emits progress lines with real sleeps between them.
 /// run_rsync must invoke on_progress DURING the run — proven by timing:
 /// the callbacks' timestamps must interleave with the sleeps, not all
@@ -127,6 +137,10 @@ fn throttle_threshold_logic() {
 #[tokio::test]
 async fn live_real_rsync_streams_progress() {
     let _guard = RSYNC_ENV_LOCK.lock().unwrap();
+    if !local_sshd_available() {
+        eprintln!("skip: no local sshd on 127.0.0.1:22 (CI runner)");
+        return;
+    }
     use std::io::Write;
     let user = std::env::var("USER").unwrap_or_else(|_| "fs".into());
     let base = format!("/tmp/ims-liveprog-{}", std::process::id());
@@ -206,6 +220,10 @@ async fn real_executor_transfer_creates_missing_parents() {
     use ims::state::ModelInfo;
 
     let _guard = RSYNC_ENV_LOCK.lock().unwrap();
+    if !local_sshd_available() {
+        eprintln!("skip: no local sshd on 127.0.0.1:22 (CI runner)");
+        return;
+    }
     let user = std::env::var("USER").unwrap_or_else(|_| "fs".into());
     let base = format!("/tmp/ims-mkdir-{}", std::process::id());
     let keydir = format!("{base}/key");
