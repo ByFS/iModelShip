@@ -122,6 +122,11 @@ pub struct TaskModel {
     pub files: u64,
     pub anchored: bool,
     pub verify: bool,
+    /// Repository platform this model was selected from (the catalog's
+    /// first-level directory). Empty = two-level layout. Part of the
+    /// model identity: same author+name from different platforms is two
+    /// distinct rows everywhere — task_models, claim payloads and paths.
+    pub platform: String,
 }
 
 /// One log line for a task.
@@ -209,6 +214,7 @@ impl Sqlite {
                 task_id INTEGER NOT NULL,
                 author TEXT NOT NULL,
                 name TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT '',
                 size_bytes INTEGER NOT NULL,
                 files INTEGER NOT NULL,
                 anchored INTEGER NOT NULL,
@@ -261,10 +267,13 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN target_root TEXT",
             "ALTER TABLE tasks ADD COLUMN fail_phase TEXT",
         ];
+        let model_columns = [
+            "ALTER TABLE task_models ADD COLUMN platform TEXT NOT NULL DEFAULT ''",
+        ];
         let agent_columns = [
             "ALTER TABLE agents ADD COLUMN last_ip TEXT",
         ];
-        for stmt in lease_columns.iter().chain(agent_columns.iter()) {
+        for stmt in lease_columns.iter().chain(model_columns.iter()).chain(agent_columns.iter()) {
             // A duplicate column means the migration already ran; safe to skip.
             // SQLite reports it as SQLITE_ERROR (extended code 1).
             if let Err(rusqlite::Error::SqliteFailure(e, _)) = self.conn.execute(stmt, []) {
@@ -393,14 +402,15 @@ impl Sqlite {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO task_models (task_id, author, name, size_bytes, files, anchored, verify)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO task_models (task_id, author, name, platform, size_bytes, files, anchored, verify)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
             for m in models {
                 stmt.execute(params![
                     task_id,
                     m.author,
                     m.name,
+                    m.platform,
                     m.size_bytes as i64,
                     m.files as i64,
                     m.anchored as i64,
@@ -537,22 +547,28 @@ impl Sqlite {
     /// over task_models JOIN tasks. "Dispatch" is attempt-based: every
     /// task row counts, the moment it is created — all terminal states,
     /// in-flight and cancelled included. Returns (author, name) ->
-    /// (dispatch_count, last_dispatch_at = MAX(tasks.created_at)).
+    /// (dispatch_count, last_dispatch_at = MAX(tasks.created_at)), keyed by
+    /// the (platform, author, name) identity - same-name dual-source models
+    /// are distinct rows.
     /// Models never dispatched simply do not appear; the caller merges
     /// them as 0/null from the catalog side.
-    pub fn dispatch_stats(&self) -> HashMap<(String, String), (i64, Option<i64>)> {
+    pub fn dispatch_stats(&self) -> HashMap<(String, String, String), (i64, Option<i64>)> {
         let Ok(mut stmt) = self.conn.prepare(
-            "SELECT m.author, m.name, COUNT(*) AS dispatch_count, MAX(t.created_at) AS last_dispatch_at
+            "SELECT m.platform, m.author, m.name, COUNT(*) AS dispatch_count, MAX(t.created_at) AS last_dispatch_at
              FROM task_models m
              JOIN tasks t ON t.id = m.task_id
-             GROUP BY m.author, m.name",
+             GROUP BY m.platform, m.author, m.name",
         ) else {
             return HashMap::new();
         };
         let Ok(rows) = stmt.query_map([], |row| {
             Ok((
-                (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
-                (row.get::<_, i64>(2)?, row.get::<_, Option<i64>>(3)?),
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ),
+                (row.get::<_, i64>(3)?, row.get::<_, Option<i64>>(4)?),
             ))
         }) else {
             return HashMap::new();
@@ -562,7 +578,7 @@ impl Sqlite {
 
     pub fn task_models(&self, id: i64) -> Vec<TaskModel> {
         let mut stmt = match self.conn.prepare(
-            "SELECT author, name, size_bytes, files, anchored, verify
+            "SELECT author, name, platform, size_bytes, files, anchored, verify
              FROM task_models WHERE task_id = ?1 ORDER BY rowid",
         ) {
             Ok(s) => s,
@@ -572,6 +588,7 @@ impl Sqlite {
             Ok(TaskModel {
                 author: row.get("author")?,
                 name: row.get("name")?,
+                platform: row.get("platform")?,
                 size_bytes: row.get::<_, i64>("size_bytes")? as u64,
                 files: row.get::<_, i64>("files")? as u64,
                 anchored: row.get::<_, i64>("anchored")? != 0,
@@ -584,21 +601,21 @@ impl Sqlite {
         rows.filter_map(|r| r.ok()).collect()
     }
 
-    /// Every task that ever included this exact model (author/name
-    /// case-sensitive match against `task_models`), newest first. The
-    /// join is on the business record only — trace tables are never
-    /// consulted.
-    pub fn model_history(&self, author: &str, name: &str) -> Vec<ModelHistoryEntry> {
+    /// Every task that ever included this exact model — identity is the
+    /// (platform, author, name) triple (same author+name from different
+    /// platforms are distinct models), newest first. The join is on the
+    /// business record only — trace tables are never consulted.
+    pub fn model_history(&self, platform: &str, author: &str, name: &str) -> Vec<ModelHistoryEntry> {
         let Ok(mut stmt) = self.conn.prepare(
             "SELECT t.id, t.ip, t.state, t.result, t.created_at, t.finished_at
              FROM tasks t
              JOIN task_models m ON m.task_id = t.id
-             WHERE m.author = ?1 AND m.name = ?2
+             WHERE m.platform = ?1 AND m.author = ?2 AND m.name = ?3
              ORDER BY t.created_at DESC, t.id DESC",
         ) else {
             return Vec::new();
         };
-        let Ok(rows) = stmt.query_map(params![author, name], |row| {
+        let Ok(rows) = stmt.query_map(params![platform, author, name], |row| {
             let state: String = row.get(2)?;
             let result: Option<String> = row.get(3)?;
             Ok(ModelHistoryEntry {
