@@ -4,6 +4,7 @@
 //! `Arc<Mutex<Sqlite>>` (see `state::AppState`). Reads take `&self`, writes
 //! take `&mut self`; both are only ever reached while the mutex is held.
 
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, Row};
@@ -103,6 +104,13 @@ pub struct Task {
     pub report_seq: i64,
     /// Agent id this task is routed to; None = any agent
     pub requested_agent: Option<String>,
+    /// Task-level landing root on the target machine. None = the claiming
+    /// agent's own `IMS_TARGET_ROOT` default applies
+    pub target_root: Option<String>,
+    /// Which phase a terminal Fail died in ("connect"/"transfer"/
+    /// "verify"/"remove_key"); None = the task did not fail (or predates
+    /// the field)
+    pub fail_phase: Option<String>,
 }
 
 /// One model within a dispatch task.
@@ -114,6 +122,11 @@ pub struct TaskModel {
     pub files: u64,
     pub anchored: bool,
     pub verify: bool,
+    /// Repository platform this model was selected from (the catalog's
+    /// first-level directory). Empty = two-level layout. Part of the
+    /// model identity: same author+name from different platforms is two
+    /// distinct rows everywhere — task_models, claim payloads and paths.
+    pub platform: String,
 }
 
 /// One log line for a task.
@@ -142,6 +155,8 @@ pub struct AgentRow {
     pub agent_id: String,
     pub registered_at: i64,
     pub last_seen: i64,
+    /// Socket address the agent last connected from, when known
+    pub last_ip: Option<String>,
 }
 
 
@@ -154,6 +169,20 @@ pub struct AgentTokenRow {
     pub token_hash: String,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// Last socket address the bound agent connected from (registry join)
+    pub last_ip: Option<String>,
+}
+
+/// One model-history entry: the task identity plus its two dates.
+/// Size is not exposed (the detail view shows tasks, not file stats).
+#[derive(Debug, Clone)]
+pub struct ModelHistoryEntry {
+    pub id: i64,
+    pub ip: String,
+    pub state: State,
+    pub result: Option<Outcome>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
 }
 
 impl Sqlite {
@@ -178,12 +207,14 @@ impl Sqlite {
                 speed INTEGER NOT NULL DEFAULT 0,
                 transferred INTEGER NOT NULL DEFAULT 0,
                 started_at INTEGER,
-                finished_at INTEGER
+                finished_at INTEGER,
+                target_root TEXT
             );
             CREATE TABLE IF NOT EXISTS task_models (
                 task_id INTEGER NOT NULL,
                 author TEXT NOT NULL,
                 name TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT '',
                 size_bytes INTEGER NOT NULL,
                 files INTEGER NOT NULL,
                 anchored INTEGER NOT NULL,
@@ -210,7 +241,8 @@ impl Sqlite {
             CREATE TABLE IF NOT EXISTS agents (
                 agent_id TEXT PRIMARY KEY,
                 registered_at INTEGER NOT NULL,
-                last_seen INTEGER NOT NULL
+                last_seen INTEGER NOT NULL,
+                last_ip TEXT
             );
             CREATE TABLE IF NOT EXISTS agent_tokens (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -232,8 +264,16 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN requested_agent TEXT",
+            "ALTER TABLE tasks ADD COLUMN target_root TEXT",
+            "ALTER TABLE tasks ADD COLUMN fail_phase TEXT",
         ];
-        for stmt in lease_columns {
+        let model_columns = [
+            "ALTER TABLE task_models ADD COLUMN platform TEXT NOT NULL DEFAULT ''",
+        ];
+        let agent_columns = [
+            "ALTER TABLE agents ADD COLUMN last_ip TEXT",
+        ];
+        for stmt in lease_columns.iter().chain(model_columns.iter()).chain(agent_columns.iter()) {
             // A duplicate column means the migration already ran; safe to skip.
             // SQLite reports it as SQLITE_ERROR (extended code 1).
             if let Err(rusqlite::Error::SqliteFailure(e, _)) = self.conn.execute(stmt, []) {
@@ -242,6 +282,14 @@ impl Sqlite {
                 }
             }
         }
+
+        // Covering index for the per-task log lookups (task_logs has no
+        // primary key): seq-ordered reads and the max-seq batch query both
+        // scan this instead of the whole table.
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_task_logs_task_seq ON task_logs (task_id, seq)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -330,18 +378,21 @@ impl Sqlite {
         Ok(())
     }
 
-    /// Insert a task and return its id. `requested_agent` routes the task
-    /// to one agent id; None means any agent may claim it.
+    /// Insert a task and return its id. `requested_agent` routes the
+    /// task to one agent id; None means any agent may claim it.
+    /// `target_root` overrides the landing root for this one task;
+    /// None = the claiming agent's own `IMS_TARGET_ROOT` default.
     pub fn insert_task(
         &mut self,
         ip: &str,
         user: &str,
         requested_agent: Option<&str>,
+        target_root: Option<&str>,
     ) -> rusqlite::Result<i64> {
         self.conn.execute(
-            "INSERT INTO tasks (created_at, ip, user, state, requested_agent)
-             VALUES (?1, ?2, ?3, 'queued', ?4)",
-            params![now(), ip, user, requested_agent],
+            "INSERT INTO tasks (created_at, ip, user, state, requested_agent, target_root)
+             VALUES (?1, ?2, ?3, 'queued', ?4, ?5)",
+            params![now(), ip, user, requested_agent, target_root],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -351,14 +402,15 @@ impl Sqlite {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO task_models (task_id, author, name, size_bytes, files, anchored, verify)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO task_models (task_id, author, name, platform, size_bytes, files, anchored, verify)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
             for m in models {
                 stmt.execute(params![
                     task_id,
                     m.author,
                     m.name,
+                    m.platform,
                     m.size_bytes as i64,
                     m.files as i64,
                     m.anchored as i64,
@@ -420,6 +472,27 @@ impl Sqlite {
         Ok(())
     }
 
+    /// Record which phase a terminal Fail died in. Called by the report
+    /// applier when a Fail report carries a phase; requeueing clears it
+    /// implicitly (the next attempt writes its own verdict) and the
+    /// terminal report rewrites it for good.
+    pub fn set_fail_phase(&mut self, task_id: i64, phase: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET fail_phase = ?1 WHERE id = ?2",
+            params![phase, task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Clear the recorded failure phase (a requeued attempt starts clean)
+    pub fn clear_fail_phase(&mut self, task_id: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET fail_phase = NULL WHERE id = ?1",
+            params![task_id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_task(&self, id: i64) -> Option<Task> {
         self.conn
             .query_row(
@@ -469,9 +542,43 @@ impl Sqlite {
         (running, pending)
     }
 
+    /// Per-model dispatch statistics, fully derived (no table, no
+    /// counter, no trigger — the red line of this feature): one GROUP BY
+    /// over task_models JOIN tasks. "Dispatch" is attempt-based: every
+    /// task row counts, the moment it is created — all terminal states,
+    /// in-flight and cancelled included. Returns (author, name) ->
+    /// (dispatch_count, last_dispatch_at = MAX(tasks.created_at)), keyed by
+    /// the (platform, author, name) identity - same-name dual-source models
+    /// are distinct rows.
+    /// Models never dispatched simply do not appear; the caller merges
+    /// them as 0/null from the catalog side.
+    pub fn dispatch_stats(&self) -> HashMap<(String, String, String), (i64, Option<i64>)> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT m.platform, m.author, m.name, COUNT(*) AS dispatch_count, MAX(t.created_at) AS last_dispatch_at
+             FROM task_models m
+             JOIN tasks t ON t.id = m.task_id
+             GROUP BY m.platform, m.author, m.name",
+        ) else {
+            return HashMap::new();
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ),
+                (row.get::<_, i64>(3)?, row.get::<_, Option<i64>>(4)?),
+            ))
+        }) else {
+            return HashMap::new();
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
     pub fn task_models(&self, id: i64) -> Vec<TaskModel> {
         let mut stmt = match self.conn.prepare(
-            "SELECT author, name, size_bytes, files, anchored, verify
+            "SELECT author, name, platform, size_bytes, files, anchored, verify
              FROM task_models WHERE task_id = ?1 ORDER BY rowid",
         ) {
             Ok(s) => s,
@@ -481,6 +588,7 @@ impl Sqlite {
             Ok(TaskModel {
                 author: row.get("author")?,
                 name: row.get("name")?,
+                platform: row.get("platform")?,
                 size_bytes: row.get::<_, i64>("size_bytes")? as u64,
                 files: row.get::<_, i64>("files")? as u64,
                 anchored: row.get::<_, i64>("anchored")? != 0,
@@ -489,6 +597,37 @@ impl Sqlite {
         }) {
             Ok(r) => r,
             Err(_) => return Vec::new(),
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Every task that ever included this exact model — identity is the
+    /// (platform, author, name) triple (same author+name from different
+    /// platforms are distinct models), newest first. The join is on the
+    /// business record only — trace tables are never consulted.
+    pub fn model_history(&self, platform: &str, author: &str, name: &str) -> Vec<ModelHistoryEntry> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT t.id, t.ip, t.state, t.result, t.created_at, t.finished_at
+             FROM tasks t
+             JOIN task_models m ON m.task_id = t.id
+             WHERE m.platform = ?1 AND m.author = ?2 AND m.name = ?3
+             ORDER BY t.created_at DESC, t.id DESC",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map(params![platform, author, name], |row| {
+            let state: String = row.get(2)?;
+            let result: Option<String> = row.get(3)?;
+            Ok(ModelHistoryEntry {
+                id: row.get(0)?,
+                ip: row.get(1)?,
+                state: State::parse(&state).unwrap_or(State::Queued),
+                result: result.and_then(|r| Outcome::parse(&r)),
+                created_at: row.get(4)?,
+                finished_at: row.get(5)?,
+            })
+        }) else {
+            return Vec::new();
         };
         rows.filter_map(|r| r.ok()).collect()
     }
@@ -513,54 +652,55 @@ impl Sqlite {
         rows.filter_map(|r| r.ok()).collect()
     }
 
-    /// Upsert the (encrypted) source credential for a host.
-    pub fn save_source_credential(
-        &mut self,
-        host: &str,
-        user: &str,
-        enc_pass: &[u8],
-    ) -> rusqlite::Result<()> {
-        self.conn.execute(
-            "INSERT INTO source_credentials (host, user, enc_pass) VALUES (?1, ?2, ?3)
-             ON CONFLICT(host) DO UPDATE SET user = excluded.user, enc_pass = excluded.enc_pass",
-            params![host, user, enc_pass],
-        )?;
-        Ok(())
+    /// The last log line of every given task, in one query — the board
+    /// shows it as the failure badge's reason. Error-preferring: the
+    /// newest line that looks like an error wins over the plain newest
+    /// line, so a task that failed and then logged something trivial
+    /// still explains itself. Detection is a substring test on the
+    /// lowercased line — agent log lines are free-form ("connect
+    /// failed: ...", "remove_key failed").
+    pub fn last_log_lines(&self, task_ids: &[i64]) -> HashMap<i64, String> {
+        if task_ids.is_empty() {
+            return HashMap::new();
+        }
+        let placeholders = task_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT task_id, line FROM task_logs
+             WHERE task_id IN ({placeholders})
+             ORDER BY seq ASC"
+        );
+        let Ok(mut stmt) = self.conn.prepare(&sql) else {
+            return HashMap::new();
+        };
+        let params: Vec<&i64> = task_ids.iter().collect();
+        let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(params), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        }) else {
+            return HashMap::new();
+        };
+        // Rows arrive oldest-first; keep per-task newest line and newest
+        // error-looking line as we go
+        let mut last: HashMap<i64, String> = HashMap::new();
+        let mut last_err: HashMap<i64, String> = HashMap::new();
+        for row in rows.flatten() {
+            let (id, line) = row;
+            let lower = line.to_lowercase();
+            if lower.contains("fail") || lower.contains("error") {
+                last_err.insert(id, line.clone());
+            }
+            last.insert(id, line);
+        }
+        // An error-looking line is the better explanation when one exists
+        for (id, err) in last_err {
+            last.insert(id, err);
+        }
+        last
     }
 
-    pub fn get_source_credential(&self, host: &str) -> Option<(String, Vec<u8>)> {
-        self.conn
-            .query_row(
-                "SELECT user, enc_pass FROM source_credentials WHERE host = ?1",
-                [host],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .ok()
-    }
-
-    /// Return the (host, user) of the most recently saved source credential,
-    /// if any. The password is deliberately not selected here.
-    pub fn get_current_source_credential(&self) -> Option<(String, String)> {
-        self.conn
-            .query_row(
-                "SELECT host, user FROM source_credentials ORDER BY id DESC LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .ok()
-    }
-
-    /// Return the (host, user, enc_pass) of the most recently saved source
-    /// credential, if any. Callers decrypt `enc_pass` with the runtime key.
-    pub fn get_current_source_credential_full(&self) -> Option<(String, String, Vec<u8>)> {
-        self.conn
-            .query_row(
-                "SELECT host, user, enc_pass FROM source_credentials ORDER BY id DESC LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .ok()
-    }
+    // The source_credentials table is kept (rows survive; migration does not
+    // drop data) but its API is gone: the dispatcher no longer reaches the
+    // source node itself — the transfer agent enumerates the catalog locally
+    // and reports it, so the stored credential fed nothing.
 
     /// Atomically claim the oldest claimable task for an agent.
     ///
@@ -648,22 +788,32 @@ impl Sqlite {
 
     /// Auto-register an agent on first contact and refresh its last_seen
     /// on every later touch. registered_at is set only on INSERT.
-    pub fn touch_agent(&mut self, agent_id: &str, ts: i64) -> rusqlite::Result<()> {
+    pub fn touch_agent(&mut self, agent_id: &str, ts: i64, last_ip: Option<&str>) -> rusqlite::Result<()> {
         self.conn.execute(
-            "INSERT INTO agents (agent_id, registered_at, last_seen)
-             VALUES (?1, ?2, ?2)
-             ON CONFLICT(agent_id) DO UPDATE SET last_seen = ?2",
-            params![agent_id, ts],
+            "INSERT INTO agents (agent_id, registered_at, last_seen, last_ip)
+             VALUES (?1, ?2, ?2, ?3)
+             ON CONFLICT(agent_id) DO UPDATE SET last_seen = ?2, last_ip = ?3",
+            params![agent_id, ts, last_ip],
         )?;
         Ok(())
     }
 
-    /// All registered agents ordered by agent_id
+    /// All registered agents ordered by agent_id, filtered to the agents
+    /// that can actually authenticate: an agent with at least one active
+    /// credential row, or — in legacy mode where no credential exists at
+    /// all — every agent. Revoking a machine's last credential drops it
+    /// from the registry instead of leaving a zombie online row.
     pub fn list_agents(&self) -> Vec<AgentRow> {
-        let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT agent_id, registered_at, last_seen FROM agents ORDER BY agent_id")
-        else {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT a.agent_id, a.registered_at, a.last_seen, a.last_ip
+             FROM agents a
+             WHERE EXISTS (
+                 SELECT 1 FROM agent_tokens t
+                 WHERE t.agent_id = a.agent_id AND t.revoked_at IS NULL
+             )
+             OR NOT EXISTS (SELECT 1 FROM agent_tokens WHERE revoked_at IS NULL)
+             ORDER BY a.agent_id",
+        ) else {
             return Vec::new();
         };
         let Ok(rows) = stmt.query_map([], |r| {
@@ -671,6 +821,7 @@ impl Sqlite {
                 agent_id: r.get(0)?,
                 registered_at: r.get(1)?,
                 last_seen: r.get(2)?,
+                last_ip: r.get(3)?,
             })
         }) else {
             return Vec::new();
@@ -706,6 +857,9 @@ impl Sqlite {
             token_hash: r.get(2).expect("token_hash"),
             created_at: r.get(3).expect("created_at"),
             revoked_at: r.get(4).expect("revoked_at"),
+            // Not selected in the auth path; the registry join is only
+            // for the token LIST, so leave it absent here
+            last_ip: None,
         })
     }
 
@@ -719,11 +873,15 @@ impl Sqlite {
         Ok(n > 0)
     }
 
-    /// Every credential row, newest first, revoked rows included
+    /// Every credential row, newest first, revoked rows included. The
+    /// bound agent's last known socket address rides along for the
+    /// registry list UI (NULL when that agent never connected).
     pub fn list_agent_tokens(&self) -> Vec<AgentTokenRow> {
         let Ok(mut stmt) = self.conn.prepare(
-            "SELECT id, agent_id, token_hash, created_at, revoked_at
-             FROM agent_tokens ORDER BY created_at DESC, id DESC",
+            "SELECT t.id, t.agent_id, t.token_hash, t.created_at, t.revoked_at, a.last_ip
+             FROM agent_tokens t
+             LEFT JOIN agents a ON a.agent_id = t.agent_id
+             ORDER BY t.created_at DESC, t.id DESC",
         ) else {
             return Vec::new();
         };
@@ -734,11 +892,22 @@ impl Sqlite {
                 token_hash: r.get(2)?,
                 created_at: r.get(3)?,
                 revoked_at: r.get(4)?,
+                last_ip: r.get(5)?,
             })
         }) else {
             return Vec::new();
         };
         rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Physically delete a credential row. Callers enforce that only
+    /// already-revoked rows may be deleted (an active credential must be
+    /// revoked first), so this just removes the audit record.
+    pub fn delete_agent_token(&mut self, row_id: i64) -> rusqlite::Result<bool> {
+        let n = self
+            .conn
+            .execute("DELETE FROM agent_tokens WHERE id = ?1", params![row_id])?;
+        Ok(n > 0)
     }
 
     /// How many active credentials exist — zero gates the legacy
@@ -751,6 +920,65 @@ impl Sqlite {
                 |r| r.get(0),
             )
             .unwrap_or(0)
+    }
+
+    /// Physically delete one agent's registry row. Business data (tasks,
+    /// logs, models) is never touched; the caller only uses this for
+    /// agents that can no longer authenticate.
+    pub fn delete_agent(&mut self, agent_id: &str) -> rusqlite::Result<bool> {
+        let n = self
+            .conn
+            .execute("DELETE FROM agents WHERE agent_id = ?1", params![agent_id])?;
+        Ok(n > 0)
+    }
+
+    /// Row count of the raw agents table — tests assert physical
+    /// deletion, not the credential-filtered `list_agents` view
+    pub fn count_agent_rows(&self) -> i64 {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM agents", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    /// Enforce the no-trace principle at startup, before `seed_admin`.
+    ///
+    /// Trace data (agent registry rows, revoked credential rows) is
+    /// ephemeral state a fresh deployment should not inherit; business
+    /// data (tasks, task models, task logs, users) is never touched.
+    ///
+    /// Order matters, and is one transaction:
+    /// 1. Delete every revoked credential row. Doing this FIRST means a
+    ///    revoked credential can never resurrect legacy mode below.
+    /// 2. Now count the surviving (active) credential rows:
+    ///    - some exist: keep exactly the agents bound to an active
+    ///      credential; registry rows for credential-less agents are
+    ///      stale traces (e.g. an agent whose credentials were all
+    ///      revoked in a previous run) and go.
+    ///    - none exist: pure legacy mode (no credential has ever been
+    ///      minted, or all were revoked). Registered agents were
+    ///      transient legacy rows; wipe them all — a live agent
+    ///      re-registers on its next claim (within one poll cycle).
+    pub fn purge_traces(&mut self) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM agent_tokens WHERE revoked_at IS NOT NULL", [])?;
+        let active: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM agent_tokens WHERE revoked_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        if active > 0 {
+            // Keep only agents an active credential still vouches for
+            tx.execute(
+                "DELETE FROM agents WHERE agent_id NOT IN
+                 (SELECT agent_id FROM agent_tokens WHERE revoked_at IS NULL)",
+                [],
+            )?;
+        } else {
+            // Pure legacy: every registry row is a transient trace
+            tx.execute("DELETE FROM agents", [])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -776,10 +1004,12 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         generation: row.get("generation")?,
         report_seq: row.get("report_seq")?,
         requested_agent: row.get("requested_agent")?,
+        target_root: row.get("target_root")?,
+        fail_phase: row.get("fail_phase")?,
     })
 }
 
 /// Columns every task query selects (lease fields included)
 const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
 transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
-attempts, generation, report_seq, requested_agent";
+attempts, generation, report_seq, requested_agent, target_root, fail_phase";

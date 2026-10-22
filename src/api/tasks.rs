@@ -2,6 +2,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,16 +25,29 @@ pub struct CreateTask {
     /// network's agent); None/empty -> any agent may claim it
     #[serde(default)]
     pub agent: Option<String>,
+    /// Task-level landing root on the target machine. None/empty = the
+    /// claiming agent's own `IMS_TARGET_ROOT` default
+    #[serde(default)]
+    pub target_root: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ModelRef {
     pub author: String,
     pub name: String,
+    /// Repository platform of the selected row; empty/missing = the
+    /// two-level-layout model. Together with author+name it identifies
+    /// the exact catalog row (same name on two platforms = two models).
+    #[serde(default)]
+    pub platform: String,
 }
 
 fn model_label(m: &TaskModel) -> String {
-    format!("{}/{}", m.author, m.name)
+    if m.platform.is_empty() {
+        format!("{}/{}", m.author, m.name)
+    } else {
+        format!("{}/{}/{}", m.platform, m.author, m.name)
+    }
 }
 
 fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
@@ -51,15 +65,25 @@ fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
         "finished_at": t.finished_at,
         "models": models.iter().map(model_label).collect::<Vec<_>>(),
         "agent": t.requested_agent,
+        "fail_phase": t.fail_phase,
     })
 }
 
 pub async fn list_tasks(State(st): State<AppState>) -> Json<Vec<Value>> {
     let db = st.db.lock().unwrap();
     let tasks = db.list_tasks();
+    // One batched query for every task's last log line: the board shows
+    // it on the failure badge so the list explains itself without a
+    // detail round-trip per row
+    let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
+    let last_lines = db.last_log_lines(&ids);
     let out = tasks
         .iter()
-        .map(|t| task_json(t, &db.task_models(t.id)))
+        .map(|t| {
+            let mut v = task_json(t, &db.task_models(t.id));
+            v["last_error"] = json!(last_lines.get(&t.id));
+            v
+        })
         .collect();
     Json(out)
 }
@@ -83,18 +107,19 @@ pub async fn get_task(
 pub async fn create_task(
     State(st): State<AppState>,
     Json(body): Json<CreateTask>,
-) -> Json<Value> {
-    // Resolve each selected model's size/files/anchored from the agent-
-    // reported catalog, so the dashboard can show real sizes and the verify
-    // flag can be honoured. A not-yet-reported catalog degrades to a size-0
-    // placeholder that still transfers; verify is then only enabled for
-    // models explicitly listed in verify_map.
-    let catalog: std::collections::HashMap<String, crate::state::ModelInfo> = {
+) -> Response {
+    // Resolve each selected model's size/files/anchored/platform from
+    // the agent-reported catalog, so the dashboard can show real sizes
+    // and the verify flag can be honoured. Resolution key is the
+    // identity triple (platform, author, name); a not-yet-reported
+    // catalog degrades to a size-0 placeholder that keeps the submitted
+    // platform, so the identity survives anyway.
+    let catalog: std::collections::HashMap<(String, String, String), crate::state::ModelInfo> = {
         let cache = st.catalog.lock().unwrap();
         cache
             .merged()
             .into_iter()
-            .map(|m| (format!("{}/{}", m.author, m.name), m))
+            .map(|m| ((m.platform.clone(), m.author.clone(), m.name.clone()), m))
             .collect()
     };
 
@@ -102,25 +127,55 @@ pub async fn create_task(
         .models
         .into_iter()
         .map(|m| {
-            let key = format!("{}/{}", m.author, m.name);
-            let info = catalog.get(&key);
-            let verify = body.verify_map.get(&key).copied().unwrap_or(false);
+            let info = catalog.get(&(m.platform.clone(), m.author.clone(), m.name.clone()));
+            let (size_bytes, files, anchored, platform) = match info {
+                Some(i) => (i.size_bytes, i.files, i.anchored, i.platform.clone()),
+                None => (0, 0, false, m.platform.clone()),
+            };
+            // verify_map keys mirror the label: platform/author/name
+            // when a platform is set, author/name when it is empty
+            let verify_key = if m.platform.is_empty() {
+                format!("{}/{}", m.author, m.name)
+            } else {
+                format!("{}/{}/{}", m.platform, m.author, m.name)
+            };
+            let verify = body.verify_map.get(&verify_key).copied().unwrap_or(false);
             TaskModel {
                 author: m.author,
                 name: m.name,
-                size_bytes: info.map(|i| i.size_bytes).unwrap_or(0),
-                files: info.map(|i| i.files).unwrap_or(0),
-                anchored: info.map(|i| i.anchored).unwrap_or(false),
+                size_bytes,
+                files,
+                anchored,
                 verify,
+                platform,
             }
         })
         .collect();
 
     let requested = body.agent.as_deref().filter(|a| !a.is_empty());
-    let id = st
-        .runner
-        .submit(&body.ip, &body.user, body.pass, body.keyless, models, requested);
-    Json(json!({"id": id}))
+    // Task-level landing root: optional override, empty == unset. Must be
+    // absolute — a relative path would resolve differently per agent user
+    // and silently scatter the model over the target machine
+    let target_root = body.target_root.as_deref().filter(|r| !r.is_empty());
+    if let Some(root) = target_root {
+        if !std::path::Path::new(root).is_absolute() {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"error": "target_root 必须是绝对路径 (以 / 开头), 例如 /data/weights"})),
+            )
+                .into_response();
+        }
+    }
+    let id = st.runner.submit(crate::queue::runner::TaskSpec {
+        ip: &body.ip,
+        user: &body.user,
+        pass: body.pass,
+        keyless: body.keyless,
+        models,
+        requested_agent: requested,
+        target_root,
+    });
+    (StatusCode::CREATED, Json(json!({"id": id}))).into_response()
 }
 
 pub async fn cancel_task(

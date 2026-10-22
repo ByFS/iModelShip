@@ -48,6 +48,7 @@ pub async fn list_agents(State(st): State<AppState>, jar: PrivateCookieJar) -> R
                 "agent": r.agent_id,
                 "registered_at": r.registered_at,
                 "last_seen": r.last_seen,
+                "last_ip": r.last_ip,
                 "online": now - r.last_seen < threshold,
                 "models": entry.map(|e| e.models.len()).unwrap_or(0),
                 "source_ok": entry.map(|e| e.source_ok).unwrap_or(false),
@@ -104,6 +105,7 @@ fn now_ts() -> i64 {
 /// plaintext appears exactly once, in this response.
 pub async fn create_agent_token(
     State(st): State<AppState>,
+    headers: axum::http::HeaderMap,
     jar: PrivateCookieJar,
     axum::Json(body): axum::Json<CreateAgentToken>,
 ) -> Response {
@@ -134,6 +136,12 @@ pub async fn create_agent_token(
                 "row_id": row_id,
                 "agent_id": agent_id,
                 "token": plaintext,
+                // The Host the admin's browser used, so the UI can print
+                // a complete copy-paste startup line for the agent box
+                "dispatcher": headers
+                    .get("host")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
             })),
         ),
     )
@@ -155,6 +163,7 @@ pub async fn list_agent_tokens(State(st): State<AppState>, jar: PrivateCookieJar
                 "agent_id": r.agent_id,
                 "created_at": r.created_at,
                 "revoked_at": r.revoked_at,
+                "last_ip": r.last_ip,
             })
         })
         .collect();
@@ -182,13 +191,65 @@ pub async fn revoke_agent_token(
         return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such active credential"}))));
     }
     // Evict the auth cache entries pointing at this row (the key is the
-    // token hash; find it via the row we just revoked)
+    // token hash; find it via the row we just revoked) and drop the
+    // agent's catalog entry so its models leave /api/models at once —
+    // an untrusted machine's catalog must not linger in the merge.
+    // No-trace principle: if that was the agent's last active
+    // credential, its registry row is now a trace — delete it too.
     {
-        let db = st.db.lock().unwrap();
+        let mut db = st.db.lock().unwrap();
         let rows = db.list_agent_tokens();
         if let Some(row) = rows.iter().find(|r| r.row_id == row_id) {
             st.token_cache.lock().unwrap().remove(&row.token_hash);
+            st.catalog.lock().unwrap().entries.remove(&row.agent_id);
+            let still_active = rows
+                .iter()
+                .any(|r| r.agent_id == row.agent_id && r.revoked_at.is_none());
+            if !still_active {
+                let _ = db.delete_agent(&row.agent_id);
+            }
         }
+    }
+    commit(jar, StatusCode::NO_CONTENT.into_response())
+}
+
+/// `DELETE /api/agent-tokens/{id}` — physically remove a credential row.
+/// Only already-revoked rows are deletable: deleting a live credential
+/// would silently orphan the agent it belongs to, so revoke first.
+pub async fn delete_agent_token(
+    State(st): State<AppState>,
+    jar: PrivateCookieJar,
+    IdPath(row_id): IdPath<i64>,
+) -> Response {
+    let session = match session_from(&jar) {
+        Ok(s) => s,
+        Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
+    };
+    let _ = session;
+    // The row must exist and already be revoked
+    let (exists, revoked) = {
+        let db = st.db.lock().unwrap();
+        let row = db.list_agent_tokens().into_iter().find(|r| r.row_id == row_id);
+        match row {
+            Some(r) => (true, r.revoked_at.is_some()),
+            None => (false, false),
+        }
+    };
+    if !exists {
+        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such credential"}))));
+    }
+    if !revoked {
+        return commit(
+            jar,
+            (StatusCode::CONFLICT, Json(json!({"error": "revoke the credential before deleting it"}))),
+        );
+    }
+    let deleted = {
+        let mut db = st.db.lock().unwrap();
+        db.delete_agent_token(row_id).unwrap_or(false)
+    };
+    if !deleted {
+        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such credential"}))));
     }
     commit(jar, StatusCode::NO_CONTENT.into_response())
 }

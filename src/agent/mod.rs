@@ -9,4 +9,5 @@ pub mod catalog;
 pub mod client;
 pub mod config;
 pub mod exec;
+pub mod probe;
 pub mod worker;

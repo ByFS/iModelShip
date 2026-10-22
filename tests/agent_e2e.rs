@@ -164,7 +164,15 @@ fn db() -> Arc<Mutex<Sqlite>> {
 }
 
 fn submit(runner: &Runner, ip: &str, models: Vec<TaskModel>) -> i64 {
-    runner.submit(ip, "root", Some("S3cret-Passw0rd".to_string()), false, models, None)
+    runner.submit(ims::queue::runner::TaskSpec {
+        ip,
+        user: "root",
+        pass: Some("S3cret-Passw0rd".to_string()),
+        keyless: false,
+        models,
+        requested_agent: None,
+        target_root: None,
+    })
 }
 
 fn anchored_model(author: &str, name: &str, verify: bool) -> TaskModel {
@@ -175,6 +183,7 @@ fn anchored_model(author: &str, name: &str, verify: bool) -> TaskModel {
         files: 2,
         anchored: true,
         verify,
+        platform: String::new(),
     }
 }
 
@@ -186,6 +195,7 @@ fn no_anchor_model(author: &str, name: &str) -> TaskModel {
         files: 2,
         anchored: false,
         verify: false,
+        platform: String::new(),
     }
 }
 
@@ -243,18 +253,14 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
                                     files: m.files,
                                     anchored: m.anchored,
                                     verify: m.verify,
+                                    platform: m.platform.clone(),
                                 })
                                 .collect(),
                             ip: task.ip,
                             user: task.user,
                             pass,
                             keyless,
-                            identity: None,
-                            source_host: st.cfg.source_host,
-                            source_user: st.cfg.source_user,
-                            source_pass: st.cfg.source_pass.clone(),
-                            model_root: st.cfg.model_root,
-                            target_root: st.cfg.target_root,
+                            target_root: task.target_root,
                         };
                         axum::Json(claimed).into_response()
                     }
@@ -313,7 +319,7 @@ fn agent_config(base: &str) -> Arc<AgentConfig> {
         heartbeat_secs: Duration::from_millis(20),
         max_running: 2,
         retry_limit: 3,
-        source_host: "src.internal".into(),
+        source_host: Some("src.internal".into()),
         source_user: "svc".into(),
         source_pass: Some("pw".into()),
         identity: None,
@@ -325,7 +331,7 @@ fn agent_config(base: &str) -> Arc<AgentConfig> {
 #[tokio::test]
 async fn queued_tasks_run_concurrently_up_to_max_running() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -365,7 +371,7 @@ async fn queued_tasks_run_concurrently_up_to_max_running() {
 #[tokio::test]
 async fn verify_enabled_anchored_task_ends_pass() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -394,7 +400,7 @@ async fn verify_enabled_anchored_task_ends_pass() {
 #[tokio::test]
 async fn no_anchor_task_ends_noanchor_without_verify() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -423,7 +429,7 @@ async fn no_anchor_task_ends_noanchor_without_verify() {
 #[tokio::test]
 async fn wrong_password_task_ends_fail_without_password_in_logs() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -460,7 +466,7 @@ async fn wrong_password_task_ends_fail_without_password_in_logs() {
 #[tokio::test]
 async fn verify_failure_ends_fail() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -487,7 +493,7 @@ async fn verify_failure_ends_fail() {
 #[tokio::test]
 async fn verify_disabled_anchored_task_ends_skip() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -519,27 +525,29 @@ async fn verify_disabled_anchored_task_ends_skip() {
 #[tokio::test]
 async fn two_agents_route_tasks_to_their_network() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
     // net-a's task, net-b's task, and one open task
-    let a_task = runner.submit(
-        "192.0.2.171",
-        "root",
-        Some("S3cret-Passw0rd".into()),
-        false,
-        vec![anchored_model("Qwen", "A", false)],
-        Some("net-a"),
-    );
-    let b_task = runner.submit(
-        "192.0.2.172",
-        "root",
-        Some("S3cret-Passw0rd".into()),
-        false,
-        vec![anchored_model("Qwen", "B", false)],
-        Some("net-b"),
-    );
+    let a_task = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "192.0.2.171",
+        user: "root",
+        pass: Some("S3cret-Passw0rd".into()),
+        keyless: false,
+        models: vec![anchored_model("Qwen", "A", false)],
+        requested_agent: Some("net-a"),
+        target_root: None,
+    });
+    let b_task = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "192.0.2.172",
+        user: "root",
+        pass: Some("S3cret-Passw0rd".into()),
+        keyless: false,
+        models: vec![anchored_model("Qwen", "B", false)],
+        requested_agent: Some("net-b"),
+        target_root: None,
+    });
 
     // net-b claims first: it must NOT pick up net-a's task even though that
     // task is older (lower id)

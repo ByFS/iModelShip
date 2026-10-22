@@ -36,13 +36,28 @@ pub enum Event {
     },
 }
 
+
+/// Everything one submitted task needs, as one value instead of a
+/// growing positional argument list.
+pub struct TaskSpec<'a> {
+    pub ip: &'a str,
+    pub user: &'a str,
+    /// Target password; lives in memory only, never persisted
+    pub pass: Option<String>,
+    pub keyless: bool,
+    pub models: Vec<TaskModel>,
+    /// Route to one agent id; None lets any agent claim it
+    pub requested_agent: Option<&'a str>,
+    /// Task-level landing root; None falls back to the claiming
+    /// agent's own `IMS_TARGET_ROOT`
+    pub target_root: Option<&'a str>,
+}
+
 /// Shared task runner (dispatcher side).
 pub struct Runner {
     db: Arc<Mutex<Sqlite>>,
     tx: broadcast::Sender<Event>,
     cfg: crate::config::Config,
-    /// Concurrency hint for agents pulling tasks (no longer a local gate).
-    pub max_running: usize,
     /// In-memory credential registry: task_id -> (target password, keyless).
     /// Written on submit, dropped when the task finishes or is cancelled.
     /// Restarting the dispatcher loses these — orphan tasks refuse to be
@@ -52,13 +67,12 @@ pub struct Runner {
 
 impl Runner {
     /// Create a runner using the shared store and config.
-    pub fn new(db: Arc<Mutex<Sqlite>>, max_running: usize, cfg: crate::config::Config) -> Arc<Self> {
+    pub fn new(db: Arc<Mutex<Sqlite>>, cfg: crate::config::Config) -> Arc<Self> {
         let (tx, _rx) = broadcast::channel(256);
         Arc::new(Runner {
             db,
             tx,
             cfg,
-            max_running,
             creds: Mutex::new(HashMap::new()),
         })
     }
@@ -75,27 +89,18 @@ impl Runner {
     }
 
     /// Insert the task and its models, register its in-memory credential,
-    /// and return its id. The password is NOT persisted. `requested_agent`
-    /// routes the task to one agent; None lets any agent claim it.
-    pub fn submit(
-        &self,
-        ip: &str,
-        user: &str,
-        pass: Option<String>,
-        keyless: bool,
-        models: Vec<TaskModel>,
-        requested_agent: Option<&str>,
-    ) -> i64 {
+    /// and return its id.
+    pub fn submit(&self, spec: TaskSpec<'_>) -> i64 {
         let mut db = self.db.lock().unwrap();
         let id = db
-            .insert_task(ip, user, requested_agent)
+            .insert_task(spec.ip, spec.user, spec.requested_agent, spec.target_root)
             .expect("insert task");
-        db.insert_models(id, &models).expect("insert models");
+        db.insert_models(id, &spec.models).expect("insert models");
         drop(db);
         self.creds
             .lock()
             .unwrap()
-            .insert(id, (pass, keyless));
+            .insert(id, (spec.pass, spec.keyless));
         self.broadcast_status();
         id
     }
@@ -168,7 +173,13 @@ impl Runner {
             let _ = self.tx.send(Event::Log { id: task.id, line: note });
             return None;
         }
-
+        tracing::info!(
+            "dispatch: task {} -> agent {} (attempt {}, generation {})",
+            task.id,
+            agent_id,
+            task.attempts,
+            task.generation
+        );
         Some((task, models))
     }
 
