@@ -43,6 +43,26 @@ pub fn commit(jar: PrivateCookieJar, resp: impl IntoResponse) -> Response {
     (jar, resp).into_response()
 }
 
+/// Session gate for the management plane: every route mounted with this
+/// middleware rejects requests without a valid `session` cookie before
+/// the handler runs. Handlers keep their own role checks (admin-only
+/// endpoints); this layer only answers "is anyone logged in?".
+///
+/// The public routes (static frontend, `POST /api/login`) and the
+/// token-gated `/api/agent/*` data plane are mounted outside it.
+pub async fn require_session(
+    State(st): State<AppState>,
+    headers: axum::http::HeaderMap,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let jar = PrivateCookieJar::from_headers(&headers, st.cookie_key.clone());
+    match session_from(&jar) {
+        Ok(_) => next.run(req).await,
+        Err(code) => (code, Json(json!({"error": "unauthorized"}))).into_response(),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Login {
     pub name: String,
