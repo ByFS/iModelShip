@@ -242,10 +242,12 @@ impl Ssh {
         let chunks = chunk_base64(data, MAX_EXEC_PAYLOAD);
         for (i, chunk) in chunks.iter().enumerate() {
             let cmd = if i == 0 {
-                // First chunk creates the temp file and its parent chain
-                format!("mkdir -p \"$(dirname '{p}')\" && printf '%s' '{chunk}' > '{p}.tmp'")
+                // First chunk creates the temp file and its parent chain.
+                // `p` is already one quoted token; `.tmp` concatenates
+                // after the closing quote, still inside the same word.
+                format!("mkdir -p \"$(dirname {p})\" && printf '%s' '{chunk}' > {p}.tmp")
             } else {
-                format!("printf '%s' '{chunk}' >> '{p}.tmp'")
+                format!("printf '%s' '{chunk}' >> {p}.tmp")
             };
             let (code, _, stderr) = self.exec(&cmd).await?;
             if code != 0 {
@@ -254,7 +256,7 @@ impl Ssh {
         }
         let (code, _, stderr) = self
             .exec(&format!(
-                "base64 -d '{p}.tmp' > '{p}.b64d' && chmod {mode:o} '{p}.b64d' && mv '{p}.b64d' '{p}' && rm -f '{p}.tmp'"
+                "base64 -d {p}.tmp > {p}.b64d && chmod {mode:o} {p}.b64d && mv {p}.b64d {p} && rm -f {p}.tmp"
             ))
             .await?;
         if code != 0 {
@@ -366,9 +368,15 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Escape a string for use inside a single-quoted shell argument.
+/// Quote a string as one complete single-quoted shell argument.
+///
+/// The returned token includes the surrounding quotes, so `;`, `$()`,
+/// backticks and whitespace all stay literal. An embedded single quote
+/// is emitted as `'\''` (close, escaped quote, reopen), which keeps the
+/// argument intact instead of terminating it early. Callers must use
+/// the result as a whole token; wrapping it in more quotes is wrong.
 pub fn shell_escape(s: &str) -> String {
-    s.replace('\'', "'\\''")
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 /// One exec command must stay far under Linux's MAX_ARG_STRLEN (128KB
@@ -619,5 +627,62 @@ mod channel_sink_tests {
         assert!(out.contains("(total 500000 bytes)"), "total marker present: {out}");
         assert!(out.len() < 300, "head + marker only: {} bytes", out.len());
         assert_eq!(forensics_cmd("short cmd"), "short cmd", "short commands pass through");
+    }
+
+    /// `shell_escape` returns exactly one single-quoted token: hostile
+    /// shell syntax stays inside it, and an embedded quote is escaped
+    /// with the close/escape/reopen idiom.
+    #[test]
+    fn shell_escape_quotes_hostile_arguments() {
+        assert_eq!(shell_escape("plain"), "'plain'");
+        assert_eq!(shell_escape("/data/my model"), "'/data/my model'");
+        assert_eq!(shell_escape("it's"), "'it'\\''s'");
+        for hostile in [
+            "x; rm -rf /",
+            "$(touch /tmp/pwned)",
+            "`id`",
+            "a && b",
+            "x | y",
+            "line\nbreak",
+        ] {
+            let quoted = shell_escape(hostile);
+            assert_eq!(
+                quoted.strip_prefix('\'').unwrap().strip_suffix('\'').unwrap(),
+                hostile,
+                "no metacharacter escapes the quotes: {quoted}"
+            );
+        }
+    }
+
+    /// End-to-end against a real shell: the quoted token reaches printf
+    /// byte-for-byte, so `;`, `$()` and backticks never execute.
+    #[test]
+    fn shell_escape_round_trips_through_sh() {
+        use std::process::Command;
+        let cases = [
+            "plain/path",
+            "/data/my model",
+            "x; echo pwned",
+            "$(echo pwned)",
+            "`echo pwned`",
+            "a && echo pwned",
+            "a | cat",
+            "it's",
+            "line\nbreak",
+        ];
+        for s in cases {
+            let cmd = format!("printf %s {}", shell_escape(s));
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(&cmd)
+                .output()
+                .expect("run sh");
+            assert!(out.status.success(), "{s:?} failed: {cmd}");
+            assert_eq!(
+                out.stdout,
+                s.as_bytes(),
+                "argument reached the shell literally: {cmd}"
+            );
+        }
     }
 }
