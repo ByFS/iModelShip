@@ -77,7 +77,8 @@ pub fn parse_progress2(line: &str) -> Option<Progress> {
 ///
 /// Local arguments go as separate argv entries — no shell runs on this
 /// side, so the source path never needs escaping; the destination is
-/// assembled for rsync's own remote syntax.
+/// assembled for rsync's own remote syntax with `shell_escape`, which
+/// yields one complete single-quoted token for the remote shell.
 pub async fn run_rsync(
     src: &str,
     target: &str,
