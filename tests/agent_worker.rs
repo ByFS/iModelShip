@@ -447,17 +447,17 @@ fn path_for_model_routes_both_layouts() {
     // Three-level: root/platform/author/name — what rsync reads and
     // verify walks
     assert_eq!(
-        ims::agent::exec::path_for_model("/data/models", &m("HuggingFace")),
+        ims::agent::exec::path_for_model("/data/models", &m("HuggingFace")).unwrap(),
         "/data/models/HuggingFace/Qwen/Qwen3-VL-2B-Instruct"
     );
     // Two-level fallback: platform empty -> the legacy path exactly
     assert_eq!(
-        ims::agent::exec::path_for_model("/data/models", &m("")),
+        ims::agent::exec::path_for_model("/data/models", &m("")).unwrap(),
         "/data/models/Qwen/Qwen3-VL-2B-Instruct"
     );
     // Trailing slash in root is trimmed
     assert_eq!(
-        ims::agent::exec::path_for_model("/data/models/", &m("ModelScope")),
+        ims::agent::exec::path_for_model("/data/models/", &m("ModelScope")).unwrap(),
         "/data/models/ModelScope/Qwen/Qwen3-VL-2B-Instruct"
     );
 }
