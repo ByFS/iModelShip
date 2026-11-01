@@ -785,6 +785,53 @@ async fn agents_endpoint_reports_registration_and_online() {
     assert!(arr[0]["last_seen"].is_i64());
 }
 
+#[tokio::test]
+async fn agent_admin_endpoints_require_admin() {
+    let st = agent_state();
+    let app = test_app_raw(st.clone());
+    let cookie = session_cookie(&st, "user");
+
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        ("GET", "/api/agents", None),
+        ("GET", "/api/agent-tokens", None),
+        ("POST", "/api/agent-tokens", Some(r#"{"agent_id":"net-x"}"#)),
+        ("POST", "/api/agent-tokens/1/revoke", None),
+        ("DELETE", "/api/agent-tokens/1", None),
+    ];
+    for (method, uri, body) in cases {
+        let mut b = Request::builder()
+            .method(*method)
+            .uri(*uri)
+            .header("cookie", &cookie);
+        if body.is_some() {
+            b = b.header("content-type", "application/json");
+        }
+        let req = b
+            .body(body.map(Body::from).unwrap_or_else(Body::empty))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "{method} {uri} must be admin-only"
+        );
+    }
+
+    // The admin still reaches the same routes
+    let admin = session_cookie(&st, "admin");
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agents")
+                .header("cookie", admin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
 // ---- Agent token registry auth (Task: per-agent credentials) ----
 
 fn sha256_hex(s: &str) -> String {
