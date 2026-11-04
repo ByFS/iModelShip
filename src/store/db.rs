@@ -294,19 +294,52 @@ impl Sqlite {
     }
 
     /// Seed the initial `admin` user when the users table is empty.
-    /// The default password is `admin` (hashed with Argon2).
-    pub fn seed_admin(&mut self) -> rusqlite::Result<()> {
-        let count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
-        if count == 0 {
-            let hash = crate::auth::hash_password("admin");
-            self.conn.execute(
-                "INSERT INTO users (name, role, pass_hash) VALUES ('admin', 'admin', ?1)",
-                params![hash],
-            )?;
+    ///
+    /// Password resolution:
+    /// 1. `IMS_ADMIN_PASSWORD` when set and non-empty
+    /// 2. otherwise a random 24-character base64url password, returned
+    ///    to the caller so startup can print it exactly once
+    ///
+    /// Returns `Some(password)` only when a password was generated. The
+    /// plaintext is never stored: the database holds the Argon2 hash.
+    pub fn seed_admin(&mut self) -> rusqlite::Result<Option<String>> {
+        if self.user_count()? > 0 {
+            return Ok(None);
         }
+        let configured = std::env::var("IMS_ADMIN_PASSWORD")
+            .ok()
+            .filter(|p| !p.trim().is_empty());
+        match configured {
+            Some(password) => {
+                self.seed_admin_with_password(&password)?;
+                Ok(None)
+            }
+            None => {
+                let password = random_admin_password();
+                self.seed_admin_with_password(&password)?;
+                Ok(Some(password))
+            }
+        }
+    }
+
+    /// Deterministic seeding variant: create `admin` with `password`
+    /// only while the users table is empty. Used by tests and by
+    /// deployments that provision the first account themselves.
+    pub fn seed_admin_with_password(&mut self, password: &str) -> rusqlite::Result<()> {
+        if self.user_count()? > 0 {
+            return Ok(());
+        }
+        let hash = crate::auth::hash_password(password);
+        self.conn.execute(
+            "INSERT INTO users (name, role, pass_hash) VALUES ('admin', 'admin', ?1)",
+            params![hash],
+        )?;
         Ok(())
+    }
+
+    fn user_count(&self) -> rusqlite::Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
     }
 
     /// List all users as (id, name, role).
@@ -982,6 +1015,17 @@ impl Sqlite {
     }
 }
 
+/// Random bootstrap password: 18 random bytes rendered as 24 base64url
+/// characters, no padding. Used only when `IMS_ADMIN_PASSWORD` is unset
+/// and the users table is empty.
+fn random_admin_password() -> String {
+    use base64::Engine;
+    use rand::RngCore;
+    let mut bytes = [0u8; 18];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     let state: String = row.get("state")?;
     let result: Option<String> = row.get("result")?;
@@ -1013,3 +1057,38 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
 const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
 transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
 attempts, generation, report_seq, requested_agent, target_root, fail_phase";
+
+#[cfg(test)]
+mod seed_tests {
+    use super::*;
+
+    /// Deterministic seeding creates the admin exactly once and stores
+    /// only a verifiable hash.
+    #[test]
+    fn seed_admin_with_password_creates_admin_once() {
+        let mut db = Sqlite::open(":memory:").unwrap();
+        db.seed_admin_with_password("s3cret-bootstrap").unwrap();
+        let (_, role, hash) = db.get_user("admin").expect("admin row");
+        assert_eq!(role, "admin");
+        assert!(crate::auth::verify_password("s3cret-bootstrap", &hash));
+        assert!(!crate::auth::verify_password("admin", &hash));
+
+        // A second seed must not overwrite the existing account
+        db.seed_admin_with_password("different").unwrap();
+        let (_, _, hash) = db.get_user("admin").unwrap();
+        assert!(crate::auth::verify_password("s3cret-bootstrap", &hash));
+    }
+
+    /// The random path returns a fresh, non-empty password that actually
+    /// unlocks the seeded admin; the plaintext is not reused.
+    #[test]
+    fn random_admin_password_is_strong_and_verifiable() {
+        let pw = random_admin_password();
+        assert_eq!(pw.len(), 24, "18 raw bytes -> 24 base64url chars");
+        assert!(!pw.contains('='), "url-safe no-pad alphabet");
+        let mut db = Sqlite::open(":memory:").unwrap();
+        db.seed_admin_with_password(&pw).unwrap();
+        let (_, _, hash) = db.get_user("admin").unwrap();
+        assert!(crate::auth::verify_password(&pw, &hash));
+    }
+}

@@ -328,7 +328,7 @@ fn test_app_raw(st: AppState) -> axum::Router {
 
 fn agent_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    db.lock().unwrap().seed_admin().expect("seed admin");
+    db.lock().unwrap().seed_admin_with_password("admin").expect("seed admin");
     let runner = Runner::new(db.clone(), Config::default());
     let cfg = Config {
         agent_token: Some("t0".into()),
