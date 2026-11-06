@@ -4,7 +4,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use axum_extra::extract::cookie::{Cookie, PrivateCookieJar};
+use axum_extra::extract::cookie::{Cookie, PrivateCookieJar, SameSite};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -110,7 +110,17 @@ pub async fn login(
         return commit(jar, (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad credentials"}))));
     }
     let payload = json!({"id": id, "name": body.name, "role": role});
-    let jar = jar.add(Cookie::new("session", payload.to_string()));
+    // HttpOnly keeps the signed session out of document.cookie (XSS
+    // cannot exfiltrate it); SameSite=Lax still sends it on the
+    // top-level navigation to the UI but not on cross-site POSTs.
+    // Secure is intentionally omitted: the documented deployment is
+    // plain HTTP; add it once the dispatcher is served over TLS.
+    let cookie = Cookie::build(("session", payload.to_string()))
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .build();
+    let jar = jar.add(cookie);
     commit(jar, Json(json!({"name": payload["name"], "role": payload["role"]})))
 }
 
