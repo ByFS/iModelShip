@@ -1156,10 +1156,10 @@
     el.innerHTML = sel.map(function(m){
       var k = mkey(m);
       var v = m.anchored
-        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+' onchange="toggleVerify(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+'>'
           + '<span class="sw-track"><span class="sw-knob"></span></span><span class="sw-label">校验</span></label>'
         : '<span class="v-na">不支持自动校验</span>';
-      return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
+      return '<div class="m-row" data-platform="'+esc(m.platform||'')+'" data-author="'+esc(m.author)+'" data-name="'+esc(m.name)+'"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
         + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files'
         + (m.platform ? ' · <span class="plat-tag">'+esc(m.platform)+'</span>' : '')+'</div></div>'+v+'</div>';
     }).join('');
@@ -1667,6 +1667,13 @@
       if(!box){ return; }
       var row = box.closest('.model-row');
       if(row){ toggleModel(row.dataset.platform, row.dataset.author, row.dataset.name); }
+    });
+    // 第二步校验开关同样只读 data-*, 不再拼内联 onchange JS 字符串
+    $('step2-models').addEventListener('change', function(e){
+      var box = e.target.closest('input[type="checkbox"]');
+      if(!box){ return; }
+      var row = box.closest('.m-row');
+      if(row){ toggleVerify(row.dataset.platform, row.dataset.author, row.dataset.name); }
     });
     document.addEventListener('click', closeDrops);
     $('search').addEventListener('input', function(e){ searchVal = e.target.value; renderTree(); renderChips(); });
