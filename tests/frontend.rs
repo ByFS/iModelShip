@@ -135,6 +135,7 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("data-sort=\""), "tree headers carry a data sort key");
     assert!(!html.contains("onclick=\"showModelDetail"), "no inline model click handler");
     assert!(!html.contains("onchange=\"toggleModel"), "no inline model change handler");
+    assert!(!html.contains("onchange=\"toggleVerify"), "no inline verify handler");
     assert!(!html.contains("onclick=\"setAuthor"), "no inline author chip handler");
     assert!(!html.contains("onclick=\"setTreeSort"), "no inline sort handler");
 }
