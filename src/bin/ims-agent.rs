@@ -127,7 +127,7 @@ Environment:
   IMS_AGENT_TOKEN        (required) credential minted in the dispatcher
                          web UI (settings -> agent credentials)
   IMS_DISPATCHER_URL     (required) dispatcher address, e.g.
-                         http://192.168.201.23:8080 — the agent box is
+                         http://192.0.2.10:8080 — the agent box is
                          a different machine, never assume 127.0.0.1
   IMS_AGENT_ID           agent identity for multi-network routing
                          (default: default)
