@@ -13,16 +13,43 @@ use ims::queue::runner::Runner;
 use ims::state::AppState;
 use ims::store::db::Sqlite;
 
-/// Router with a mock ConnectInfo layer (oneshot has no socket)
+/// A signed admin session cookie for tests that are not about auth.
+fn session_cookie(st: &AppState) -> String {
+    use axum::response::IntoResponse;
+    use axum_extra::extract::cookie::{Cookie, PrivateCookieJar};
+    let payload = serde_json::json!({"id": 1, "name": "test-admin", "role": "admin"}).to_string();
+    let jar = PrivateCookieJar::new(st.cookie_key.clone())
+        .add(Cookie::new("session", payload));
+    let resp = jar.into_response();
+    resp.headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie")
+}
+
+/// Router with a mock ConnectInfo layer (oneshot has no socket) and an
+/// injected admin session so model/management tests stay focused.
 fn test_app(st: AppState) -> axum::Router {
     use axum::extract::Request;
     use axum::middleware::Next;
     let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
-    app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
-        req.extensions_mut()
-            .insert(axum::extract::ConnectInfo(addr));
-        next.run(req).await
-    }))
+    let cookie = session_cookie(&st);
+    app::router(st)
+        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(addr));
+            next.run(req).await
+        }))
+        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
+            let cookie = cookie.clone();
+            async move {
+                req.headers_mut()
+                    .insert("cookie", axum::http::HeaderValue::from_str(&cookie).unwrap());
+                next.run(req).await
+            }
+        }))
 }
 
 fn test_state() -> AppState {
@@ -76,7 +103,7 @@ async fn root_serves_index_with_title() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
-    assert!(html.contains("<title>模型分发台</title>"), "title missing");
+    assert!(html.contains("<title>权重分发台</title>"), "title missing");
     assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
     assert!(!html.contains("id=\"agentList\""), "transport card folded into the unified table");
     assert!(html.contains("id=\"tokenList\""), "unified node table present in node admin");
@@ -91,8 +118,26 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
     assert!(html.contains("last_error"), "board rows surface the last error line");
     assert!(html.contains("code-block"), "startup command renders in a code block");
+    assert!(html.contains("function fmtRel"), "relative time helper present");
+    assert!(html.contains("setTreeSort"), "tree column sorting present");
+    assert!(html.contains("heatSummary"), "dispatch heat summary on the detail card");
+    assert!(html.contains("从未调度"), "never-dispatched models marked in the tree");
     assert!(html.contains("plat-tag"), "model origin tag present in tree and step2 lists");
+    assert!(html.contains("modelKey"), "three-part model key with platform in the signature");
+    assert!(html.contains("?platform="), "history request separates dual-source models by platform");
     assert!(html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"), "preview shows the full author/name");
+    // Stored-XSS regression: model identity travels in data-* attributes,
+    // never inside an inline event-handler JS string that HTML decoding
+    // could break out of.
+    assert!(html.contains("data-platform=\""), "model row carries a data platform");
+    assert!(html.contains("data-author=\""), "model row carries a data author");
+    assert!(html.contains("data-name=\""), "model row carries a data name");
+    assert!(html.contains("data-sort=\""), "tree headers carry a data sort key");
+    assert!(!html.contains("onclick=\"showModelDetail"), "no inline model click handler");
+    assert!(!html.contains("onchange=\"toggleModel"), "no inline model change handler");
+    assert!(!html.contains("onchange=\"toggleVerify"), "no inline verify handler");
+    assert!(!html.contains("onclick=\"setAuthor"), "no inline author chip handler");
+    assert!(!html.contains("onclick=\"setTreeSort"), "no inline sort handler");
 }
 
 #[tokio::test]

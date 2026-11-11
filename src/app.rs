@@ -1,5 +1,14 @@
 //! Router assembly: binds the REST API, SSE endpoint, and the frontend to
 //! the shared state.
+//!
+//! Three trees, three auth models:
+//! - public: the static frontend and `POST /api/login`
+//! - management: every session-cookie endpoint, behind `require_session`
+//! - agent data plane: `/api/agent/*`, behind the Bearer-token middleware
+//!
+//! Keeping the login route outside the session layer is what makes the
+//! first login possible; keeping the agent routes outside it keeps the
+//! machine-to-machine data plane on its own credential.
 
 use axum::middleware;
 use axum::routing::{delete, get, post};
@@ -21,9 +30,16 @@ pub fn router(state: AppState) -> Router {
         ))
         .with_state(state.clone());
 
-    Router::new()
+    // Login and the static frontend must stay reachable without a session
+    let public = Router::new()
         .route("/", get(crate::frontend::serve))
         .route("/api/login", post(auth::login))
+        .with_state(state.clone());
+
+    // Every other REST endpoint is management-plane: the session gate
+    // runs before the handler, so a newly added route cannot silently
+    // ship unauthenticated
+    let management = Router::new()
         .route("/api/logout", post(auth::logout))
         .route("/api/me", get(auth::me))
         .route("/api/me/password", post(auth::change_password))
@@ -41,6 +57,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tasks/{id}", get(tasks::get_task))
         .route("/api/tasks/{id}/cancel", post(tasks::cancel_task))
         .route("/api/events", get(events::events))
-        .merge(agent_api)
-        .with_state(state)
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_session,
+        ))
+        .with_state(state);
+
+    public.merge(management).merge(agent_api)
 }

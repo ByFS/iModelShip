@@ -220,10 +220,10 @@ mod tests {
 
     #[test]
     fn minimal_probe_parses_host_user() {
-        let spec = parse_args(&argv(&["--probe-ssh", "10.10.11.2", "root"]))
+        let spec = parse_args(&argv(&["--probe-ssh", "192.0.2.20", "root"]))
             .unwrap()
             .expect("spec");
-        assert_eq!(spec.host, "10.10.11.2");
+        assert_eq!(spec.host, "192.0.2.20");
         assert_eq!(spec.user, "root");
         assert_eq!(spec.cmd, "uname -m", "default command is the production one");
         assert!(!spec.full, "plain probe does not touch authorized_keys");

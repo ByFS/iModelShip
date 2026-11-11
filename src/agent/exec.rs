@@ -171,8 +171,8 @@ impl TaskExecutor for RealExecutor {
             // ".../M1" without the slash would land files in
             // ".../M1/M1/"). The destination is exactly where the model
             // lives on the target — same shape on both ends.
-            let src = format!("{}/", path_for_model(ctx.model_root.trim_end_matches('/'), &model));
-            let dst = path_for_model(ctx.target_root.trim_end_matches('/'), &model);
+            let src = format!("{}/", path_for_model(ctx.model_root.trim_end_matches('/'), &model)?);
+            let dst = path_for_model(ctx.target_root.trim_end_matches('/'), &model)?;
             let key_path = source_key_path(ctx.task_id);
 
             // rsync only creates the LAST path component of the
@@ -250,7 +250,7 @@ impl TaskExecutor for RealExecutor {
                     arch.as_str()
                 ));
             }
-            let model_path = path_for_model(ctx.target_root.trim_end_matches('/'), &model);
+            let model_path = path_for_model(ctx.target_root.trim_end_matches('/'), &model)?;
             crate::icheck::verify::verify_model(&target, ctx.task_id, &model_path, arch, bin)
                 .await
                 .map_err(|e| e.to_string())
@@ -280,6 +280,42 @@ fn source_key_path(task_id: i64) -> String {
     format!("/tmp/ims-key-{task_id}")
 }
 
+/// A relative path segment safe to append under a root: non-empty, not
+/// `.` or `..`, no `/` or `\` separator, and no NUL/control bytes. The
+/// author, name and platform triple all come from request or catalog
+/// input, so every one must pass this before touching a filesystem path.
+pub fn is_safe_relative(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg != "."
+        && seg != ".."
+        && !seg.contains('/')
+        && !seg.contains('\\')
+        && !seg.contains('\0')
+        && !seg.chars().any(char::is_control)
+}
+
+/// A landing root is safe when it is absolute and every component is a
+/// normal name: no `..` segment can climb out of the directory the
+/// submitter pinned (on the target, after the agent joins the model
+/// segments under it). NUL bytes are rejected for the same reason as
+/// everywhere else: they would truncate the path inside the C layer.
+pub fn validate_target_root(root: &str) -> Result<(), String> {
+    let path = std::path::Path::new(root);
+    if !path.is_absolute() {
+        return Err("target_root must be an absolute path".to_string());
+    }
+    if root.contains('\0') {
+        return Err("target_root must not contain NUL bytes".to_string());
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("target_root must not contain a '..' path segment".to_string());
+    }
+    Ok(())
+}
+
 /// Model directory under `root`, platform-aware: three-level
 /// repositories place models at root/platform/author/name (platform
 /// from the catalog, e.g. HuggingFace/ModelScope); an empty platform
@@ -287,13 +323,32 @@ fn source_key_path(task_id: i64) -> String {
 /// the pre-platform path. Every path-facing consumer (transfer src and
 /// dst, verify target) funnels through this one helper so the layouts
 /// can never drift apart.
-pub fn path_for_model(root: &str, m: &ModelInfo) -> String {
+///
+/// Every segment is validated here too: a compromised or buggy
+/// dispatcher must not be able to hand the agent a claim whose `..`
+/// escapes the configured root.
+pub fn path_for_model(root: &str, m: &ModelInfo) -> Result<String, String> {
     let root = root.trim_end_matches('/');
-    if m.platform.is_empty() {
+    if std::path::Path::new(root)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!("model root {root:?} contains a '..' segment"));
+    }
+    if !is_safe_relative(&m.author) {
+        return Err(format!("unsafe model author {:?}", m.author));
+    }
+    if !is_safe_relative(&m.name) {
+        return Err(format!("unsafe model name {:?}", m.name));
+    }
+    if !m.platform.is_empty() && !is_safe_relative(&m.platform) {
+        return Err(format!("unsafe model platform {:?}", m.platform));
+    }
+    Ok(if m.platform.is_empty() {
         format!("{root}/{}/{}", m.author, m.name)
     } else {
         format!("{root}/{}/{}/{}", m.platform, m.author, m.name)
-    }
+    })
 }
 
 /// Connect to the target machine using the configured identity when the
@@ -311,5 +366,70 @@ async fn connect_target(ctx: &ExecContext) -> Result<crate::exec::ssh::Ssh, Stri
         crate::exec::ssh::Ssh::connect(&ctx.target_ip, &ctx.target_user, ctx.target_pass.as_deref())
             .await
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    fn model(platform: &str, author: &str, name: &str) -> ModelInfo {
+        ModelInfo {
+            author: author.to_string(),
+            name: name.to_string(),
+            size_bytes: 1,
+            files: 1,
+            anchored: false,
+            platform: platform.to_string(),
+        }
+    }
+
+    /// One path segment only: empty, dot/dot-dot, separators and control
+    /// bytes are rejected; normal names (including dots inside a name)
+    /// pass.
+    #[test]
+    fn is_safe_relative_rejects_traversal_and_separators() {
+        for bad in ["", ".", "..", "a/b", "../x", "a\\b", "a\0b", "a\nb"] {
+            assert!(!is_safe_relative(bad), "{bad:?} must be rejected");
+        }
+        for good in ["Qwen", "Qwen3-VL-2B-Instruct", "..weights", "a.b", "模型"] {
+            assert!(is_safe_relative(good), "{good:?} must be accepted");
+        }
+    }
+
+    /// target_root must be absolute and may not contain a parent segment.
+    #[test]
+    fn target_root_rejects_relative_and_parent_segments() {
+        assert!(validate_target_root("/data/models").is_ok());
+        assert!(validate_target_root("/").is_ok());
+        assert!(validate_target_root("/data/weights..v2").is_ok());
+        for bad in ["data/models", "../models", "/data/../etc", "/data/./x/..", "/a\0b"] {
+            assert!(validate_target_root(bad).is_err(), "{bad:?} must be rejected");
+        }
+    }
+
+    /// A compromised claim cannot climb out of the configured root.
+    #[test]
+    fn path_for_model_refuses_unsafe_segments() {
+        assert_eq!(
+            path_for_model("/data/models", &model("HuggingFace", "Qwen", "M")).unwrap(),
+            "/data/models/HuggingFace/Qwen/M"
+        );
+        for (platform, author, name) in [
+            ("", "..", "M"),
+            ("", "Qwen", "../M"),
+            ("..", "Qwen", "M"),
+            ("HuggingFace/../..", "Qwen", "M"),
+            ("", "", "M"),
+        ] {
+            assert!(
+                path_for_model("/data/models", &model(platform, author, name)).is_err(),
+                "unsafe triple must be rejected: {platform:?}/{author:?}/{name:?}"
+            );
+        }
+        assert!(
+            path_for_model("/data/../etc", &model("", "Qwen", "M")).is_err(),
+            "a root with a parent segment is rejected too"
+        );
     }
 }

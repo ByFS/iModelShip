@@ -88,7 +88,7 @@ IMS_DISPATCHER_URL=http://ims.internal:8080 IMS_AGENT_TOKEN=... \
 curl http://127.0.0.1:8080/healthz   # -> ok
 ```
 
-首次启动会用默认口令 **`admin` / `admin`** 播种一个管理员用户, 登录后请立即修改; 正式部署用 systemd (`deploy/ims.service`, StateDirectory 提供 /var/lib/ims) 时不需要改 `IMS_DB_PATH`
+首次启动在用户表为空时播种 `admin` 管理员: 优先读取 `IMS_ADMIN_PASSWORD` 环境变量, 未设置时随机生成 24 字符口令并在启动日志 (stderr) 中只显示一次, 登录后请立即修改; 正式部署用 systemd (`deploy/ims.service`, StateDirectory 提供 /var/lib/ims) 时不需要改 `IMS_DB_PATH`
 
 ## 配置
 
@@ -100,6 +100,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 |---|---|---|
 | `--port` | `8080` | HTTP 监听端口(仅 CLI 参数) |
 | `IMS_DB_PATH` | `/var/lib/ims/ims.db` | SQLite 数据文件路径 |
+| `IMS_ADMIN_PASSWORD` | — | 首次启动 (用户表为空) 播种 admin 的口令; 未设置时随机生成并在启动日志中只显示一次 |
 | `IMS_AGENT_TOKEN` | — | 兼容共享令牌: 仅当从未在 Web 生成过任何 agent 凭据时生效; 生成过即失效 |
 | `IMS_LEASE_SECS` | `60` | claim 租约时长(秒) |
 | `IMS_RETRY_LIMIT` | `3` | 失败重试上限 |
