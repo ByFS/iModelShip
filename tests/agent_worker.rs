@@ -229,6 +229,28 @@ async fn executes_five_phases_in_order() {
     sorted.sort();
     assert_eq!(seqs, sorted, "seq increases monotonically");
     assert!(seqs.iter().all(|s| *s >= 1), "seq starts at 1");
+
+    // Lifecycle log lines ride the phase-boundary reports into
+    // task_logs — the detail panel must not be blank for a successful
+    // task: connect / key install / transfer / terminal
+    let all_logs: Vec<String> = reports
+        .iter()
+        .flat_map(|(_, v)| v["logs"].as_array().cloned().unwrap_or_default())
+        .map(|l| l.as_str().unwrap_or_default().to_string())
+        .collect();
+    for want in [
+        "connect: root@192.0.2.161",
+        "connected",
+        "ephemeral key installed",
+        "transfer: Qwen/Qwen3-VL-2B-Instruct",
+        "transferred: Qwen3-VL-2B-Instruct",
+        "finished: pass",
+    ] {
+        assert!(
+            all_logs.iter().any(|l| l == want),
+            "log line {want:?} present: {all_logs:?}"
+        );
+    }
 }
 
 /// A task with no model flagged for verification never runs the verify
@@ -257,6 +279,22 @@ async fn no_verify_flags_skip_verify_state() {
     let (_, terminal) = reports.last().expect("terminal report sent");
     assert_eq!(terminal["state"], "done");
     assert_ne!(terminal["result"], "fail");
+
+    // The log stream explains the skip instead of leaving a blank gap,
+    // and carries the terminal marker
+    let all_logs: Vec<String> = reports
+        .iter()
+        .flat_map(|(_, v)| v["logs"].as_array().cloned().unwrap_or_default())
+        .map(|l| l.as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(
+        all_logs.iter().any(|l| l == "verification not requested"),
+        "skip reason logged: {all_logs:?}"
+    );
+    assert!(
+        all_logs.iter().any(|l| l == "finished: skip"),
+        "terminal line logged: {all_logs:?}"
+    );
 }
 
 #[tokio::test]

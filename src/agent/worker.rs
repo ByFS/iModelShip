@@ -284,8 +284,15 @@ pub async fn execute_task(
         })
     };
 
-    // Phase 1: connect (proves the target leg opens)
-    let form = SendForm { state: Some(State::Connect), ..SendForm::default() };
+    // Phase 1: connect (proves the target leg opens). The lifecycle log
+    // lines ride these phase-boundary reports into task_logs — the
+    // detail panel shows them live. Progress reports stay log-free to
+    // keep the log stream readable.
+    let form = SendForm {
+        state: Some(State::Connect),
+        logs: vec![format!("connect: {}@{}", ctx.target_user, ctx.target_ip)],
+        ..SendForm::default()
+    };
     if let Err(e) = rep.send(form).await {
         heartbeat.abort();
         return cleanup_on_conflict(&exec, &ctx, e).await;
@@ -297,7 +304,11 @@ pub async fn execute_task(
     tracing::info!("task {}: target leg open ({}@{})", ctx.task_id, ctx.target_user, ctx.target_ip);
 
     // Phase 2: install the ephemeral key
-    let form = SendForm { state: Some(State::Connect), ..SendForm::default() };
+    let form = SendForm {
+        state: Some(State::Connect),
+        logs: vec!["connected".to_string()],
+        ..SendForm::default()
+    };
     if let Err(e) = rep.send(form).await {
         heartbeat.abort();
         return cleanup_on_conflict(&exec, &ctx, e).await;
@@ -314,6 +325,7 @@ pub async fn execute_task(
     let form = SendForm {
         state: Some(State::Transfer),
         progress: Some(0.0),
+        logs: vec!["ephemeral key installed".to_string()],
         ..SendForm::default()
     };
     if let Err(e) = rep.send(form).await {
@@ -370,6 +382,7 @@ pub async fn execute_task(
         result: Some(outcome),
         progress: Some(1.0),
         phase: failed_in,
+        logs: vec![format!("finished: {}", outcome.as_str())],
         ..SendForm::default()
     };
     let res = rep.send(form).await;
@@ -412,8 +425,20 @@ async fn transfer_and_verify(
             if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
             m.name
         );
+        // Per-model phase boundary: one log line at the start and one
+        // after the transfer; the throttled progress reports in between
+        // stay log-free
+        let form = SendForm {
+            state: Some(State::Transfer),
+            progress: Some(idx as f32 / total),
+            logs: vec![format!("transfer: {}", model_label(m))],
+            ..SendForm::default()
+        };
+        rep.send(form)
+            .await
+            .map_err(|e| ("transfer", e.to_string()))?;
         let t_model = std::time::Instant::now();
-        let rep = rep.clone();
+        let sink_rep = rep.clone();
         let idx_f = idx as f32;
         // Throttled report sink: rsync emits progress lines far faster
         // than any display needs (and 525GB transfers would otherwise
@@ -444,7 +469,7 @@ async fn transfer_and_verify(
             if !fire {
                 return;
             }
-            let rep = rep.clone();
+            let rep = sink_rep.clone();
             tokio::spawn(async move {
                 let form = SendForm {
                     state: Some(State::Transfer),
@@ -467,6 +492,15 @@ async fn transfer_and_verify(
             t_model.elapsed().as_secs_f64(),
             m.size_bytes as f64 / 1_048_576.0 / t_model.elapsed().as_secs_f64().max(0.001)
         );
+        let form = SendForm {
+            state: Some(State::Transfer),
+            progress: Some((idx + 1) as f32 / total),
+            logs: vec![format!("transferred: {}", m.name)],
+            ..SendForm::default()
+        };
+        rep.send(form)
+            .await
+            .map_err(|e| ("transfer", e.to_string()))?;
     }
 
     // Verify phase — only when at least one model actually asked for a
@@ -476,6 +510,16 @@ async fn transfer_and_verify(
         let form = SendForm {
             state: Some(State::Verify),
             progress: Some(1.0),
+            ..SendForm::default()
+        };
+        rep.send(form)
+            .await
+            .map_err(|e| ("verify", e.to_string()))?;
+    } else {
+        // Log-only report (no state change): the detail panel explains
+        // why there are no verify lines instead of showing a blank gap
+        let form = SendForm {
+            logs: vec!["verification not requested".to_string()],
             ..SendForm::default()
         };
         rep.send(form)
@@ -552,10 +596,23 @@ async fn fail(
         state: Some(State::Done),
         result: Some(Outcome::Fail),
         phase: Some(phase),
-        logs: vec![error],
+        // The raw error first (the badge shows it), then the outcome
+        // marker that every terminal report carries
+        logs: vec![error, "finished: fail".to_string()],
         ..SendForm::default()
     };
     rep.send(form).await
+}
+
+/// The display label of a model: platform/author/name when a platform
+/// layer exists, author/name on the flat two-level layout. Mirrors the
+/// controller's TaskModel label so board and logs read the same.
+fn model_label(m: &ModelInfo) -> String {
+    if m.platform.is_empty() {
+        format!("{}/{}", m.author, m.name)
+    } else {
+        format!("{}/{}/{}", m.platform, m.author, m.name)
+    }
 }
 
 #[cfg(test)]
