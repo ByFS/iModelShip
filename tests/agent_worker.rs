@@ -242,8 +242,6 @@ async fn executes_five_phases_in_order() {
         "connect: root@192.0.2.161",
         "connected",
         "ephemeral key installed",
-        "transfer: Qwen/Qwen3-VL-2B-Instruct",
-        "transferred: Qwen3-VL-2B-Instruct",
         "finished: pass",
     ] {
         assert!(
@@ -251,6 +249,29 @@ async fn executes_five_phases_in_order() {
             "log line {want:?} present: {all_logs:?}"
         );
     }
+    // Transfer lines carry context: sequence, model, size, file count,
+    // and the exact destination path on the target
+    let transfer = all_logs
+        .iter()
+        .find(|l| l.starts_with("transfer 1/1: "))
+        .unwrap_or_else(|| panic!("contextual transfer line present: {all_logs:?}"));
+    assert!(transfer.contains("Qwen/Qwen3-VL-2B-Instruct"), "model label: {transfer}");
+    assert!(transfer.contains("(1000 B, 2 files)"), "size and file count: {transfer}");
+    assert!(
+        transfer.contains("-> root@192.0.2.161:/data/models/Qwen/Qwen3-VL-2B-Instruct"),
+        "destination path on the target: {transfer}"
+    );
+    assert!(
+        all_logs.iter().any(|l| l == "rsync running; progress updates once data starts"),
+        "the 0%-idle explanation line is present: {all_logs:?}"
+    );
+    // The done line names the sequence and the average speed
+    let done = all_logs
+        .iter()
+        .find(|l| l.starts_with("transferred 1/1: "))
+        .unwrap_or_else(|| panic!("contextual transferred line present: {all_logs:?}"));
+    assert!(done.contains("Qwen3-VL-2B-Instruct"), "model name: {done}");
+    assert!(done.contains("/s"), "speed unit present: {done}");
 }
 
 /// A task with no model flagged for verification never runs the verify
