@@ -137,6 +137,9 @@ async fn root_serves_index_with_title() {
     assert!(!html.contains("badge warn\">未校验"), "the confusing 未校验 badge is gone");
     assert!(html.contains("t.result!=='fail'"), "success rate counts every non-fail done task");
     assert!(html.contains("r==='fail' ? 'err' : 'ok'"), "done rows paint green unless failed");
+    assert!(html.contains("fmtSpeed"), "speed formatter present");
+    assert!(html.contains("已运行"), "running tasks show elapsed time");
+    assert!(html.contains("总耗时"), "finished tasks show total duration");
     assert!(!html.contains("onclick=\"showModelDetail"), "no inline model click handler");
     assert!(!html.contains("onchange=\"toggleModel"), "no inline model change handler");
     assert!(!html.contains("onchange=\"toggleVerify"), "no inline verify handler");
