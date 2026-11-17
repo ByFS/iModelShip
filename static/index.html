@@ -920,8 +920,24 @@
   }
   // 模型唯一键: (platform, author, name) 三元组; 无 platform 的旧报文走二层 'author/name' 兼容
   function mkey(m){ return m.platform ? m.platform + '/' + m.author + '/' + m.name : m.author + '/' + m.name; }
-  // 树行 onclick 传参到 key 的对齐版 (散点拼法统一走 mkey 语义)
+  // 散点 (事件参数/焦点态) 拼 key 的统一入口, 语义与 mkey 一致
   function modelKey(platform, author, name){ return platform ? platform + '/' + author + '/' + name : author + '/' + name; }
+  // 人类可读速率: 1024 进制, 0/空 返回空串 (调用方不渲染)
+  function fmtSpeed(bps){
+    if(!bps) return '';
+    if(bps >= 1073741824) return (bps/1073741824).toFixed(2) + ' GB/s';
+    if(bps >= 1048576) return (bps/1048576).toFixed(2) + ' MB/s';
+    if(bps >= 1024) return (bps/1024).toFixed(1) + ' KB/s';
+    return bps + ' B/s';
+  }
+  // 时长: 秒 -> "X 小时 Y 分" / "Y 分 Z 秒" / "Z 秒"
+  function fmtDur(secs){
+    secs = Math.max(0, Math.floor(secs));
+    var h = Math.floor(secs/3600), m = Math.floor((secs%3600)/60), s = secs%60;
+    if(h > 0) return h + ' 小时 ' + m + ' 分';
+    if(m > 0) return m + ' 分 ' + s + ' 秒';
+    return s + ' 秒';
+  }
   // 相对时间: null=从未(调用方判), 负值/未来时间(时钟漂移)兜底 "刚刚"
   function fmtRel(ts){
     if(ts == null){ return null; }
@@ -1304,8 +1320,21 @@
     $('detailActions').innerHTML = '<button class="btn" onclick="goTo(\'dashboard\')">返回</button>'
       + (t.state==='done' ? '' : '<button class="btn btn-danger" onclick="cancelTask('+t.id+')">取消任务</button>');
     var pct = Math.round((t.progress||0)*100);
-    var bar = (t.state==='transfer'||t.state==='verify') ? '<div class="pbar"><div class="pbar-fill" style="width:'+pct+'%"></div></div>' : '';
-    $('detailProgress').innerHTML = bar + '<div class="stats"><span>状态</span><span class="v">'+stateText(t)+'</span></div>';
+    var running = (t.state==='connect' || t.state==='transfer' || t.state==='verify');
+    var bar = running ? '<div class="pbar"><div class="pbar-fill" style="width:'+pct+'%"></div></div>' : '';
+    // 运行态信息: 状态 + 进度 + 速度 (有则显示) + 时长 (运行中=已运行, done=总耗时)
+    var stats = '<div class="stats"><span>状态</span><span class="v">'+stateText(t)+'</span>';
+    if(running){ stats += '<span>进度</span><span class="v">'+pct+'%</span>'; }
+    var sp = fmtSpeed(t.speed);
+    if(running && sp){ stats += '<span>速度</span><span class="v">'+sp+'</span>'; }
+    if(t.state==='done' && t.started_at && t.finished_at){
+      stats += '<span>总耗时</span><span class="v">'+fmtDur(t.finished_at - t.started_at)+'</span>';
+    } else if(t.started_at && t.state!=='done'){
+      var now = Math.floor(Date.now()/1000);
+      stats += '<span>已运行</span><span class="v">'+fmtDur(now - t.started_at)+'</span>';
+    }
+    stats += '</div>';
+    $('detailProgress').innerHTML = bar + stats;
     var logs = (t.logs||[]).map(function(l){ return esc(l.line); }).join('\n');
     $('detailLog').innerHTML = logs;
     $('detailModels').innerHTML = (t.models||[]).map(function(m){
