@@ -145,6 +145,12 @@ async fn root_serves_index_with_title() {
     assert!(!html.contains("onchange=\"toggleVerify"), "no inline verify handler");
     assert!(!html.contains("onclick=\"setAuthor"), "no inline author chip handler");
     assert!(!html.contains("onclick=\"setTreeSort"), "no inline sort handler");
+    // 免密开关独立行: 开免密只隐藏密码输入 field, 开关自身永远可见 (issue #30)
+    assert!(html.contains("id=\"keyless\""), "keyless toggle present");
+    assert!(
+        html.find("id=\"keyless\"").unwrap() < html.find("id=\"field-pass\"").unwrap(),
+        "keyless toggle sits outside the password field so hiding it cannot take the toggle"
+    );
 }
 
 #[tokio::test]
