@@ -49,28 +49,38 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
-    Pass,
-    Fail,
-    NoAnchor,
-    Skip,
+    /// `success`: the transfer completed and no verification was requested
+    Success,
+    /// `verified`: the transfer completed and icheck verification passed
+    Verified,
+    /// `failed`: something failed; `fail_phase` says where
+    Failed,
+    /// `cancelled`: the operator cancelled the task before it finished
+    Cancelled,
 }
 
 impl Outcome {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Outcome::Pass => "pass",
-            Outcome::Fail => "fail",
-            Outcome::NoAnchor => "noanchor",
-            Outcome::Skip => "skip",
+            Outcome::Success => "success",
+            Outcome::Verified => "verified",
+            Outcome::Failed => "failed",
+            Outcome::Cancelled => "cancelled",
         }
     }
 
     pub fn parse(s: &str) -> Option<Outcome> {
         match s {
-            "pass" => Some(Outcome::Pass),
-            "fail" => Some(Outcome::Fail),
-            "noanchor" => Some(Outcome::NoAnchor),
-            "skip" => Some(Outcome::Skip),
+            "success" => Some(Outcome::Success),
+            "verified" => Some(Outcome::Verified),
+            "failed" => Some(Outcome::Failed),
+            "cancelled" => Some(Outcome::Cancelled),
+            // Legacy codes written before the outcome normalization.
+            // The startup UPDATE rewrites stored rows, but parsing them
+            // keeps old dumps and tests from losing their result.
+            "skip" | "noanchor" => Some(Outcome::Success),
+            "pass" => Some(Outcome::Verified),
+            "fail" => Some(Outcome::Failed),
             _ => None,
         }
     }
@@ -282,6 +292,15 @@ impl Sqlite {
                 }
             }
         }
+
+        // Normalize the pre-alpha.9 outcome codes in place. Idempotent:
+        // the WHERE clauses make every startup a no-op once converted.
+        // pass -> verified, skip/noanchor -> success, fail -> failed.
+        self.conn.execute_batch(
+            "UPDATE tasks SET result='verified' WHERE result='pass';
+             UPDATE tasks SET result='success' WHERE result IN ('skip','noanchor');
+             UPDATE tasks SET result='failed' WHERE result='fail';",
+        )?;
 
         // Covering index for the per-task log lookups (task_logs has no
         // primary key): seq-ordered reads and the max-seq batch query both

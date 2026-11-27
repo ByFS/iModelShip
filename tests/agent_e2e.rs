@@ -392,13 +392,13 @@ async fn verify_enabled_anchored_task_ends_pass() {
         .unwrap();
 
     let outcome = wait_finished(&mut rx, id).await;
-    assert_eq!(outcome, Outcome::Pass);
+    assert_eq!(outcome, Outcome::Verified);
     let g = db.lock().unwrap();
     assert!(g.task_logs(id).iter().any(|l| l.line.contains("[PASS]")));
 }
 
 #[tokio::test]
-async fn no_anchor_task_ends_noanchor_without_verify() {
+async fn unverified_task_ends_success_without_anchor() {
     let db = db();
     let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
@@ -421,7 +421,7 @@ async fn no_anchor_task_ends_noanchor_without_verify() {
         .unwrap();
 
     let outcome = wait_finished(&mut rx, id).await;
-    assert_eq!(outcome, Outcome::NoAnchor);
+    assert_eq!(outcome, Outcome::Success);
     let g = db.lock().unwrap();
     assert!(!g.task_logs(id).iter().any(|l| l.line.contains("[PASS]")));
 }
@@ -450,7 +450,7 @@ async fn wrong_password_task_ends_fail_without_password_in_logs() {
         .unwrap();
 
     let outcome = wait_finished(&mut rx, id).await;
-    assert_eq!(outcome, Outcome::Fail);
+    assert_eq!(outcome, Outcome::Failed);
     let g = db.lock().unwrap();
     let logs = g.task_logs(id);
     assert!(logs.iter().any(|l| l.line.contains("password auth failed")));
@@ -487,7 +487,7 @@ async fn verify_failure_ends_fail() {
         .unwrap();
 
     let outcome = wait_finished(&mut rx, id).await;
-    assert_eq!(outcome, Outcome::Fail);
+    assert_eq!(outcome, Outcome::Failed);
 }
 
 #[tokio::test]
@@ -515,7 +515,7 @@ async fn verify_disabled_anchored_task_ends_skip() {
         .unwrap();
 
     let outcome = wait_finished(&mut rx, id).await;
-    assert_eq!(outcome, Outcome::Skip);
+    assert_eq!(outcome, Outcome::Success);
     let g = db.lock().unwrap();
     assert_eq!(g.get_task(id).unwrap().state, TaskState::Done);
 }
@@ -579,8 +579,8 @@ async fn two_agents_route_tasks_to_their_network() {
 
     let ra = wait_finished(&mut rx, a_task).await;
     let rb = wait_finished(&mut rx, b_task).await;
-    assert_eq!(ra, Outcome::Skip);
-    assert_eq!(rb, Outcome::Skip);
+    assert_eq!(ra, Outcome::Success);
+    assert_eq!(rb, Outcome::Success);
 
     // Both attempts stamped their own agent id on the task rows; drop the
     // guard before the claim calls or the dispatcher handler deadlocks on
