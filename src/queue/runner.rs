@@ -105,7 +105,7 @@ impl Runner {
         id
     }
 
-    /// Cancel a task: mark it `Done(Skip)` and broadcast a `Finished` event.
+    /// Cancel a task: mark it `Done(Cancelled)` and broadcast a `Finished` event.
     /// Returns true if the task existed and was not already finished.
     /// Any in-flight agent attempt learns about it on its next report (409)
     /// and cleans up its ephemeral key.
@@ -117,13 +117,13 @@ impl Runner {
         if task.state == State::Done {
             return false;
         }
-        let _ = db.set_state(id, State::Done, Some(Outcome::Skip), 1.0, 0, 0);
+        let _ = db.set_state(id, State::Done, Some(Outcome::Cancelled), 1.0, 0, 0);
         drop(db);
 
         // Release the credential: the task will never run again
         self.creds.lock().unwrap().remove(&id);
 
-        let _ = self.tx.send(Event::Finished { id, result: Outcome::Skip });
+        let _ = self.tx.send(Event::Finished { id, result: Outcome::Cancelled });
         self.broadcast_status();
         true
     }
@@ -218,7 +218,7 @@ impl Runner {
             let mut db = self.db.lock().unwrap();
             for (id, at_limit) in expired {
                 if at_limit {
-                    if db.set_state(id, State::Done, Some(Outcome::Fail), 1.0, 0, 0).is_ok() {
+                    if db.set_state(id, State::Done, Some(Outcome::Failed), 1.0, 0, 0).is_ok() {
                         finished.push(id);
                     }
                 } else {
@@ -234,7 +234,7 @@ impl Runner {
         }
         for id in finished {
             self.creds.lock().unwrap().remove(&id);
-            let _ = self.tx.send(Event::Finished { id, result: Outcome::Fail });
+            let _ = self.tx.send(Event::Finished { id, result: Outcome::Failed });
         }
         self.broadcast_status();
     }

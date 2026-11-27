@@ -1499,10 +1499,10 @@ async fn model_history_lists_matching_tasks_newest_first() {
         let t1 = db.insert_task("10.0.0.1", "root", None, None).expect("t1");
         db.insert_models(t1, &[model("Qwen", "Qwen3-VL-2B-Instruct"), model("OpenBMB", "MiniCPM5-1B")])
             .expect("models t1");
-        db.set_state(t1, State::Done, Some(Outcome::Pass), 1.0, 1, 1).expect("state t1");
+        db.set_state(t1, State::Done, Some(Outcome::Verified), 1.0, 1, 1).expect("state t1");
         let t2 = db.insert_task("10.0.0.2", "root", None, None).expect("t2");
         db.insert_models(t2, &[model("Qwen", "Qwen3-VL-2B-Instruct")]).expect("models t2");
-        db.set_state(t2, State::Done, Some(Outcome::Fail), 1.0, 1, 1).expect("state t2");
+        db.set_state(t2, State::Done, Some(Outcome::Failed), 1.0, 1, 1).expect("state t2");
         let t3 = db.insert_task("10.0.0.3", "root", None, None).expect("t3");
         db.insert_models(t3, &[model("Qwen", "Other-Model")]).expect("models t3");
         (t1, t2, t3)
@@ -1541,10 +1541,10 @@ async fn model_history_lists_matching_tasks_newest_first() {
     assert_eq!(arr[0]["id"], t2 as i64, "newest first");
     assert_eq!(arr[0]["ip"], "10.0.0.2");
     assert_eq!(arr[0]["state"], "done");
-    assert_eq!(arr[0]["result"], "fail");
+    assert_eq!(arr[0]["result"], "failed");
     assert!(arr[0]["finished_at"].is_number(), "done task has a finish date");
     assert_eq!(arr[1]["id"], t1 as i64, "older second");
-    assert_eq!(arr[1]["result"], "pass");
+    assert_eq!(arr[1]["result"], "verified");
     assert_ne!(arr[0]["id"].as_i64().unwrap(), t3 as i64, "other model's task must not leak");
 
     // Unknown model: empty array, not an error and not 404
@@ -1871,7 +1871,7 @@ async fn models_list_carries_dispatch_stats() {
     let id = id["id"].as_i64().unwrap();
     {
         let mut db = st.db.lock().unwrap();
-        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Skip), 1.0, 1, 1)
+        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Success), 1.0, 1, 1)
             .unwrap();
     }
 
