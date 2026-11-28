@@ -1,0 +1,128 @@
+//! ims-agent runtime configuration, read from the environment (systemd
+//! units configure agents without arguments or config files).
+//!
+//! Required: `IMS_AGENT_TOKEN`. Everything else has a default that fits an
+//! internal-network transfer agent.
+
+use std::time::Duration;
+
+/// Configuration for one `ims-agent` process.
+#[derive(Debug, Clone)]
+pub struct AgentConfig {
+    /// Base URL of the dispatcher's HTTP API, e.g. `http://10.0.0.5:8080`
+    pub dispatcher_url: String,
+    /// Shared bearer token checked by the dispatcher's agent middleware
+    pub token: String,
+    /// How long to wait between claim polls when idle (`IMS_POLL_INTERVAL`,
+    /// default 2s)
+    pub poll_interval: Duration,
+    /// Lease length the dispatcher grants per claim (`IMS_LEASE_SECS`,
+    /// default 60)
+    pub lease_secs: u64,
+    /// Progress-report cadence while transferring (`IMS_HEARTBEAT_SECS`,
+    /// default 20; must stay below `lease_secs` so reports renew the lease)
+    pub heartbeat_secs: Duration,
+    /// Concurrent transfers this agent runs (`IMS_MAX_RUNNING`, default 2)
+    pub max_running: usize,
+    /// How often a failing task is requeued before Done(Fail)
+    /// (`IMS_RETRY_LIMIT`, default 3)
+    pub retry_limit: u64,
+    /// Source node the agent SSHes from (the machine running it)
+    pub source_host: String,
+    pub source_user: String,
+    pub source_pass: Option<String>,
+    /// Optional SSH private key path for the source leg
+    pub identity: Option<String>,
+    /// Model root on the source node (default `/data/models`)
+    pub model_root: String,
+    /// Destination root on every target machine (default `/data/models`)
+    pub target_root: String,
+}
+
+/// Defaults for every env-tunable field, so tests and the help text agree
+/// on one set of values.
+mod defaults {
+    pub const DISPATCHER_URL: &str = "http://127.0.0.1:8080";
+    pub const POLL_INTERVAL_SECS: u64 = 2;
+    pub const LEASE_SECS: u64 = 60;
+    pub const HEARTBEAT_SECS: u64 = 20;
+    pub const MAX_RUNNING: usize = 2;
+    pub const RETRY_LIMIT: u64 = 3;
+    pub const MODEL_ROOT: &str = "/mnt/models";
+    pub const TARGET_ROOT: &str = "/data/models";
+}
+
+impl AgentConfig {
+    /// Read the agent configuration from the environment. `Err` carries a
+    /// human-readable message naming the offending variable (used verbatim
+    /// by the agent's startup log).
+    pub fn from_env() -> Result<AgentConfig, String> {
+        let token = env_nonempty("IMS_AGENT_TOKEN")
+            .ok_or_else(|| "IMS_AGENT_TOKEN is required (the dispatcher rejects agents without it)".to_string())?;
+
+        let dispatcher_url = env_or("IMS_DISPATCHER_URL", defaults::DISPATCHER_URL);
+        // Trailing slashes are tolerated: the client joins paths onto the base
+        let dispatcher_url = dispatcher_url.trim_end_matches('/').to_string();
+
+        let poll_interval = Duration::from_secs(env_secs("IMS_POLL_INTERVAL", defaults::POLL_INTERVAL_SECS)?);
+        let lease_secs = env_secs("IMS_LEASE_SECS", defaults::LEASE_SECS)?;
+        let heartbeat_secs = Duration::from_secs(env_secs("IMS_HEARTBEAT_SECS", defaults::HEARTBEAT_SECS)?);
+        if heartbeat_secs >= Duration::from_secs(lease_secs) {
+            return Err(format!(
+                "IMS_HEARTBEAT_SECS ({}) must be below IMS_LEASE_SECS ({}) so reports renew the lease before it expires",
+                heartbeat_secs.as_secs(),
+                lease_secs
+            ));
+        }
+
+        let max_running = env_num("IMS_MAX_RUNNING", defaults::MAX_RUNNING)?;
+        let retry_limit = env_secs("IMS_RETRY_LIMIT", defaults::RETRY_LIMIT)?;
+
+        Ok(AgentConfig {
+            dispatcher_url,
+            token,
+            poll_interval,
+            lease_secs,
+            heartbeat_secs,
+            max_running,
+            retry_limit,
+            source_host: env_or("IMS_SOURCE_HOST", "127.0.0.1"),
+            source_user: env_or("IMS_SOURCE_USER", "root"),
+            source_pass: env_nonempty("IMS_SOURCE_PASS"),
+            identity: env_nonempty("IMS_IDENTITY"),
+            model_root: env_or("IMS_MODEL_ROOT", defaults::MODEL_ROOT),
+            target_root: env_or("IMS_TARGET_ROOT", defaults::TARGET_ROOT),
+        })
+    }
+}
+
+/// First non-empty value of the variable, or `None`
+fn env_nonempty(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.is_empty())
+}
+
+/// Value of the variable, or `default` when unset/empty
+fn env_or(k: &str, default: &str) -> String {
+    env_nonempty(k).unwrap_or_else(|| default.to_string())
+}
+
+/// Seconds-valued variable: must parse as u64 and be >= 1
+fn env_secs(k: &str, default: u64) -> Result<u64, String> {
+    match env_nonempty(k) {
+        None => Ok(default),
+        Some(v) => v
+            .parse::<u64>()
+            .map(|n| n.max(1))
+            .map_err(|_| format!("{k} must be a positive number of seconds, got {v}")),
+    }
+}
+
+/// Numeric variable: must parse and be >= 1
+fn env_num<T: std::str::FromStr>(k: &str, default: T) -> Result<T, String> {
+    match env_nonempty(k) {
+        None => Ok(default),
+        Some(v) => v
+            .parse::<T>()
+            .map_err(|_| format!("{k} must be a number, got {v}")),
+    }
+}
