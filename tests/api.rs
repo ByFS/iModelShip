@@ -213,6 +213,64 @@ async fn create_and_get_task_roundtrip() {
     assert_eq!(d["logs"].as_array().unwrap().len(), 0);
 }
 
+/// The task detail carries total_bytes: the sum of the task's model
+/// sizes (resolved from the agent catalog at creation). The detail page
+/// pairs it with the live transferred counter for remaining time.
+#[tokio::test]
+async fn task_detail_reports_total_bytes() {
+    let app = test_app(agent_state());
+
+    // Catalog first: sizes resolve at task creation from it
+    let cat = serde_json::json!({
+        "models": [
+            {"author": "Qwen", "name": "M1", "size_bytes": 1000, "files": 2, "anchored": true},
+            {"author": "Qwen", "name": "M2", "size_bytes": 2500, "files": 3, "anchored": false}
+        ],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let payload = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "M1"}, {"author": "Qwen", "name": "M2"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "verify_map": {}
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks/1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let d: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(d["total_bytes"], 3500, "sum of the task's model sizes: {d}");
+}
+
 // ---- Agent endpoints (token-authed claim/report/catalog) ----
 
 /// Path traversal never enters the queue: unsafe author/name/platform
@@ -1499,10 +1557,10 @@ async fn model_history_lists_matching_tasks_newest_first() {
         let t1 = db.insert_task("10.0.0.1", "root", None, None).expect("t1");
         db.insert_models(t1, &[model("Qwen", "Qwen3-VL-2B-Instruct"), model("OpenBMB", "MiniCPM5-1B")])
             .expect("models t1");
-        db.set_state(t1, State::Done, Some(Outcome::Verified), 1.0, 1, 1).expect("state t1");
+        db.set_state(t1, State::Done, Some(Outcome::Pass), 1.0, 1, 1).expect("state t1");
         let t2 = db.insert_task("10.0.0.2", "root", None, None).expect("t2");
         db.insert_models(t2, &[model("Qwen", "Qwen3-VL-2B-Instruct")]).expect("models t2");
-        db.set_state(t2, State::Done, Some(Outcome::Failed), 1.0, 1, 1).expect("state t2");
+        db.set_state(t2, State::Done, Some(Outcome::Fail), 1.0, 1, 1).expect("state t2");
         let t3 = db.insert_task("10.0.0.3", "root", None, None).expect("t3");
         db.insert_models(t3, &[model("Qwen", "Other-Model")]).expect("models t3");
         (t1, t2, t3)
@@ -1541,10 +1599,10 @@ async fn model_history_lists_matching_tasks_newest_first() {
     assert_eq!(arr[0]["id"], t2 as i64, "newest first");
     assert_eq!(arr[0]["ip"], "10.0.0.2");
     assert_eq!(arr[0]["state"], "done");
-    assert_eq!(arr[0]["result"], "failed");
+    assert_eq!(arr[0]["result"], "fail");
     assert!(arr[0]["finished_at"].is_number(), "done task has a finish date");
     assert_eq!(arr[1]["id"], t1 as i64, "older second");
-    assert_eq!(arr[1]["result"], "verified");
+    assert_eq!(arr[1]["result"], "pass");
     assert_ne!(arr[0]["id"].as_i64().unwrap(), t3 as i64, "other model's task must not leak");
 
     // Unknown model: empty array, not an error and not 404
@@ -1871,7 +1929,7 @@ async fn models_list_carries_dispatch_stats() {
     let id = id["id"].as_i64().unwrap();
     {
         let mut db = st.db.lock().unwrap();
-        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Success), 1.0, 1, 1)
+        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Skip), 1.0, 1, 1)
             .unwrap();
     }
 

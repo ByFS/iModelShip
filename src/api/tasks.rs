@@ -61,6 +61,9 @@ fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
         "progress": t.progress,
         "speed": t.speed,
         "transferred": t.transferred,
+        // Whole-task byte total: the detail page pairs it with the
+        // live transferred counter for the remaining-time estimate
+        "total_bytes": models.iter().map(|m| m.size_bytes).sum::<u64>(),
         "started_at": t.started_at,
         "finished_at": t.finished_at,
         "models": models.iter().map(model_label).collect::<Vec<_>>(),
@@ -206,7 +209,7 @@ pub async fn cancel_task(
     State(st): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, StatusCode> {
-    // Runner::cancel marks the task Done(Cancelled), drops it from the pending
+    // Runner::cancel marks the task Done(Skip), drops it from the pending
     // queue, and broadcasts Finished. A task that does not exist or is
     // already finished is reported as not found.
     if st.runner.cancel(id) {
