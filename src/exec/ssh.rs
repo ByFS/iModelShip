@@ -292,35 +292,55 @@ pub enum KeyOp<'a> {
 /// lock file, read the current keys, apply the op idempotently, and swap
 /// the file into place with an atomic `mv` (C8: the old two-trip
 /// read-then-write raced concurrent installs into lost updates).
+///
+/// POSIX-only: the remote login shell may be dash/busybox ash, so no
+/// process substitution and no bashisms. The lock file is never unlinked:
+/// unlinking lets a third writer create a fresh inode and take the new
+/// lock while a second writer still waits on the old one (C8 race).
 pub fn build_keys_update(op: &KeyOp) -> String {
-    let key_dir = "$HOME/.ssh";
-    let keys = "$HOME/.ssh/authorized_keys";
-    let tmp = "$HOME/.ssh/authorized_keys.tmp";
-    let lock = "$HOME/.ssh/authorized_keys.lock";
+    // Paths carry their own double quotes and are interpolated bare:
+    // "$HOME" must expand in the remote shell, so it cannot sit inside
+    // single quotes (the original form created a literal "$HOME" dir).
+    let key_dir = "\"$HOME\"/.ssh";
+    let keys = "\"$HOME\"/.ssh/authorized_keys";
+    let tmp = "\"$HOME\"/.ssh/authorized_keys.tmp";
+    let tmp2 = "\"$HOME\"/.ssh/authorized_keys.tmp2";
+    let lock = "\"$HOME\"/.ssh/authorized_keys.lock";
     let payload = match op {
         KeyOp::Add(key) => base64(format!("{key}\n").as_bytes()),
         KeyOp::Remove(_) => String::new(),
     };
-    // The filter below matches the trailing `# <marker>` comment only: awk
+    // The Remove filter matches the trailing `# <marker>` comment only: awk
     // splits on the FIRST '#' and compares the trimmed comment, so a marker
-    // string inside key material never matches.
+    // string inside key material never matches. The Add branch guards the
+    // final newline with `tail -c1`: a keys file without one must not have
+    // its last line glued to the injected key (POSIX-only: no process
+    // substitution, dash and busybox ash must both parse the script).
     let apply = match op {
         KeyOp::Add(_) => format!(
-            "printf '%s' {payload} | base64 -d > '{tmp}' && \
-             grep -qxF -f <(printf '%s' {payload} | base64 -d) '{keys}' 2>/dev/null \
-               && cp '{keys}' '{tmp}' \
-               || {{ cat '{keys}' 2>/dev/null; printf '%s' {payload} | base64 -d; }} > '{tmp}'"
+            "printf '%s' {payload} | base64 -d > {tmp} && \
+             ( grep -qxFf {tmp} {keys} 2>/dev/null \
+               && cp {keys} {tmp2} \
+               || {{ cat {keys} 2>/dev/null; \
+                    [ -n \"$(tail -c1 {keys} 2>/dev/null)\" ] && echo; \
+                    cat {tmp}; }} > {tmp2} )"
         ),
         KeyOp::Remove(marker) => format!(
             "awk -v m='{marker}' \
              'index($0, \"#\") {{ c = substr($0, index($0, \"#\") + 1); gsub(/^[ \\t]+|[ \\t]+$/, \"\", c); if (c == m) next }} \
-             {{ print }}' '{keys}' 2>/dev/null > '{tmp}' || true"
+             {{ print }}' {keys} 2>/dev/null > {tmp} || true"
         ),
+    };
+    // Add builds its result in tmp2 (payload rides in tmp); Remove filters
+    // straight into tmp. Each op swaps its own result file into place.
+    let result_file = match op {
+        KeyOp::Add(_) => tmp2,
+        KeyOp::Remove(_) => tmp,
     };
 
     format!(
-        "mkdir -p '{key_dir}' && touch '{keys}' && \
-         exec 9>'{lock}' && flock 9 && \
-         {apply} && mv '{tmp}' '{keys}' && rm -f '{lock}'"
+        "mkdir -p {key_dir} && touch {keys} && \
+         exec 9>{lock} && flock 9 && \
+         {apply} && mv {result_file} {keys}"
     )
 }
