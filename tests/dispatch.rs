@@ -29,7 +29,7 @@ fn setup() -> (Arc<Mutex<Sqlite>>, broadcast::Sender<Event>, i64, i64) {
     let (tx, _rx) = broadcast::channel(256);
     let (id, generation) = {
         let mut g = db.lock().unwrap();
-        let id = g.insert_task("10.0.0.5", "root").unwrap();
+        let id = g.insert_task("10.0.0.5", "root", None).unwrap();
         let (_tid, generation) = g.claim_task("agent-a", 60, 3).unwrap();
         (id, generation)
     };
@@ -228,7 +228,7 @@ fn orphan_task_without_creds_is_not_claimed() {
 
     // Submit with no password and no keyless flag, then lose the registry
     // entry (simulates a dispatcher restart)
-    let id = runner.submit("10.0.0.5", "root", None, false, vec![test_model()]);
+    let id = runner.submit("10.0.0.5", "root", None, false, vec![test_model()], None);
     runner.drop_creds(id);
 
     assert!(runner.claim("agent-a").is_none(), "orphan task must not be handed out");
@@ -249,9 +249,9 @@ fn sweep_requeues_expired_lease_and_respects_retry_limit() {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     let runner = Runner::new(db.clone(), 2, ims::config::Config::default());
 
-    let id1 = runner.submit("10.0.0.5", "root", None, false, vec![test_model()]);
-    let id2 = runner.submit("10.0.0.6", "root", None, false, vec![test_model()]);
-    let id3 = runner.submit("10.0.0.7", "root", None, false, vec![test_model()]);
+    let id1 = runner.submit("10.0.0.5", "root", None, false, vec![test_model()], None);
+    let id2 = runner.submit("10.0.0.6", "root", None, false, vec![test_model()], None);
+    let id3 = runner.submit("10.0.0.7", "root", None, false, vec![test_model()], None);
 
     // Claim each task, then report it into Connect: claim_task only arms
     // the lease, the first report moves the state out of Queued
@@ -322,4 +322,24 @@ fn sweep_requeues_expired_lease_and_respects_retry_limit() {
         g.claim_task("agent-c", 60, 3).unwrap()
     };
     assert_eq!(tid, id1, "swept task returns to the claimable queue");
+}
+
+#[test]
+fn runner_submit_routes_task_to_requested_agent() {
+    let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
+    let runner = Runner::new(db.clone(), 2, ims::config::Config::default());
+
+    let id = runner.submit("10.0.0.5", "root", Some("pw".into()), false, vec![test_model()], Some("net-a"));
+
+    // A different agent cannot see the routed task
+    assert!(runner.claim("net-b").is_none(), "routed task invisible to other agents");
+
+    // The requested agent claims it
+    let (task, _) = runner.claim("net-a").expect("routed task claimable by its agent");
+    assert_eq!(task.id, id);
+
+    // Open tasks (no routing) remain claimable by anyone
+    let open = runner.submit("10.0.0.6", "root", Some("pw".into()), false, vec![test_model()], None);
+    let (task, _) = runner.claim("net-b").expect("open task claimable by any agent");
+    assert_eq!(task.id, open);
 }

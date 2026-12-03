@@ -20,6 +20,10 @@ pub struct CreateTask {
     pub keyless: bool,
     #[serde(default)]
     pub verify_map: std::collections::HashMap<String, bool>,
+    /// Route the task to this agent id (`x-ims-agent-id` of the target
+    /// network's agent); None/empty -> any agent may claim it
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,7 +116,10 @@ pub async fn create_task(
         })
         .collect();
 
-    let id = st.runner.submit(&body.ip, &body.user, body.pass, body.keyless, models);
+    let requested = body.agent.as_deref().filter(|a| !a.is_empty());
+    let id = st
+        .runner
+        .submit(&body.ip, &body.user, body.pass, body.keyless, models, requested);
     Json(json!({"id": id}))
 }
 

@@ -164,7 +164,7 @@ fn db() -> Arc<Mutex<Sqlite>> {
 }
 
 fn submit(runner: &Runner, ip: &str, models: Vec<TaskModel>) -> i64 {
-    runner.submit(ip, "root", Some("S3cret-Passw0rd".to_string()), false, models)
+    runner.submit(ip, "root", Some("S3cret-Passw0rd".to_string()), false, models, None)
 }
 
 fn anchored_model(author: &str, name: &str, verify: bool) -> TaskModel {
