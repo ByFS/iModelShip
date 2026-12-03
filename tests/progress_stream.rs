@@ -11,9 +11,26 @@ fn parse_progress2_shapes() {
     let p = parse_progress2("  123,456,789  42%  88.00MB/s   0:00:08").expect("parse");
     assert_eq!(p.bytes, 123_456_789);
     assert_eq!(p.percent, 0.42);
+    assert_eq!(p.rate, Some(88_000_000), "rsync's own smoothed rate, decimal units");
     // Non-progress lines stay None
     assert!(parse_progress2("sending incremental file list").is_none());
     assert!(parse_progress2("").is_none());
+}
+
+/// The rate column: every unit rsync emits (decimal 1000-based — NOT
+/// the 1024 of the log formatter), a zero rate, and lines that carry no
+/// rate column at all (the mm:ss tail is not a rate)
+#[test]
+fn parse_progress2_rate_units() {
+    let rate = |line: &str| parse_progress2(line).expect("parse").rate;
+    assert_eq!(rate("  100  10%  512B/s   0:00:01"), Some(512));
+    assert_eq!(rate("  100  10%  300.00kB/s   0:00:01"), Some(300_000));
+    assert_eq!(rate("  100  10%  88.00MB/s   0:00:01"), Some(88_000_000));
+    assert_eq!(rate("  100  10%  1.20GB/s   0:00:01"), Some(1_200_000_000));
+    assert_eq!(rate("  100  10%  0.50TB/s   0:00:01"), Some(500_000_000_000));
+    assert_eq!(rate("  100  10%  0.00kB/s   0:00:01"), Some(0), "idle start");
+    // No rate column: the line still parses, rate is None
+    assert_eq!(rate("  123,456,789  42%   0:00:08"), None);
 }
 
 /// The two tests that run processes through a PATH-dependent lookup
