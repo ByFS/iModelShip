@@ -104,14 +104,21 @@ pub async fn catalog(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    touch_agent(&st.db, &agent_id(&headers));
+    let agent_id = agent_id(&headers);
+    touch_agent(&st.db, &agent_id);
     let mut cache = st.catalog.lock().unwrap();
-    cache.models = body.models;
-    cache.source_ok = body.source_ok;
-    cache.updated_at = now;
+    let insert_seq = cache.next_insert_seq();
+    cache.entries.insert(
+        agent_id,
+        crate::state::CatalogEntry {
+            models: body.models,
+            source_ok: body.source_ok,
+            updated_at: now,
+            insert_seq,
+        },
+    );
     StatusCode::OK
 }
-
 /// Register/refresh the calling agent's row. First contact inserts
 /// (registered_at = now); later contacts only bump last_seen.
 fn touch_agent(db: &std::sync::Arc<std::sync::Mutex<crate::store::db::Sqlite>>, agent_id: &str) {

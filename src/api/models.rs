@@ -8,8 +8,9 @@ use serde_json::Value;
 
 use crate::state::AppState;
 
-/// List the models reported by the transfer agent.
+/// List the models reported by the transfer agents, merged across all
+/// registered agents (same author/name deduped to the newest report).
 pub async fn list_models(State(st): State<AppState>) -> Json<Vec<Value>> {
     let cache = st.catalog.lock().unwrap();
-    Json(cache.models.iter().map(|m| m.to_json()).collect())
+    Json(cache.merged().iter().map(|m| m.to_json()).collect())
 }

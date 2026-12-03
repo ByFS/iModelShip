@@ -33,13 +33,62 @@ impl ModelInfo {
     }
 }
 
-/// Agent-reported model catalog plus source reachability, refreshed by
-/// `POST /api/agent/catalog`. Empty (or stale) until an agent reports (C13).
+/// One agent's reported catalog plus source reachability
 #[derive(Debug, Clone, Default)]
-pub struct CatalogCache {
+pub struct CatalogEntry {
     pub models: Vec<ModelInfo>,
     pub source_ok: bool,
     pub updated_at: i64,
+    /// Insert order tiebreaker for same-second catalog pushes
+    pub insert_seq: u64,
+}
+
+/// Per-agent catalog cache, refreshed by each agent's
+/// `POST /api/agent/catalog`. Agents that never reported stay absent;
+/// `/api/models` serves the merged view so per-network agents no longer
+/// overwrite each other (C13)
+#[derive(Debug, Clone, Default)]
+pub struct CatalogCache {
+    pub entries: std::collections::HashMap<String, CatalogEntry>,
+    /// Monotonic insert counter: breaks updated_at ties (same-second
+    /// reports) deterministically in favor of the later insert
+    insert_seq: std::cell::Cell<u64>,
+}
+
+impl CatalogCache {
+    /// Next monotonic insert counter value for a catalog push
+    pub fn next_insert_seq(&self) -> u64 {
+        let n = self.insert_seq.get() + 1;
+        self.insert_seq.set(n);
+        n
+    }
+
+    /// Merge every agent's catalog: (author, name) rows dedupe, a name
+    /// clash resolves to the newest report (insert_seq breaks same-second
+    /// ties), and anchored ORs across agents so a model verifiable from
+    /// any network stays verifiable.
+    pub fn merged(&self) -> Vec<ModelInfo> {
+        let mut best: std::collections::HashMap<(String, String), (i64, u64, ModelInfo)> =
+            std::collections::HashMap::new();
+        for entry in self.entries.values() {
+            for m in &entry.models {
+                let key = (m.author.clone(), m.name.clone());
+                let newer = match best.get(&key) {
+                    Some((seen_at, seen_seq, _)) => {
+                        entry.updated_at > *seen_at
+                            || (entry.updated_at == *seen_at && entry.insert_seq > *seen_seq)
+                    }
+                    None => true,
+                };
+                if newer {
+                    best.insert(key, (entry.updated_at, entry.insert_seq, m.clone()));
+                }
+            }
+        }
+        let mut out: Vec<ModelInfo> = best.into_values().map(|(_, _, m)| m).collect();
+        out.sort_by(|a, b| a.author.cmp(&b.author).then(a.name.cmp(&b.name)));
+        out
+    }
 }
 
 

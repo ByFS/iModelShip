@@ -92,8 +92,7 @@ pub async fn create_task(
     let catalog: std::collections::HashMap<String, crate::state::ModelInfo> = {
         let cache = st.catalog.lock().unwrap();
         cache
-            .models
-            .clone()
+            .merged()
             .into_iter()
             .map(|m| (format!("{}/{}", m.author, m.name), m))
             .collect()
