@@ -2,6 +2,8 @@
 
 两类接口: 管理面 REST (session cookie 认证) 与 agent 数据面 (`Bearer` 令牌认证)
 
+agent 请求头: 所有 `/api/agent/*` 请求除 Bearer 外还带 `x-ims-agent-id: <agent 身份>`(代理 `IMS_AGENT_ID`, 缺省 `default`); 调度器按它自动注册 agent 并做任务路由
+
 约定: 时间戳为 Unix 秒; 状态串为 `queued` `connect` `transfer` `verify` `done`; 结果串为 `pass` `fail` `no_anchor` `skip`
 
 ## 管理面 REST
@@ -10,13 +12,14 @@
 |---|---|---|---|
 | POST | `/api/login` | `{"name","pass"}` 登录, 写 session cookie | 公开 |
 | POST | `/api/logout` | 清除 session | session |
+| GET | `/api/agents` | 已注册 agent 列表 | session |
 | GET | `/api/me` | 当前用户 `{id,name,role}` | session |
 | POST | `/api/me/password` | 改自己的密码 | session |
 | GET | `/api/users` | 用户列表 | admin |
 | POST | `/api/users` | 建用户 | admin |
 | DELETE | `/api/users/{id}` | 删用户 | admin |
 | POST | `/api/users/{id}/role` | 改角色 | admin |
-| GET | `/api/models` | 模型目录 (agent catalog 上报的缓存) | session |
+| GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图) | session |
 | GET | `/api/status` | 队列状态 | session |
 | GET | `/api/source-credential` | 源节点凭据 (密码脱敏) | session |
 | POST | `/api/source-credential` | 保存源节点凭据 | session |
@@ -35,12 +38,23 @@
   "pass": "secret",
   "keyless": false,
   "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
-  "verify_map": {"Qwen/Qwen3-VL-2B-Instruct": true}
+  "verify_map": {"Qwen/Qwen3-VL-2B-Instruct": true},
+  "agent": "net-a"
 }
 ```
 
 - `pass` 缺省且 `keyless=false` 时任务无目标凭据, 会被钉死并提示重新提交
 - `verify_map` 为可选的按模型覆盖校验开关, 未列出的模型沿用 catalog 里的 `verify` 字段
+- `agent` 可选: 指定该任务只能被对应 `IMS_AGENT_ID` 的代理领取; 缺省或空串时任意代理可领
+
+`GET /api/agents` 响应示例:
+
+```json
+[{"agent": "net-a", "registered_at": 1796272409, "last_seen": 1796272439,
+  "online": true, "models": 12, "source_ok": true}]
+```
+
+`online` 判定: `last_seen` 距今不超过 `max(lease_secs*2, 30)` 秒
 
 SSE 流 `GET /api/events`, 事件名与载荷:
 
@@ -52,12 +66,13 @@ SSE 流 `GET /api/events`, 事件名与载荷:
 | `status` | `{"type":"status","running":1,"pending":2}` |
 
 ## agent 端点 (`Authorization: Bearer <IMS_AGENT_TOKEN>`)
-
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
 | POST | `/api/agent/claim` | `{}` | 200 任务 / 204 无任务 |
 | POST | `/api/agent/tasks/{id}/report` | report 报文 | 200 已应用或去重 / 409 已取消 |
 | POST | `/api/agent/catalog` | catalog 报文 | 200 |
+
+claim 只会返回「未指定 agent」或「requested_agent 与请求头 `x-ims-agent-id` 相同」的任务; 每次成功 claim 同时刷新该 agent 的 `last_seen`
 
 claim 响应 (任务时):
 
@@ -75,6 +90,7 @@ claim 响应 (任务时):
   "source_pass": null,
   "model_root": "/mnt/models",
   "target_root": "/data/models",
+  "agent": "net-a",
   "models": [{
     "author": "Qwen", "name": "Qwen3-VL-2B-Instruct",
     "size_bytes": 4, "files": 2, "anchored": true, "verify": true
@@ -108,6 +124,8 @@ catalog 报文:
   "source_ok": true
 }
 ```
+
+每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图 (同名模型取最新上报, 排序稳定)
 
 ## 错误约定
 
