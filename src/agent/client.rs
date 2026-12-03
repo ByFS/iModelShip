@@ -49,18 +49,20 @@ pub struct ClaimedModel {
     pub verify: bool,
 }
 
-/// HTTP client bound to one dispatcher and token
+/// HTTP client bound to one dispatcher, token, and agent identity
 #[derive(Clone)]
 pub struct Client {
     http: HttpClient<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>,
     base: Uri,
     token: String,
+    agent_id: String,
 }
 
 impl Client {
-    /// Build a client for `base` (scheme://host[:port]). Fails when the
+    /// Build a client for `base` (scheme://host[:port]) presenting `agent_id`
+    /// on every request via the `x-ims-agent-id` header. Fails when the
     /// base is not a parseable absolute URI.
-    pub fn new(base: &str, token: &str) -> Result<Client, String> {
+    pub fn new(base: &str, token: &str, agent_id: &str) -> Result<Client, String> {
         let uri: Uri = base.parse().map_err(|e| format!("dispatcher URL {base:?} is invalid: {e}"))?;
         if uri.scheme().is_none() || uri.host().is_none() {
             return Err(format!("dispatcher URL {base:?} must be absolute (scheme + host)"));
@@ -69,9 +71,9 @@ impl Client {
             http: HttpClient::builder(TokioExecutor::new()).build_http::<Full<Bytes>>(),
             base: uri,
             token: token.to_string(),
+            agent_id: agent_id.to_string(),
         })
     }
-
     /// `POST /api/agent/claim`: `Ok(None)` on 204 (no work), the task on 200
     pub async fn claim(&self) -> Result<Option<Claimed>, String> {
         let status_body = self
@@ -125,6 +127,7 @@ impl Client {
             .uri(uri)
             .header(CONTENT_TYPE, "application/json")
             .header(AUTHORIZATION, format!("Bearer {}", self.token))
+            .header("x-ims-agent-id", &self.agent_id)
             .body(Full::from(Bytes::from(body.to_string())))
             .map_err(|e| format!("request build failed: {e}"))?;
 

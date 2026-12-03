@@ -134,6 +134,14 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// One registered transfer agent as stored in the agents table
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRow {
+    pub agent_id: String,
+    pub registered_at: i64,
+    pub last_seen: i64,
+}
+
 impl Sqlite {
     /// Open (creating if needed) the database and ensure the schema exists.
     pub fn open(path: &str) -> rusqlite::Result<Self> {
@@ -184,6 +192,11 @@ impl Sqlite {
                 name TEXT NOT NULL UNIQUE,
                 role TEXT NOT NULL DEFAULT 'user',
                 pass_hash TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agents (
+                agent_id TEXT PRIMARY KEY,
+                registered_at INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL
             );",
         )?;
 
@@ -600,6 +613,38 @@ impl Sqlite {
             params![expiry, task_id],
         )?;
         Ok(())
+    }
+
+    /// Auto-register an agent on first contact and refresh its last_seen
+    /// on every later touch. registered_at is set only on INSERT.
+    pub fn touch_agent(&mut self, agent_id: &str, ts: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO agents (agent_id, registered_at, last_seen)
+             VALUES (?1, ?2, ?2)
+             ON CONFLICT(agent_id) DO UPDATE SET last_seen = ?2",
+            params![agent_id, ts],
+        )?;
+        Ok(())
+    }
+
+    /// All registered agents ordered by agent_id
+    pub fn list_agents(&self) -> Vec<AgentRow> {
+        let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT agent_id, registered_at, last_seen FROM agents ORDER BY agent_id")
+        else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map([], |r| {
+            Ok(AgentRow {
+                agent_id: r.get(0)?,
+                registered_at: r.get(1)?,
+                last_seen: r.get(2)?,
+            })
+        }) else {
+            return Vec::new();
+        };
+        rows.filter_map(|r| r.ok()).collect()
     }
 }
 

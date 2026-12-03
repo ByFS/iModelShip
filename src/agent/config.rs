@@ -24,6 +24,10 @@ pub struct AgentConfig {
     pub heartbeat_secs: Duration,
     /// Concurrent transfers this agent runs (`IMS_MAX_RUNNING`, default 2)
     pub max_running: usize,
+    /// Stable identity this agent presents to the dispatcher via the
+    /// `x-ims-agent-id` header (`IMS_AGENT_ID`, default "default"). Tasks
+    /// can request a specific agent by this id.
+    pub agent_id: String,
     /// How often a failing task is requeued before Done(Fail)
     /// (`IMS_RETRY_LIMIT`, default 3)
     pub retry_limit: u64,
@@ -81,6 +85,7 @@ impl AgentConfig {
         Ok(AgentConfig {
             dispatcher_url,
             token,
+            agent_id: env_or("IMS_AGENT_ID", "default"),
             poll_interval,
             lease_secs,
             heartbeat_secs,

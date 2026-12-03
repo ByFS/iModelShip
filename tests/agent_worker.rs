@@ -186,6 +186,7 @@ fn claimed() -> ims::agent::client::Claimed {
 
 fn agent_config(base: &str) -> Arc<AgentConfig> {
     Arc::new(AgentConfig {
+            agent_id: "net-a".to_string(),
         dispatcher_url: base.to_string(),
         token: "t0".into(),
         poll_interval: Duration::from_secs(2),
@@ -206,7 +207,7 @@ fn agent_config(base: &str) -> Arc<AgentConfig> {
 async fn executes_five_phases_in_order() {
     let (base, st) = fake_dispatcher(None).await;
     let exec = FakeExec::new();
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     execute_task(agent_config(&base), exec.clone(), client, claimed()).await.unwrap();
 
     // All five phases ran, in order
@@ -240,7 +241,7 @@ async fn cancel_runs_key_cleanup_on_conflict() {
     // install_key(2) ... the next report (3) conflicts
     let (base, st) = fake_dispatcher(Some(3)).await;
     let exec = FakeExec::new();
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let res = execute_task(agent_config(&base), exec.clone(), client, claimed()).await;
     assert!(res.is_err(), "conflict aborts the task");
 
@@ -265,7 +266,7 @@ async fn error_report_sent_on_failure() {
         fail_at: Some(("transfer", "rsync died".into())),
         verify_stall: None,
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     let res = execute_task(agent_config(&base), exec.clone(), client, claimed()).await;
     assert!(res.is_ok(), "failure reported and accepted ends the attempt");
 
@@ -293,7 +294,7 @@ async fn heartbeat_sent_during_long_verify() {
         // verify stalls 200ms; heartbeat fires every 10ms
         verify_stall: Some(Duration::from_millis(200)),
     });
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
     execute_task(agent_config(&base), exec, client, claimed())
         .await
         .unwrap();
