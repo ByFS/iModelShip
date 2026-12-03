@@ -1,0 +1,81 @@
+# 设计文档
+
+iModelShip 的总体架构与关键设计决策, 接口契约见 `docs/API.md`, 使用方式见 `docs/cli.md` 与 README
+
+## 1. 拆分: 控制面 ims + 数据面 ims-agent
+
+调度器 `ims` 不执行任何传输, 只做任务编排与状态机; 传输代理 `ims-agent` 跑在源节点侧, 领取任务后在源节点与目标机之间建立直达数据通路
+
+```mermaid
+flowchart LR
+    UI[浏览器 UI] -->|REST + SSE| IMS[ims 调度器]
+    IMS -->|SQLite| DB[(ims.db)]
+    AG[ims-agent] -->|claim 轮询| IMS
+    AG -->|report / heartbeat / catalog| IMS
+    AG -->|SSH 管理面| TGT[目标机器]
+    SRC[源节点 rsync] -->|数据面直达| TGT
+    AG -->|上传 icheck 执行| TGT
+```
+
+- 数据不经过调度器与代理进程: agent 只做编排与 SSH 管理面操作, rsync 由源节点直接向目标机推
+- agent 零持久状态: 任务所需的全部上下文 (目标凭据, 模型清单, 校验开关) 都由 claim 响应携带, agent 重启不丢任务
+- 认证两层: 管理面 REST 走 session cookie, agent 端点走 `Authorization: Bearer <IMS_AGENT_TOKEN>` 共享令牌
+
+## 2. 任务状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: 提交
+    queued --> connect: agent claim + 首条 report
+    connect --> transfer: SSH 双链路打通, 临时钥注入
+    transfer --> verify: rsync 完成
+    verify --> done: 终态报告
+    connect --> queued: 失败/租约过期, attempts < 上限
+    transfer --> queued: 失败/租约过期
+    verify --> queued: 失败/租约过期
+    queued --> done: attempts 达上限
+    done --> [*]
+```
+
+终态结果四选一: `pass` (任一模型校验通过) / `fail` (任一校验失败或重试耗尽) / `no_anchor` (全部模型无锚点) / `skip` (无校验或任务被取消)
+
+## 3. claim/report 协议
+
+- `POST /api/agent/claim`: 领走最旧的 `queued` 且租约为空的任务, 置租约 (`lease_expires_at = now + lease_secs`), generation +1
+- `POST /api/agent/tasks/{id}/report`: 携带 `generation` + `seq`, 逐条原子应用
+  - 旧 generation 或重复 seq 的报文返回 200 (Stale, 去重 ack), 不推进游标, 重试无害
+  - 任务已 `done` 时返回 409, agent 收到即清理临时钥并放弃 (C7 取消语义)
+  - 终态报告把状态置 `done` 并清租约, 不再续租
+- 租约三保险: 心跳周期内任意 report 续租; `sweep_expired` 周期 (lease_secs/2) 把静默过期任务重新排队或在重试上限处判失败; claim 永远跳过租约未过期的任务
+
+## 4. 去重与并发控制
+
+- 游标 `report_seq` 单调递增, 同 seq 重复应用被丢弃; `generation` 在每次 claim 时递增, 旧尝试的迟到报文直接判 stale
+- `requeue_task` 把 `report_seq` 归零: 新尝试从 seq=1 重启, 不被遗留游标吞掉首条报告
+- 所有状态变更在同一把 `Mutex<Sqlite>` 下串行, claim 用事务避免两 agent 领同一任务
+
+## 5. 目标机密钥注入 (SSH 管理面)
+
+agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临时公钥, 传输与校验走 rsync + ssh; 任务结束 (成功/失败/取消) 时按标记删除
+
+注入脚本是单次 exec 的 POSIX shell 脚本, 三条硬性设计:
+
+- 全程持 `flock` 锁, 锁文件永不 unlink: 删除锁文件会让第三方写入者锁定新 inode, 而第二个写入者还等在旧 inode 上, 造成双写竞争
+- 存在性检查用 `grep -qxFf` 模式文件而不是进程替换 `<(...)` (bashism, dash/busybox ash 无法解析)
+- 追加前用 `tail -c1` 守卫尾换行: `authorized_keys` 缺尾换行时, 直接追加会把最后一行与注入钥粘成一行
+
+生成脚本的真实执行语义在 `tests/key_inject.rs` 里被 bash/dash/sh 逐字节断言, 而非只做子串断言
+
+## 6. 存储 (SQLite)
+
+- `tasks`: 任务主表, 含 lease/claim 扩展列 (`agent_id` `assigned_at` `lease_expires_at` `attempts` `generation` `report_seq`), 迁移逐列 ALTER, 重复列报错 (SQLITE_ERROR code 1) 视为已迁移
+- `task_models` / `task_logs`: 模型清单与有序日志
+- `users`: 账号与角色, 密码 Argon2id 哈希
+- `source_credentials`: 源节点凭据, 密码用 `IMS_SECRET` 派生 AES 密钥加密落盘; 目标机密码不落盘, 只在调度器内存注册表里随任务生命周期存活, 调度器重启后孤儿任务拒绝被领取 (C14)
+
+## 7. 已知边界与取舍
+
+- 被领取但尚未发首条 report 的任务 (state 仍为 queued, 已持租约) 不在清扫器扫描范围内; 首条 report 紧跟 claim, 静默窗口小于一个租约周期, 接受
+- agent 目录采集失败时上报空模型表 + `source_ok=false`, 会覆盖调度器缓存; 保留 last-good 目录是调度器侧待改进项
+- 单 agent 部署下 `x-ims-agent-id` 恒为 `agent`, 多代理场景需要 agent 侧带 ID 上报
+- 心跳 409 与 report 409 同语义: 停止执行, 清理密钥, 放弃任务
