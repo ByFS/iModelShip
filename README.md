@@ -1,0 +1,218 @@
+# iModelShip
+
+内网 LLM 模型分发与传输平台: 在隔离网络里, 把模型文件从源节点经 **rsync 直达传输** 分发到目标机器, 并用 **iCheck 锚点校验** 保证完整性, 全程进度与结果在网页上可见
+
+两个二进制: 调度器 **`ims`**(控制面, 纯 HTTP/SSH 管理面)与传输代理 **`ims-agent`**(数据面, 跑在源节点侧, 负责 rsync 传输与校验执行)
+
+## 架构
+
+```text
+┌─────────────┐   REST + SSE   ┌──────────────────────────────┐
+│  浏览器 UI   │ ◄────────────► │  ims serve (axum)            │
+└─────────────┘                │  ├─ REST API / SSE 事件流      │
+                               │  ├─ 任务队列 (claim/report)    │
+                               │  ├─ SQLite 存储 (rusqlite)     │
+                               │  └─ 内嵌静态前端 (rust-embed)   │
+                               └──────┬───────────────▲─────────┘
+                                      │ claim (HTTP)  │ report/心跳
+                                      │ Bearer token  │ (409 = 取消/过期)
+                             ┌────────▼───────────────┴─────────┐
+                             │  ims-agent (源节点侧)             │
+                             │  ├─ 任务 worker: 五段执行          │
+                             │  ├─ catalog 循环: 模型枚举上报      │
+                             │  └─ 临时钥注入 / 清理              │
+                             └──────┬──────────────┬────────────┘
+                                    │ SSH (russh)  │ rsync 数据面
+                           ┌────────▼────┐   ┌──────▼──────┐
+                           │  源节点      │──►│  目标机器    │
+                           └─────────────┘   │ 校验 + 落盘   │
+                                             └─────────────┘
+```
+
+- 控制面: `ims` 只做任务编排与状态机(claim 领取 / report 应用 / 租约与重试), 不再执行任何传输
+- 数据面: `ims-agent` 领取任务后, SSH 登录目标机注入一把临时公钥, 再用 rsync 让**源节点直接向目标机**推数据(数据不经过调度器或代理进程)
+- 校验面: `ims-agent` 把内嵌的 `icheck` 二进制推到目标机临时目录原地执行 `icheck verify`, 按退出码与报告判定结果
+- 取消与回收: `ims` 取消任务后, 代理的下一次 report 收到 409 即删除目标机上的临时钥再放弃任务；代理执行期持续发心跳续租, 心跳 409 同样触发清理
+- 前端: `static/index.html`, REST + SSE(EventSource), 模型目录来自代理上报的 catalog 缓存
+
+## 功能特性
+
+- 网页 + REST API + 任务队列 + SQLite, 控制面 `ims` 与数据面 `ims-agent` 分离部署
+- pull 模型任务队列: 代理 claim 领取, `IMS_MAX_RUNNING` 并发门控, report 状态机(generation/seq 去重, 租约心跳续期)
+- SSH 执行与临时钥注入/清理(`authorized_keys` 单 exec flock 原子写, 按标记行精确删除)
+- rsync 直达传输 + `--info=progress2` 进度解析, 进度经 report 流向调度器与前端
+- iCheck 锚点校验: 内嵌二进制推送, 原地执行, 报告解析(`--json` 与人类可读两种)
+- 用户与角色: `admin` / `user`, Argon2id 口令散列, 私有 cookie 会话
+- keyless 免密登录: 目标机免密, 代理经 `IMS_IDENTITY` 私钥直连目标机(无需目标机密码)
+- 代理 catalog 循环: 每 30s 枚举源节点模型并上报, 源不可达时上报 `source_ok=false`
+- SSE 实时事件流(任务状态 / 日志)
+
+## 目录结构
+
+```text
+src/
+  agent/      ims-agent 侧模块 (config / client / catalog / exec / worker)
+  bin/        ims-agent 二进制入口
+  api/        REST 接口(auth / events / models / source / tasks / agent_api)
+  exec/       SSH 连接, 临时钥注入(russh)
+  transfer/   rsync 执行与进度解析
+  icheck/     校验二进制内嵌与报告解析
+  queue/      调度器侧 claim/report 状态机 (dispatch) 与队列前端 (runner)
+  store/      SQLite schema 与 CRUD
+  state.rs    AppState / catalog 缓存
+  auth.rs     Argon2id 口令散列
+  embedded.rs rust-embed 内嵌前端与 icheck 二进制
+static/       Web 前端(index.html)
+deploy/       systemd 单元(ims.service / ims-agent.service)
+docs/         产品/设计/计划文档(docs/superpowers/)
+tests/        集成测试
+```
+
+## 快速开始
+
+需要 Rust(stable, rustup 安装)
+
+```sh
+# 构建两个二进制
+cargo build --release
+# 产出 target/release/ims 与 target/release/ims-agent
+
+# 运行调度器(默认监听 :8080)
+./target/release/ims serve
+
+# 指定端口
+./target/release/ims serve --port 8081
+
+# 在源节点侧运行代理(env 驱动, 无子命令)
+IMS_DISPATCHER_URL=http://ims.internal:8080 IMS_AGENT_TOKEN=... \
+  ./target/release/ims-agent
+
+# 健康检查
+curl http://127.0.0.1:8080/healthz   # -> ok
+```
+
+首次启动会用默认口令 **`admin` / `admin`** 播种一个管理员用户, 登录后请立即修改
+
+## 配置
+
+调度器配置由 CLI 参数 + 环境变量共同决定, 环境变量覆盖默认值(systemd 环境文件驱动)
+
+### 调度器 (ims serve)
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `--port` | `8080` | HTTP 监听端口(仅 CLI 参数) |
+| `IMS_DB_PATH` | `/var/lib/ims/ims.db` | SQLite 数据文件路径 |
+| `IMS_MODEL_ROOT` | `/mnt/models` | 源节点模型根目录(claim 下发给代理) |
+| `IMS_SOURCE_HOST` | `127.0.0.1` | 源节点主机(claim 下发给代理) |
+| `IMS_SOURCE_USER` | `root` | 源节点 SSH 用户(claim 下发给代理) |
+| `IMS_SOURCE_PASS` | — | 源节点 SSH 密码(claim 下发给代理) |
+| `IMS_IDENTITY` | — | keyless 免密登录的目标机私钥路径 |
+| `IMS_SECRET` | — | 源凭据加密密钥(AES-256-GCM 派生, 生产必填) |
+| `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
+| `IMS_LEASE_SECS` | `60` | claim 租约时长(秒) |
+| `IMS_RETRY_LIMIT` | `3` | 失败重试上限 |
+
+### 传输代理 (ims-agent)
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `IMS_DISPATCHER_URL` | `http://127.0.0.1:8080` | 调度器地址 |
+| `IMS_AGENT_TOKEN` | — (必填) | Bearer token, 与调度器 `IMS_AGENT_TOKEN` 一致 |
+| `IMS_POLL_INTERVAL` | `2` | claim 轮询间隔(秒) |
+| `IMS_HEARTBEAT_SECS` | `20` | 心跳间隔(秒), 必须小于租约时长 |
+| `IMS_MAX_RUNNING` | `2` | 并发任务数上限 |
+| `IMS_RETRY_LIMIT` | `3` | 与调度器一致的重试上限 |
+| `IMS_SOURCE_HOST` | `127.0.0.1` | 源节点主机(catalog 枚举用) |
+| `IMS_SOURCE_USER` | `root` | 源节点 SSH 用户 |
+| `IMS_SOURCE_PASS` | — | 源节点 SSH 密码 |
+| `IMS_IDENTITY` | — | keyless 目标机私钥路径 |
+| `IMS_MODEL_ROOT` | `/mnt/models` | 源节点模型根目录 |
+| `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
+
+## API 概览
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/` | 前端页面 |
+| GET | `/healthz` | 健康检查 |
+| POST | `/api/login` | 登录 |
+| POST | `/api/logout` | 登出 |
+| GET | `/api/me` | 当前用户 |
+| POST | `/api/me/password` | 修改密码 |
+| GET/POST | `/api/users` | 用户列表 / 新建用户 |
+| DELETE | `/api/users/{id}` | 删除用户 |
+| POST | `/api/users/{id}/role` | 修改角色 |
+| GET | `/api/models` | 模型目录(代理 catalog 上报缓存) |
+| GET | `/api/status` | 分发器/队列/源节点在线状态 |
+| GET/POST | `/api/source-credential` | 源节点凭据 |
+| POST | `/api/source-credential/test` | 测试源节点连通性 |
+| GET/POST | `/api/tasks` | 任务列表 / 创建任务 |
+| GET | `/api/tasks/{id}` | 任务详情 |
+| POST | `/api/tasks/{id}/cancel` | 取消任务(在途代理下次 report 收 409 后清理) |
+| GET | `/api/events` | SSE 事件流 |
+
+### 代理端点(Bearer token, `/api/agent/*`)
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/agent/claim` | 领取任务(200 带 Claimed / 204 无任务) |
+| POST | `/api/agent/tasks/{id}/report` | 上报状态/进度/心跳/终态(200 应用 / 409 冲突) |
+| POST | `/api/agent/catalog` | 上报模型目录与源可达性 |
+
+除登录/健康检查外, 接口需要登录会话(私有 cookie)；用户管理接口仅 `admin` 可用
+
+## 部署
+
+见 `deploy/ims.service` 与 `deploy/ims-agent.service`:
+
+- 调度器二进制 `/usr/local/bin/ims`, 环境文件 `/etc/ims/ims.env`
+- 代理二进制 `/usr/local/bin/ims-agent`(部署在源节点侧机器), 环境文件 `/etc/ims/ims-agent.env`
+- 环境文件保存 `IMS_*` 密钥, 权限 0600
+- 数据目录 `/var/lib/ims`(`StateDirectory=ims` 自动创建, 仅调度器写)
+- 以非 root 用户 `ims` 运行, 带 systemd 加固
+
+```sh
+# 调度器
+sudo install -m 0755 target/release/ims /usr/local/bin/ims
+sudo install -m 0644 deploy/ims.service /etc/systemd/system/ims.service
+sudo systemctl daemon-reload && sudo systemctl enable --now ims
+
+# 代理(源节点侧机器)
+sudo install -m 0755 target/release/ims-agent /usr/local/bin/ims-agent
+sudo install -m 0644 deploy/ims-agent.service /etc/systemd/system/ims-agent.service
+sudo systemctl daemon-reload && sudo systemctl enable --now ims-agent
+```
+
+> 跨 glibc 目标机部署时, 用 musl 静态构建:
+> `cargo build --release --target x86_64-unknown-linux-musl`
+
+## 内嵌 iCheck 二进制
+
+`embedded/icheck-x86_64` 是 iCheck 仓库的构建产物(git-ignored), 需从 `/data/iCheck` 构建后放入:
+
+```sh
+cd /data/iCheck && cargo build --release --target x86_64-unknown-linux-musl
+cp target/x86_64-unknown-linux-musl/release/icheck /data/iModelShip/embedded/icheck-x86_64
+```
+
+> `embedded/icheck-x86_64` 与 `embedded/icheck-aarch64` 都是可选的构建产物: 缺哪个, `build.rs` 就用空占位, 运行时校验到对应架构时才报"缺二进制"
+
+## 测试
+
+```sh
+cargo test
+```
+
+当前 88 个测试全绿(config / store / runner / dispatch / key_inject / progress / api / auth / frontend / source / verify_report / agent_client / agent_worker / agent_e2e / agent_catalog, 含 crypto 加密回环, claim/report 状态机, 代理 worker 五段执行/心跳/409 清理与全链路 e2e)
+
+## 文档
+
+- 使用方式: [docs/cli.md](docs/cli.md)
+- 设计: [docs/DESIGN.md](docs/DESIGN.md)
+- 接口: [docs/API.md](docs/API.md)
+
+
+## License
+
+[GPL-3.0-or-later](LICENSE)

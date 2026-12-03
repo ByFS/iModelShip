@@ -1,0 +1,435 @@
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt;
+
+use ims::app;
+use ims::config::Config;
+use ims::queue::runner::Runner;
+use ims::state::AppState;
+use ims::store::db::Sqlite;
+
+fn test_state() -> AppState {
+    let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
+    let runner = Runner::new(db.clone(), 2, Config::default());
+    AppState::new(db, runner, Config::default())
+}
+
+#[tokio::test]
+async fn status_returns_401_without_session() {
+    let app = app::router(test_state());
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn list_tasks_empty_returns_200_and_empty_array() {
+    let app = app::router(test_state());
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&body[..], b"[]");
+}
+
+#[tokio::test]
+async fn create_and_get_task_roundtrip() {
+    let app = app::router(test_state());
+
+    let payload = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "verify_map": {}
+    });
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["id"], 1);
+
+    // list shows the created task
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let arr: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(arr.as_array().unwrap().len(), 1);
+    assert_eq!(arr[0]["id"], 1);
+    assert_eq!(arr[0]["ip"], "192.0.2.161");
+    assert_eq!(arr[0]["models"][0], "Qwen/Qwen3-VL-2B-Instruct");
+
+    // detail includes models and (empty) logs
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks/1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let d: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(d["id"], 1);
+    assert_eq!(d["models"].as_array().unwrap().len(), 1);
+    assert_eq!(d["logs"].as_array().unwrap().len(), 0);
+}
+
+// ---- Agent endpoints (token-authed claim/report/catalog) ----
+
+fn agent_state() -> AppState {
+    let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
+    let runner = Runner::new(db.clone(), 2, Config::default());
+    let cfg = Config {
+        agent_token: Some("t0".into()),
+        ..Config::default()
+    };
+    AppState::new(db, runner, cfg)
+}
+
+fn agent_req(method: &str, uri: &str, token: Option<&str>, body: Option<String>) -> Request<Body> {
+    let mut b = Request::builder().method(method).uri(uri);
+    if let Some(t) = token {
+        b = b.header("authorization", format!("Bearer {t}"));
+    }
+    if body.is_some() {
+        b = b.header("content-type", "application/json");
+    }
+    b.body(body.map(Body::from).unwrap_or(Body::empty())).unwrap()
+}
+
+#[tokio::test]
+async fn agent_endpoints_reject_wrong_token() {
+    let app = app::router(agent_state());
+
+    // no token -> 401
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", None, None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // wrong token -> 401
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("nope"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // report and catalog are equally gated
+    let resp = app
+        .clone()
+        .oneshot(agent_req(
+            "POST",
+            "/api/agent/tasks/1/report",
+            Some("nope"),
+            Some(r#"{"generation":1,"seq":1}"#.into()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let resp = app
+        .oneshot(agent_req(
+            "POST",
+            "/api/agent/catalog",
+            Some("nope"),
+            Some(r#"{"models":[],"source_ok":true}"#.into()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn claim_returns_204_without_tasks() {
+    let app = app::router(agent_state());
+
+    let resp = app
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn claim_returns_payload_with_generation() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // Seed a task through the public API surface
+    let payload = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "verify_map": {}
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Agent claims it
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["id"], 1);
+    assert_eq!(v["generation"], 1, "first claim hands out generation 1");
+    assert_eq!(v["ip"], "192.0.2.161");
+    assert_eq!(v["user"], "root");
+    assert_eq!(v["pass"], "secret", "target password travels in the claim payload");
+    assert_eq!(v["keyless"], false);
+    assert_eq!(v["models"].as_array().unwrap().len(), 1);
+    assert_eq!(v["models"][0]["author"], "Qwen");
+    assert_eq!(v["models"][0]["verify"], false);
+    assert!(v.get("model_root").is_some(), "config travels with the claim");
+    assert!(v.get("target_root").is_some());
+
+    // Nothing left for a second agent
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+}
+
+
+#[tokio::test]
+async fn report_conflicts_after_cancel() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // Seed + claim a task
+    let payload = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "verify_map": {}
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+    // Cancel it server-side (the user hits cancel in the UI)
+    assert!(st.runner.cancel(v["id"].as_i64().unwrap()));
+
+    // The agent's next report is a 409 conflict (C7)
+    let rep = serde_json::json!({
+        "generation": v["generation"],
+        "seq": 1,
+        "state": "transfer",
+        "progress": 0.5,
+    });
+    let resp = app.oneshot(agent_req(
+        "POST",
+        &format!("/api/agent/tasks/{}/report", v["id"].as_i64().unwrap()),
+        Some("t0"),
+        Some(rep.to_string()),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn models_empty_before_agent_report() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // Before any agent reports a catalog, /api/models is an empty list (C13)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&body[..], b"[]");
+
+    // After a catalog report, the models appear
+    let cat = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct",
+                    "size_bytes": 4, "files": 2, "anchored": true}],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1);
+    assert_eq!(v[0]["author"], "Qwen");
+    assert_eq!(v[0]["anchored"], true);
+}
+
+#[tokio::test]
+async fn stale_duplicate_report_is_200_not_cancel() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // Submit one task first so the claim has something to hand out
+    let payload = serde_json::json!({
+        "ip": "10.0.0.5",
+        "user": "root",
+        "pass": "secret",
+        "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct", "verify": true}],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Claim it and apply one report so the task is running
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = v["id"].as_i64().unwrap();
+
+    let rep = serde_json::json!({
+        "generation": v["generation"],
+        "seq": 1,
+        "state": "transfer",
+        "progress": 0.5,
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req(
+            "POST",
+            &format!("/api/agent/tasks/{id}/report"),
+            Some("t0"),
+            Some(rep.to_string()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // The retried same-seq report is a dedup: 200, not a cancel 409
+    let resp = app
+        .oneshot(agent_req(
+            "POST",
+            &format!("/api/agent/tasks/{id}/report"),
+            Some("t0"),
+            Some(rep.to_string()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "a duplicate report must ack 200, not read as cancelled"
+    );
+}
