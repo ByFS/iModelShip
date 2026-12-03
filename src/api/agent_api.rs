@@ -46,6 +46,7 @@ pub async fn claim(State(st): State<AppState>, headers: HeaderMap) -> Response {
         "source_pass": cfg.source_pass,
         "model_root": cfg.model_root,
         "target_root": cfg.target_root,
+        "agent": task.requested_agent,
     }))
     .into_response()
 }
