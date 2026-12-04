@@ -79,6 +79,22 @@ agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临
 
 生成脚本的真实执行语义在 `tests/key_inject.rs` 里被 bash/dash/sh 逐字节断言, 而非只做子串断言
 
+## 6.5 任务级落盘目录 (target_root)
+
+落盘根目录的取值链: 任务提交时 "存放目录" 填了 (claim 随任务下发 `target_root`) > 调度器本机 `IMS_TARGET_ROOT` 默认值 (`/data/models`)
+
+- 控制器只做透传: `tasks.target_root` 列存字符串, 校验绝对路径 (相对 422), claim 原样下发; 它不进任何持久配置, 也不影响其他任务
+- agent 侧 `ExecContext` 构造时按上述链取值, 任务级 `Some` 覆盖本地默认, rsync 与 icheck 的目标路径全部从它派生
+- 覆盖链三处断言: api 层 (落库与 claim 响应), worker 层 (钉了覆盖/留空回退), e2e fixture 全迁移
+
+### SSH 通道诊断 (生产事故的教训)
+
+"手动 ssh 正常但任务报 `ssh channel: no exit status`" 类问题的定位手段:
+
+- `ims-agent --probe-ssh HOST USER`: 用生产 russh 路径分步体检 (连接/认证/通道/退出码/输出), 与手动 OpenSSH 形成对照实验, 隔离 "目标机问题" 与 "agent 代码问题"
+- `Ssh::exec` 的 no-exit-status 错误携带通道遗言: 终结消息类型 (Eof/Close) / 是否见过 ExitStatus / 已到货 stdout/stderr 字节数 / 命令原文; 该串进任务日志, 排障不再靠猜
+- 设计边界: 探针复现 = agent 侧代码问题; 探针全绿但任务仍失败 = 故障在探针未覆盖的执行环节 (临时钥注入/rsync), 继续用任务日志的遗言定位
+
 ## 7. 存储 (SQLite)
 
 - `agents`: 注册 agent (agent_id, registered_at, last_seen), 任意接触点自动 upsert
