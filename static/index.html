@@ -713,6 +713,9 @@
               <div id="preview"></div>
             </div>
           </div>
+          <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+            <button class="btn-primary" id="toStep2" onclick="toStep2()" disabled>下一步: 确定模型</button>
+          </div>
         </div>
 
         <div id="dstep-2" hidden>
@@ -750,6 +753,10 @@
               <div class="hint-block" id="keyless-hint" style="display:none;">开启后无需输入账号密码, 若免密登录失败将提示该机器不支持免密登录</div>
             </div>
           </div>
+          <div style="display:flex;justify-content:space-between;margin-top:16px;">
+            <button class="btn" id="backStep1" onclick="backStep1()">上一步</button>
+            <button class="btn-primary" id="toStep3" onclick="toStep3()" disabled>下一步: 填目标机</button>
+          </div>
         </div>
 
         <div id="dstep-3" hidden>
@@ -772,6 +779,10 @@
                 <div id="step3-total"></div>
               </div>
             </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin-top:16px;">
+            <button class="btn" id="backStep2" onclick="backStep2()">上一步</button>
+            <button class="btn-primary" id="launchBtn" onclick="launch()">发起分发</button>
           </div>
         </div>
       </section>
@@ -1053,6 +1064,8 @@
   function renderStep1Count(){
     var n = Object.keys(selected).length;
     $('step1-count').textContent = n ? ('已选 '+n+' 个模型') : '尚未选择模型';
+    // step1 的下一步按钮: 与 setDispatchStep(2) 的守卫同判 (已选模型数 > 0)
+    var b = $('toStep2'); if(b) b.disabled = n === 0;
   }
   function renderStep2List(){
     var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
@@ -1503,6 +1516,7 @@
     renderStep2List(); renderStep3();
   };
   window.setTaskFilter = setTaskFilter;
+  window.toStep3 = function(){ setDispatchStep(3); };
   window.openDetail = openDetail;
   window.toStep2 = function(){ setDispatchStep(2); };
   window.generateToken = generateToken;
