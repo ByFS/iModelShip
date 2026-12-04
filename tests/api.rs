@@ -814,3 +814,173 @@ async fn token_create_list_revoke_flow() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+// ---- Revoked credential drops the agent from the registry (zombie rows) ----
+
+/// Revoking a credential removes the agent from /api/agents and its
+/// catalog from /api/models — immediately, even after a cache hit
+#[tokio::test]
+async fn revoked_credential_drops_agent_from_registry_and_catalog() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // Mint credentials: net-a (the one to revoke) plus net-b so the
+    // registry stays non-empty afterwards — an empty registry would flip
+    // the dispatcher back to legacy global-token mode and list everyone
+    let token = "ims_zombie";
+    let hash = sha256_hex(token);
+    let row_id = {
+        let mut db = st.db.lock().unwrap();
+        db.insert_agent_token("net-a", &hash, 1700000000).expect("insert net-a");
+        db.insert_agent_token("net-b", &sha256_hex("ims_other"), 1700000000).expect("insert net-b");
+        // net-a's row id: first insert before net-b's; recover by hash lookup
+        let row = db.find_active_token(&hash).expect("row for net-a");
+        row.row_id
+    };
+
+    // The agent claims once (auth cache fills) and reports a catalog
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let cat = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "ZombieModel", "size_bytes": 1, "files": 1, "anchored": true}],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/catalog")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(cat.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Sanity: registry lists net-a before the revoke
+    let v = agents_json(&st).await;
+    assert!(v.iter().any(|a| a["agent"] == "net-a"), "listed before revoke");
+
+    // Revoke via the admin endpoint (also evicts the auth cache entry)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/agent-tokens/{row_id}/revoke"))
+                .header("cookie", admin_cookie(&st).await)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // The agent is gone from the registry even though it claimed seconds ago
+    let v = agents_json(&st).await;
+    assert!(
+        v.iter().all(|a| a["agent"] != "net-a"),
+        "revoked agent must leave the registry: {v:?}"
+    );
+
+    // And its catalog left the merged models view
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let models: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        models.as_array().unwrap().iter().all(|m| m["name"] != "ZombieModel"),
+        "revoked agent's catalog must leave /api/models: {models}"
+    );
+}
+
+/// Compat mode: with an empty credential registry (global token auth),
+/// agents stay listed — the filter must not blank legacy deployments
+#[tokio::test]
+async fn legacy_agents_stay_listed_with_empty_token_registry() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // No agent_tokens rows; the legacy global token (t0 from agent_state) auths
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", "Bearer t0")
+                .header("x-ims-agent-id", "legacy-a")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let v = agents_json(&st).await;
+    assert!(
+        v.iter().any(|a| a["agent"] == "legacy-a"),
+        "empty registry = legacy mode, agents must stay listed: {v:?}"
+    );
+}
+
+/// Helpers for the registry tests
+async fn agents_json(st: &AppState) -> Vec<serde_json::Value> {
+    let app = app::router(st.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agents")
+                .header("cookie", admin_cookie(st).await)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+async fn admin_cookie(st: &AppState) -> String {
+    let app = app::router(st.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"admin","pass":"admin"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    resp.headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie")
+}
