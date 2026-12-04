@@ -163,6 +163,7 @@ pub async fn list_agent_tokens(State(st): State<AppState>, jar: PrivateCookieJar
                 "agent_id": r.agent_id,
                 "created_at": r.created_at,
                 "revoked_at": r.revoked_at,
+                "last_ip": r.last_ip,
             })
         })
         .collect();
