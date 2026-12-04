@@ -46,6 +46,7 @@ fn report(generation: i64, seq: i64) -> Report {
         progress: Some(0.5),
         speed: Some(1024),
         transferred: Some(4096),
+        phase: None,
         logs: vec![],
     }
 }
@@ -342,4 +343,84 @@ fn runner_submit_routes_task_to_requested_agent() {
     let open = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.6", user: "root", pass: Some("pw".into()), keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
     let (task, _) = runner.claim("net-b").expect("open task claimable by any agent");
     assert_eq!(task.id, open);
+}
+
+/// A terminal Fail report carrying a phase persists it to the row —
+/// the board badge reads fail_phase; a requeued attempt clears it so the
+/// next verdict starts clean.
+#[test]
+fn fail_phase_persists_on_terminal_fail_and_clears_on_requeue() {
+    use ims::store::db::Outcome;
+
+    // claim_task picks the OLDEST claimable row, so each scenario uses
+    // its own database to avoid cross-claims
+    fn fresh_claimed() -> (Arc<Mutex<Sqlite>>, broadcast::Sender<Event>, i64, i64) {
+        let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
+        let (tx, _rx) = broadcast::channel(256);
+        let (id, generation) = {
+            let mut g = db.lock().unwrap();
+            let id = g.insert_task("10.0.0.5", "root", None, None).unwrap();
+            let (_tid, generation) = g.claim_task("agent-a", 60, 3).unwrap();
+            (id, generation)
+        };
+        (db, tx, id, generation)
+    }
+
+    // Non-terminal Fail with a phase: requeue clears the phase
+    let (db, tx, id, generation) = fresh_claimed();
+    let mut rep = report(generation, 1);
+    rep.result = Some(Outcome::Fail);
+    rep.state = Some(State::Connect);
+    rep.phase = Some("connect".into());
+    assert_eq!(apply_report(&db, &tx, id, rep, 60, 3), Ack::Applied);
+    {
+        let g = db.lock().unwrap();
+        let task = g.get_task(id).unwrap();
+        assert_eq!(task.state, State::Queued, "requeued for the next attempt");
+        assert_eq!(task.fail_phase, None, "requeue clears the phase");
+    }
+
+    // Terminal Fail with a phase: it stays on the row for the badge
+    let (db, tx, id, generation) = fresh_claimed();
+    let mut rep = report(generation, 1);
+    rep.state = Some(State::Done);
+    rep.result = Some(Outcome::Fail);
+    rep.phase = Some("verify".into());
+    assert_eq!(apply_report(&db, &tx, id, rep, 60, 3), Ack::Applied);
+    {
+        let g = db.lock().unwrap();
+        let task = g.get_task(id).unwrap();
+        assert_eq!(task.state, State::Done);
+        assert_eq!(
+            task.fail_phase.as_deref(),
+            Some("verify"),
+            "terminal Fail keeps its phase for the badge"
+        );
+    }
+
+    // Exhausted retries keep the last phase: retry_limit=1 so the very
+    // first non-terminal Fail pins Done(Fail)
+    let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
+    let (tx, _rx) = broadcast::channel(256);
+    let (id, generation) = {
+        let mut g = db.lock().unwrap();
+        let id = g.insert_task("10.0.0.5", "root", None, None).unwrap();
+        let (_tid, generation) = g.claim_task("agent-a", 60, 1).unwrap();
+        (id, generation)
+    };
+    let mut rep = report(generation, 1);
+    rep.result = Some(Outcome::Fail);
+    rep.state = Some(State::Transfer);
+    rep.phase = Some("transfer".into());
+    assert_eq!(apply_report(&db, &tx, id, rep, 60, 1), Ack::Applied);
+    {
+        let g = db.lock().unwrap();
+        let task = g.get_task(id).unwrap();
+        assert_eq!(task.state, State::Done, "attempt limit 1 -> terminal on first fail");
+        assert_eq!(
+            task.fail_phase.as_deref(),
+            Some("transfer"),
+            "exhausted retries keep the phase they died in"
+        );
+    }
 }

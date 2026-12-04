@@ -181,6 +181,7 @@ async fn client_reports_and_pushes_catalog() {
         progress: Some(0.5),
         speed: Some(10_000_000),
         transferred: Some(5_000_000),
+        phase: None,
         logs: vec![],
     };
     client.report(7, &rep).await.unwrap();
@@ -220,6 +221,7 @@ async fn client_maps_409_to_conflict() {
         progress: None,
         speed: None,
         transferred: None,
+        phase: None,
         logs: vec![],
     };
     let res = client.report(7, &rep).await;
@@ -267,6 +269,7 @@ async fn client_maps_401_report_to_unauthorized() {
         progress: None,
         speed: None,
         transferred: None,
+        phase: None,
         logs: vec![],
     };
     let err = client.report(7, &rep).await.unwrap_err();
@@ -295,6 +298,7 @@ async fn client_maps_409_report_to_conflict_variant() {
         progress: None,
         speed: None,
         transferred: None,
+        phase: None,
         logs: vec![],
     };
     let err = client.report(7, &rep).await.unwrap_err();

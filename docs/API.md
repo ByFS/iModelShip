@@ -127,13 +127,14 @@ report 报文 (每次尝试内 `seq` 从 1 单调递增):
   "progress": 0.5,
   "speed": 1024,
   "transferred": 4096,
+  "phase": null,
   "logs": ["rsync Qwen/Qwen3-VL-2B-Instruct"]
 }
 ```
 
 - `state`/`result` 缺省时沿用存量值; 终态 report 置 `done` 并清租约
 - 旧 generation 或重复 seq → 200 (去重 ack), agent 继续执行; 只有 409 代表取消
-
+- `phase` 只随 Fail 出现 (`connect`/`transfer`/`verify`): 标任务死在哪个阶段, 落库为 `tasks.fail_phase`, 列表与详情行以 `fail_phase` 暴露, 看板徽章按它显示"连接失败/传输失败/校验失败"; 无 phase 的旧失败任务回退显示"校验失败"
 catalog 报文:
 
 ```json
