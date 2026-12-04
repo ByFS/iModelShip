@@ -88,7 +88,9 @@ async fn root_serves_index_with_title() {
     // 表单校验接线: ip/user/pass oninput + keyless onchange 都要触发 validate
     let validate_bindings = html.matches("validate").count();
     assert!(validate_bindings >= 8, "target form revalidates on every input");
-    assert!(html.contains("id=\"target-root\""), "target directory input present on the form");
+    assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
+    assert!(html.contains("last_error"), "board rows surface the last error line");
+    assert!(html.contains("err-summ"), "error summary style present");
 }
 
 #[tokio::test]
