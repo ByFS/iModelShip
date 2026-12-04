@@ -13,7 +13,7 @@ use ims::store::db::Sqlite;
 fn test_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     db.lock().unwrap().seed_admin().unwrap();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     AppState::new(db, runner, Config::default())
 }
 

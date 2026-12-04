@@ -168,13 +168,24 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
     if let Err(e) = ssh.install_key(&key.authorized_keys_line).await {
         eprintln!("      install_key FAILED: {e}");
         eprintln!("probe reproduced the failure inside the key-injection channel");
+        // The failure may be post-injection (e.g. the channel died after
+        // the remote script ran) — best-effort remove so the target is
+        // left clean, and warn either way
+        if ssh.remove_key(&key.marker).await.is_ok() {
+            eprintln!("      cleanup: probe line removed, target left clean");
+        } else {
+            eprintln!(
+                "      the probe line may remain in authorized_keys — remove it manually (marker: {})",
+                key.marker
+            );
+        }
         return Ok(Some(1));
     }
     println!("      injected in {:?}", t2.elapsed());
 
     println!("[full] remove_key: cleaning the probe line back out...");
     let t3 = std::time::Instant::now();
-    match ssh.remove_key("ims-task-0").await {
+    match ssh.remove_key(&key.marker).await {
         Ok(()) => {
             println!("      removed in {:?} (target left clean)", t3.elapsed());
             println!("probe --full OK — connect, exec AND key injection all work against this target");
@@ -182,7 +193,10 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
         }
         Err(e) => {
             eprintln!("      remove_key FAILED: {e}");
-            eprintln!("the probe line may remain in authorized_keys — remove it manually (marker: ims-task-0)");
+            eprintln!(
+                "the probe line may remain in authorized_keys — remove it manually (marker: {})",
+                key.marker
+            );
             Ok(Some(1))
         }
     }
@@ -224,16 +238,16 @@ mod tests {
             .expect("spec");
         assert!(spec.full, "--full requests the injection sequence");
         // And it combines with the other flags in any order
-        std::env::set_var("IMS_TEST_PROBE_PW", "pw");
+        std::env::set_var("IMS_TEST_PROBE_PW_FULL", "pw");
         let spec = parse_args(&argv(&[
-            "--probe-ssh", "h", "u", "--full", "--pass", "IMS_TEST_PROBE_PW", "--cmd", "id",
+            "--probe-ssh", "h", "u", "--full", "--pass", "IMS_TEST_PROBE_PW_FULL", "--cmd", "id",
         ]))
         .unwrap()
         .expect("spec");
         assert!(spec.full);
         assert_eq!(spec.cmd, "id");
         assert_eq!(spec.pass.as_deref(), Some("pw"));
-        std::env::remove_var("IMS_TEST_PROBE_PW");
+        std::env::remove_var("IMS_TEST_PROBE_PW_FULL");
     }
 
     #[test]
