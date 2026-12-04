@@ -70,7 +70,7 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("id=\"tokenList\""), "credential list present in settings");
     assert!(html.contains("id=\"genTokenBtn\""), "credential generate button present");
     assert!(html.contains("function copyText("), "one-click copy helper present");
-    assert!(html.contains("id=\"genTokenModelRoot\""), "model root input present on credential form");
+    assert!(!html.contains("genTokenModelRoot"), "model root input stays out of the credential form: agent-side concern");
 }
 
 #[tokio::test]
