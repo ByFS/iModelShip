@@ -85,6 +85,8 @@ SSE 流 `GET /api/events`, 事件名与载荷:
 
 claim 只会返回「未指定 agent」或「requested_agent 与请求头 `x-ims-agent-id` 相同」的任务; 每次成功 claim 同时刷新该 agent 的 `last_seen`
 
+claim 响应只携带控制器独知的信息 (任务, 目标机凭据, 路由): 模型仓库目录, 目标机落盘根目录与 keyless 私钥都是调度器本机自己的环境 (`IMS_MODEL_ROOT` / `IMS_TARGET_ROOT` / `IMS_IDENTITY`), 控制器不再下发任何仓库侧或身份配置
+
 claim 响应 (任务时):
 
 ```json
@@ -95,12 +97,6 @@ claim 响应 (任务时):
   "user": "root",
   "pass": "secret",
   "keyless": false,
-  "identity": null,
-  "source_host": "127.0.0.1",
-  "source_user": "root",
-  "source_pass": null,
-  "model_root": "/mnt/models",
-  "target_root": "/data/models",
   "agent": "net-a",
   "models": [{
     "author": "Qwen", "name": "Qwen3-VL-2B-Instruct",

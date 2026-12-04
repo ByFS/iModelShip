@@ -249,12 +249,6 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
                             user: task.user,
                             pass,
                             keyless,
-                            identity: None,
-                            source_host: st.cfg.source_host,
-                            source_user: st.cfg.source_user,
-                            source_pass: st.cfg.source_pass.clone(),
-                            model_root: st.cfg.model_root,
-                            target_root: st.cfg.target_root,
                         };
                         axum::Json(claimed).into_response()
                     }

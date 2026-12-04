@@ -28,7 +28,11 @@ pub async fn claim(
     };
     let (pass, keyless) = st.runner.creds_for(task.id).unwrap_or((None, false));
 
-    let cfg = &st.cfg;
+    // The claim carries only what the dispatcher alone knows: the task,
+    // its target credentials and the requested agent. The model repo
+    // root, target root and keyless identity live in the agent's own
+    // environment — the dispatcher holds no repository-side credentials
+    // and never ships them again.
     Json(json!({
         "id": task.id,
         "generation": task.generation,
@@ -44,12 +48,6 @@ pub async fn claim(
         "user": task.user,
         "pass": pass,
         "keyless": keyless,
-        "identity": cfg.identity,
-        "source_host": cfg.source_host,
-        "source_user": cfg.source_user,
-        "source_pass": cfg.source_pass,
-        "model_root": cfg.model_root,
-        "target_root": cfg.target_root,
         "agent": task.requested_agent,
     }))
     .into_response()

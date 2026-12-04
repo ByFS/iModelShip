@@ -83,7 +83,7 @@ agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临
 - `tasks`: 任务主表, 含路由列 `requested_agent`, 含 lease/claim 扩展列 (`agent_id` `assigned_at` `lease_expires_at` `attempts` `generation` `report_seq`), 迁移逐列 ALTER, 重复列报错 (SQLITE_ERROR code 1) 视为已迁移
 - `task_models` / `task_logs`: 模型清单与有序日志
 - `users`: 账号与角色, 密码 Argon2id 哈希
-- `source_credentials`: 表保留(历史数据不删), 但 API 已移除 — 调度器在本机模型仓库目录枚举 catalog 并上报, 仓库凭据不需要; 目标机密码不落盘, 只在控制器内存注册表里随任务生命周期存活, 控制器重启后孤儿任务拒绝被领取 (C14)
+- `source_credentials`: 表保留(历史数据不删), 但 API 已移除 — 数据腿完全本地化: 模型仓库目录永远在调度器本机, claim 只携带任务与目标机凭据, 仓库目录/落盘根目录/keyless 私钥全部是调度器自己的环境 (`IMS_MODEL_ROOT` / `IMS_TARGET_ROOT` / `IMS_IDENTITY`), 控制器不再持有任何仓库侧或身份凭据; 目标机密码不落盘, 只在控制器内存注册表里随任务生命周期存活, 控制器重启后孤儿任务拒绝被领取 (C14)
 
 ## 8. 已知边界与取舍
 

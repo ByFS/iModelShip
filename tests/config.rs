@@ -11,32 +11,17 @@ fn defaults_are_sane() {
     let cfg = Config::default();
     assert_eq!(cfg.port, 8080);
     assert_eq!(cfg.max_running, 2);
-    assert_eq!(cfg.model_root, "/mnt/models");
-    assert_eq!(cfg.source_host, "127.0.0.1");
-    assert_eq!(cfg.source_user, "root");
+    assert_eq!(cfg.target_root, "/data/models");
 }
 
 #[test]
 fn env_overrides_defaults() {
     let _guard = ENV_LOCK.lock().unwrap();
-    std::env::set_var("IMS_MODEL_ROOT", "/env/models");
-    std::env::set_var("IMS_SOURCE_HOST", "source.internal");
-    std::env::set_var("IMS_SOURCE_USER", "svc");
+    std::env::set_var("IMS_TARGET_ROOT", "/env/models");
     let cfg = Config::from_env_or_args(9090);
     assert_eq!(cfg.port, 9090);
-    assert_eq!(cfg.model_root, "/env/models");
-    assert_eq!(cfg.source_host, "source.internal");
-    assert_eq!(cfg.source_user, "svc");
-}
-
-#[test]
-fn source_user_and_model_root_env_are_read() {
-    let _guard = ENV_LOCK.lock().unwrap();
-    std::env::set_var("IMS_SOURCE_USER", "backup-svc");
-    std::env::set_var("IMS_MODEL_ROOT", "/srv/nfs/models");
-    let cfg = Config::from_env_or_args(8080);
-    assert_eq!(cfg.source_user, "backup-svc");
-    assert_eq!(cfg.model_root, "/srv/nfs/models");
+    assert_eq!(cfg.target_root, "/env/models");
+    std::env::remove_var("IMS_TARGET_ROOT");
 }
 
 #[test]
