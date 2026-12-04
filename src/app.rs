@@ -34,6 +34,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/agents", get(agents::list_agents))
         .route("/api/agent-tokens", get(agents::list_agent_tokens).post(agents::create_agent_token))
         .route("/api/agent-tokens/{id}/revoke", post(agents::revoke_agent_token))
+        .route("/api/agent-tokens/{id}", delete(agents::delete_agent_token))
         .route("/api/status", get(status::status))
         .route("/api/tasks", get(tasks::list_tasks).post(tasks::create_task))
         .route("/api/tasks/{id}", get(tasks::get_task))

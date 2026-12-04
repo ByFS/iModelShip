@@ -142,6 +142,8 @@ pub struct AgentRow {
     pub agent_id: String,
     pub registered_at: i64,
     pub last_seen: i64,
+    /// Socket address the agent last connected from, when known
+    pub last_ip: Option<String>,
 }
 
 
@@ -210,7 +212,8 @@ impl Sqlite {
             CREATE TABLE IF NOT EXISTS agents (
                 agent_id TEXT PRIMARY KEY,
                 registered_at INTEGER NOT NULL,
-                last_seen INTEGER NOT NULL
+                last_seen INTEGER NOT NULL,
+                last_ip TEXT
             );
             CREATE TABLE IF NOT EXISTS agent_tokens (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -233,7 +236,10 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN requested_agent TEXT",
         ];
-        for stmt in lease_columns {
+        let agent_columns = [
+            "ALTER TABLE agents ADD COLUMN last_ip TEXT",
+        ];
+        for stmt in lease_columns.iter().chain(agent_columns.iter()) {
             // A duplicate column means the migration already ran; safe to skip.
             // SQLite reports it as SQLITE_ERROR (extended code 1).
             if let Err(rusqlite::Error::SqliteFailure(e, _)) = self.conn.execute(stmt, []) {
@@ -604,12 +610,12 @@ impl Sqlite {
 
     /// Auto-register an agent on first contact and refresh its last_seen
     /// on every later touch. registered_at is set only on INSERT.
-    pub fn touch_agent(&mut self, agent_id: &str, ts: i64) -> rusqlite::Result<()> {
+    pub fn touch_agent(&mut self, agent_id: &str, ts: i64, last_ip: Option<&str>) -> rusqlite::Result<()> {
         self.conn.execute(
-            "INSERT INTO agents (agent_id, registered_at, last_seen)
-             VALUES (?1, ?2, ?2)
-             ON CONFLICT(agent_id) DO UPDATE SET last_seen = ?2",
-            params![agent_id, ts],
+            "INSERT INTO agents (agent_id, registered_at, last_seen, last_ip)
+             VALUES (?1, ?2, ?2, ?3)
+             ON CONFLICT(agent_id) DO UPDATE SET last_seen = ?2, last_ip = ?3",
+            params![agent_id, ts, last_ip],
         )?;
         Ok(())
     }
@@ -621,7 +627,7 @@ impl Sqlite {
     /// from the registry instead of leaving a zombie online row.
     pub fn list_agents(&self) -> Vec<AgentRow> {
         let Ok(mut stmt) = self.conn.prepare(
-            "SELECT a.agent_id, a.registered_at, a.last_seen
+            "SELECT a.agent_id, a.registered_at, a.last_seen, a.last_ip
              FROM agents a
              WHERE EXISTS (
                  SELECT 1 FROM agent_tokens t
@@ -637,6 +643,7 @@ impl Sqlite {
                 agent_id: r.get(0)?,
                 registered_at: r.get(1)?,
                 last_seen: r.get(2)?,
+                last_ip: r.get(3)?,
             })
         }) else {
             return Vec::new();
@@ -705,6 +712,16 @@ impl Sqlite {
             return Vec::new();
         };
         rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Physically delete a credential row. Callers enforce that only
+    /// already-revoked rows may be deleted (an active credential must be
+    /// revoked first), so this just removes the audit record.
+    pub fn delete_agent_token(&mut self, row_id: i64) -> rusqlite::Result<bool> {
+        let n = self
+            .conn
+            .execute("DELETE FROM agent_tokens WHERE id = ?1", params![row_id])?;
+        Ok(n > 0)
     }
 
     /// How many active credentials exist — zero gates the legacy

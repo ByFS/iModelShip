@@ -12,6 +12,18 @@ use ims::state::AppState;
 use ims::store::db::Sqlite;
 use ims::queue::runner::Runner;
 
+/// Router with a mock ConnectInfo layer (tests drive oneshot, no socket)
+fn app(st: AppState) -> axum::Router {
+    use axum::extract::Request;
+    use axum::middleware::Next;
+    let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
+    ims::app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(addr));
+        next.run(req).await
+    }))
+}
+
 fn state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     let runner = Runner::new(db.clone(), 2, Config::default());
@@ -66,7 +78,7 @@ fn model(author: &str, name: &str, size: u64) -> serde_json::Value {
 #[tokio::test]
 async fn two_agents_catalogs_merge_in_models_view() {
     let st = state();
-    let app = ims::app::router(st.clone());
+    let app = app(st.clone());
 
     // net-a: its own model + a shared model (older size)
     push_catalog(
@@ -110,7 +122,7 @@ async fn two_agents_catalogs_merge_in_models_view() {
 #[tokio::test]
 async fn single_agent_catalog_keeps_previous_behavior() {
     let st = state();
-    let app = ims::app::router(st.clone());
+    let app = app(st.clone());
 
     push_catalog(
         &app,
@@ -130,7 +142,7 @@ async fn single_agent_catalog_keeps_previous_behavior() {
 #[tokio::test]
 async fn agents_without_catalog_are_silent_in_models_view() {
     let st = state();
-    let app = ims::app::router(st.clone());
+    let app = app(st.clone());
 
     // net-a reports; net-b only ever claimed (registered, no catalog yet)
     push_catalog(
