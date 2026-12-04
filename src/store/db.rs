@@ -160,6 +160,18 @@ pub struct AgentTokenRow {
     pub last_ip: Option<String>,
 }
 
+/// One model-history entry: the task identity plus its two dates.
+/// Size is not exposed (the detail view shows tasks, not file stats).
+#[derive(Debug, Clone)]
+pub struct ModelHistoryEntry {
+    pub id: i64,
+    pub ip: String,
+    pub state: State,
+    pub result: Option<Outcome>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+}
+
 impl Sqlite {
     /// Open (creating if needed) the database and ensure the schema exists.
     pub fn open(path: &str) -> rusqlite::Result<Self> {
@@ -497,6 +509,37 @@ impl Sqlite {
         }) {
             Ok(r) => r,
             Err(_) => return Vec::new(),
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Every task that ever included this exact model (author/name
+    /// case-sensitive match against `task_models`), newest first. The
+    /// join is on the business record only — trace tables are never
+    /// consulted.
+    pub fn model_history(&self, author: &str, name: &str) -> Vec<ModelHistoryEntry> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT t.id, t.ip, t.state, t.result, t.created_at, t.finished_at
+             FROM tasks t
+             JOIN task_models m ON m.task_id = t.id
+             WHERE m.author = ?1 AND m.name = ?2
+             ORDER BY t.created_at DESC, t.id DESC",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map(params![author, name], |row| {
+            let state: String = row.get(2)?;
+            let result: Option<String> = row.get(3)?;
+            Ok(ModelHistoryEntry {
+                id: row.get(0)?,
+                ip: row.get(1)?,
+                state: State::parse(&state).unwrap_or(State::Queued),
+                result: result.and_then(|r| Outcome::parse(&r)),
+                created_at: row.get(4)?,
+                finished_at: row.get(5)?,
+            })
+        }) else {
+            return Vec::new();
         };
         rows.filter_map(|r| r.ok()).collect()
     }

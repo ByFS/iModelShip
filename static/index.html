@@ -878,6 +878,7 @@
   var view = 'dashboard';
   var detailId = null;
   var dispatchStep = 1;
+  var modelFocus = null;   // 详情焦点: {author, name}, 点击行设置, 独立于勾选
   var authorFilter = '全部';
   var searchVal = '';
   var taskFilter = 'all';
@@ -990,8 +991,10 @@
       html += '<div class="sec-head"><span class="auth">'+esc(author)+'</span><span class="cnt">'+g.length+'</span></div>';
       g.forEach(function(m){
         var k = mkey(m), isSel = !!selected[k];
-        html += '<div class="model-row'+(isSel?' sel':'')+'">'
-          + '<input type="checkbox" '+(isSel?'checked':'')+' onchange="toggleModel(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        // 点击行 = 查看详情 (焦点态独立于勾选); 勾选框 stopPropagation 保持独立
+        var isFocus = modelFocus && modelFocus.author === m.author && modelFocus.name === m.name;
+        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+          + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<div class="mbody"><div class="model-name">'+esc(m.name)+'</div>'
           + '<div class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' files</span>'
           + '<span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div></div></div>';
@@ -999,16 +1002,43 @@
     });
     $('tree').innerHTML = html || '<div class="empty">没有匹配的模型</div>';
   }
+  // 详情焦点驱动渲染: modelFocus 指向哪行就显示哪个模型, 与勾选无关
   function renderPreview(){
     var el = $('preview');
-    var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
-    if(!sel.length){ el.innerHTML = '<div class="empty">点击左侧模型查看详情</div>'; return; }
-    el.innerHTML = sel.map(function(m){
-      return '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'</div>'
-        + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div>'
-        + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
-        + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>';
-    }).join('');
+    if(!modelFocus){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
+    var m = models.find(function(x){ return x.author===modelFocus.author && x.name===modelFocus.name; });
+    if(!m){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
+    el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'</div>'
+      + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div>'
+      + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
+      + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>'
+      + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">加载分发记录…</div>';
+    loadModelHistory(m.author, m.name);
+  }
+  // 历史分发记录: 该模型出现在哪些任务里, 倒序
+  function loadModelHistory(author, name){
+    var host = $('modelHistory');
+    if(!host){ return; }
+    api('/api/models/'+encodeURIComponent(author)+'/'+encodeURIComponent(name)+'/history').then(function(rows){
+      if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
+      if(!(rows || []).length){ host.textContent = '暂无分发记录'; return; }
+      host.textContent = '';
+      host.style.background = 'none';
+      host.style.border = 'none';
+      host.style.padding = '0';
+      var list = document.createElement('div');
+      (rows || []).forEach(function(t){
+        var row = document.createElement('div');
+        row.className = 'kv';
+        row.style.marginBottom = '6px';
+        row.innerHTML = '<span class="k">#'+String(t.id).padStart(3,'0')+' → '+esc(t.ip||'-')+'</span><span class="val">'+stateBadge(t)+'</span>';
+        list.appendChild(row);
+      });
+      host.appendChild(list);
+    }).catch(function(){
+      if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
+      host.textContent = '暂无分发记录';
+    });
   }
   function renderStep1Count(){
     var n = Object.keys(selected).length;
@@ -1452,6 +1482,10 @@
     var k = author+'/'+name;
     if(selected[k]){ delete selected[k]; delete verifyMap[k]; } else selected[k] = true;
     renderDispatch();
+  };
+  window.showModelDetail = function(author, name){
+    modelFocus = { author: author, name: name };
+    if(dispatchStep === 1){ renderTree(); renderPreview(); }
   };
   window.toggleVerify = function(author, name){
     var k = author+'/'+name;

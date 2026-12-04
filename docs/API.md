@@ -23,6 +23,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | DELETE | `/api/users/{id}` | 删用户 | admin |
 | POST | `/api/users/{id}/role` | 改角色 | admin |
 | GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图) | session |
+| GET | `/api/models/{author}/{name}/history` | 该模型的全部历史任务, 按 `created_at` 倒序; 空结果返回 `[]` | session |
 | GET | `/api/status` | 队列状态 | session |
 | GET | `/api/tasks` | 任务列表 | session |
 | POST | `/api/tasks` | 创建任务, 见下 | session |
@@ -66,6 +67,13 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 - revoke 返回 204 并同时清掉认证缓存, 被吊销凭据的下一轮请求立即 401; 重复吊销或不存在的 id 返回 404
 - DELETE 物理删除凭据行, 只允许作用于已吊销的行 (有效凭据先 revoke, 否则 409), 删除后该 agent 的历史吊销记录从列表消失
 - `/api/agents` 每行新增 `last_ip`: agent 最近一次连接的 socket 地址 (取自 ConnectInfo, 无记录时为 null)
+
+`GET /api/models/{author}/{name}/history` 响应示例 (该模型出现过的全部任务, 按 `created_at` 倒序; 从未分发过的模型返回 `[]`):
+
+```json
+[{"id": 12, "ip": "192.0.2.161", "state": "done", "result": "pass",
+  "created_at": 1796272409, "finished_at": 1796272479}]
+```
 
 SSE 流 `GET /api/events`, 事件名与载荷:
 
