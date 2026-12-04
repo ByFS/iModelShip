@@ -3,6 +3,7 @@
 //! last catalog report says. Session-guarded (admin UI only).
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum_extra::extract::cookie::PrivateCookieJar;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -56,4 +57,138 @@ pub async fn list_agents(State(st): State<AppState>, jar: PrivateCookieJar) -> R
 
     let jar = jar.clone();
     commit(jar, Json(out))
+}
+
+// ---- Agent credential administration (session-guarded) ----
+
+use axum::extract::Path as IdPath;
+use serde::Deserialize;
+
+/// Request body for `POST /api/agent-tokens`
+#[derive(Debug, Deserialize)]
+pub struct CreateAgentToken {
+    /// The agent id this credential is bound to; identity comes from
+    /// this binding at auth time, never from a self-reported header
+    pub agent_id: String,
+}
+
+/// Generate one credential: `ims_` + 43 chars of base64url (32 random
+/// bytes, no padding). Returns (plaintext, sha256 hex) — the plaintext
+/// exists only in the caller's create response.
+pub fn generate_agent_token() -> (String, String) {
+    use rand::RngCore;
+    use sha2::{Digest, Sha256};
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let plaintext = format!("ims_{}", base64_url_nopad(&bytes));
+    let mut h = Sha256::new();
+    h.update(plaintext.as_bytes());
+    let hash = h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    (plaintext, hash)
+}
+
+/// Standard base64 without padding, url-safe alphabet
+fn base64_url_nopad(data: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
+}
+
+fn now_ts() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// `POST /api/agent-tokens` — mint a credential for one agent. The
+/// plaintext appears exactly once, in this response.
+pub async fn create_agent_token(
+    State(st): State<AppState>,
+    jar: PrivateCookieJar,
+    axum::Json(body): axum::Json<CreateAgentToken>,
+) -> Response {
+    let session = match session_from(&jar) {
+        Ok(s) => s,
+        Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
+    };
+    let _ = session;
+    let agent_id = body.agent_id.trim().to_string();
+    if agent_id.is_empty() {
+        return commit(jar, (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error": "agent_id must not be empty"}))));
+    }
+    let (plaintext, hash) = generate_agent_token();
+    let row_id = {
+        let mut db = st.db.lock().unwrap();
+        match db.insert_agent_token(&agent_id, &hash, now_ts()) {
+            Ok(id) => id,
+            Err(e) => {
+                return commit(jar, (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("store failure: {e}")}))))
+            }
+        }
+    };
+    commit(
+        jar,
+        (
+            StatusCode::CREATED,
+            Json(json!({
+                "row_id": row_id,
+                "agent_id": agent_id,
+                "token": plaintext,
+            })),
+        ),
+    )
+}
+
+/// `GET /api/agent-tokens` — every credential, no secrets included
+pub async fn list_agent_tokens(State(st): State<AppState>, jar: PrivateCookieJar) -> Response {
+    let session = match session_from(&jar) {
+        Ok(s) => s,
+        Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
+    };
+    let _ = session;
+    let rows = { st.db.lock().unwrap().list_agent_tokens() };
+    let out: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "row_id": r.row_id,
+                "agent_id": r.agent_id,
+                "created_at": r.created_at,
+                "revoked_at": r.revoked_at,
+            })
+        })
+        .collect();
+    commit(jar, Json(out))
+}
+
+/// `POST /api/agent-tokens/{id}/revoke` — kill a credential now; the
+/// auth cache entry is evicted in the same call so cached tokens die
+/// immediately. 404 when the id does not exist or is already revoked.
+pub async fn revoke_agent_token(
+    State(st): State<AppState>,
+    jar: PrivateCookieJar,
+    IdPath(row_id): IdPath<i64>,
+) -> Response {
+    let session = match session_from(&jar) {
+        Ok(s) => s,
+        Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
+    };
+    let _ = session;
+    let revoked = {
+        let mut db = st.db.lock().unwrap();
+        db.revoke_agent_token(row_id).unwrap_or(false)
+    };
+    if !revoked {
+        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such active credential"}))));
+    }
+    // Evict the auth cache entries pointing at this row (the key is the
+    // token hash; find it via the row we just revoked)
+    {
+        let db = st.db.lock().unwrap();
+        let rows = db.list_agent_tokens();
+        if let Some(row) = rows.iter().find(|r| r.row_id == row_id) {
+            st.token_cache.lock().unwrap().remove(&row.token_hash);
+        }
+    }
+    commit(jar, StatusCode::NO_CONTENT.into_response())
 }

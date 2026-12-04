@@ -667,3 +667,150 @@ async fn global_token_ignored_when_registry_nonempty() {
         "legacy global token stops working once real credentials exist"
     );
 }
+
+/// Full credential lifecycle over HTTP: create (plaintext shown once),
+/// authenticate with it, list without secrets, revoke, then 401
+#[tokio::test]
+async fn token_create_list_revoke_flow() {
+    let st = agent_state();
+    let app = app::router(st.clone());
+
+    // Log in as admin
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"admin","pass":"admin"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie = resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie");
+
+    // Create a credential for net-a
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"agent_id":"net-a"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED, "create returns 201");
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = created["token"].as_str().expect("plaintext token in response").to_string();
+    assert!(token.starts_with("ims_"), "token format: {token}");
+    assert_eq!(created["agent_id"], "net-a");
+    let row_id = created["row_id"].as_i64().expect("row id");
+
+    // The fresh token authenticates an agent request immediately
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // The list exposes no secrets: no token, no hash
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = list.as_array().expect("array");
+    assert_eq!(arr.len(), 1);
+    assert!(arr[0].get("token").is_none(), "no plaintext in list");
+    assert!(arr[0].get("token_hash").is_none(), "no hash in list");
+    assert_eq!(arr[0]["row_id"], row_id);
+    assert_eq!(arr[0]["agent_id"], "net-a");
+    assert!(arr[0]["revoked_at"].is_null());
+
+    // Revoke it
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/agent-tokens/{row_id}/revoke"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // The token is dead now
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "revoked token rejected");
+
+    // Revoking again is 404 (already revoked -> no row updated)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/agent-tokens/{row_id}/revoke"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Unauthenticated access to the token admin endpoints is 401
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent-tokens")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
