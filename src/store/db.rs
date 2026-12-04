@@ -614,12 +614,22 @@ impl Sqlite {
         Ok(())
     }
 
-    /// All registered agents ordered by agent_id
+    /// All registered agents ordered by agent_id, filtered to the agents
+    /// that can actually authenticate: an agent with at least one active
+    /// credential row, or — in legacy mode where no credential exists at
+    /// all — every agent. Revoking a machine's last credential drops it
+    /// from the registry instead of leaving a zombie online row.
     pub fn list_agents(&self) -> Vec<AgentRow> {
-        let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT agent_id, registered_at, last_seen FROM agents ORDER BY agent_id")
-        else {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT a.agent_id, a.registered_at, a.last_seen
+             FROM agents a
+             WHERE EXISTS (
+                 SELECT 1 FROM agent_tokens t
+                 WHERE t.agent_id = a.agent_id AND t.revoked_at IS NULL
+             )
+             OR NOT EXISTS (SELECT 1 FROM agent_tokens WHERE revoked_at IS NULL)
+             ORDER BY a.agent_id",
+        ) else {
             return Vec::new();
         };
         let Ok(rows) = stmt.query_map([], |r| {
