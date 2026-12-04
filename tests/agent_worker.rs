@@ -175,12 +175,6 @@ fn claimed() -> ims::agent::client::Claimed {
         user: "root".into(),
         pass: Some("secret".into()),
         keyless: false,
-        identity: None,
-        source_host: "src.internal".into(),
-        source_user: "svc".into(),
-        source_pass: Some("pw".into()),
-        model_root: "/nfs/models".into(),
-        target_root: "/data/models".into(),
     }
 }
 

@@ -4,18 +4,15 @@
 //! configure the service without editing a binary or a checked-in file.
 
 /// Runtime configuration for `ims serve`.
+///
+/// The controller never touches the model repository: it holds no
+/// repository-side or target identity credentials. Every path and key
+/// is the agent's own environment.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub port: u16,
-    pub model_root: String,
-    pub source_host: String,
-    pub source_user: String,
-    pub source_pass: Option<String>,
-    /// Optional SSH private key path used to authenticate from the source
-    /// node to the target machines (the data-plane leg). When set, rsync
-    /// uses `-e "ssh -i <identity>"` instead of the ephemeral target key.
-    pub identity: Option<String>,
-    /// Destination root on the target machine (default `/data/models`).
+    /// Destination root on the target machine (reported for display;
+    /// the agent's own `IMS_TARGET_ROOT` is what transfers use).
     pub target_root: String,
     pub max_running: usize,
     pub db_path: String,
@@ -39,11 +36,6 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             port: 8080,
-            model_root: "/mnt/models".to_string(),
-            source_host: "127.0.0.1".to_string(),
-            source_user: "root".to_string(),
-            source_pass: None,
-            identity: None,
             target_root: "/data/models".to_string(),
             max_running: 2,
             db_path: "/var/lib/ims/ims.db".to_string(),
@@ -55,25 +47,11 @@ impl Default for Config {
     }
 }
 
+
 impl Config {
     /// Build config from CLI args, then override with environment variables.
     pub fn from_env_or_args(port: u16) -> Config {
         let mut cfg = Config { port, ..Config::default() };
-        if let Ok(v) = std::env::var("IMS_MODEL_ROOT") {
-            cfg.model_root = v;
-        }
-        if let Ok(v) = std::env::var("IMS_SOURCE_HOST") {
-            cfg.source_host = v;
-        }
-        if let Ok(v) = std::env::var("IMS_SOURCE_USER") {
-            cfg.source_user = v;
-        }
-        if let Ok(v) = std::env::var("IMS_SOURCE_PASS") {
-            cfg.source_pass = Some(v);
-        }
-        if let Ok(v) = std::env::var("IMS_IDENTITY") {
-            cfg.identity = Some(v);
-        }
         if let Ok(v) = std::env::var("IMS_TARGET_ROOT") {
             cfg.target_root = v;
         }
@@ -124,13 +102,9 @@ mod tests {
     fn env_overrides_defaults() {
         // Env vars are process-global and tests run in parallel, so set unique
         // names is not possible; instead exercise the override directly.
-        std::env::set_var("IMS_MODEL_ROOT", "/env/models");
-        std::env::set_var("IMS_SOURCE_HOST", "source.internal");
-        std::env::set_var("IMS_SOURCE_USER", "svc");
+        std::env::set_var("IMS_TARGET_ROOT", "/env/models");
         let cfg = Config::from_env_or_args(9090);
         assert_eq!(cfg.port, 9090);
-        assert_eq!(cfg.model_root, "/env/models");
-        assert_eq!(cfg.source_host, "source.internal");
-        assert_eq!(cfg.source_user, "svc");
+        assert_eq!(cfg.target_root, "/env/models");
     }
 }

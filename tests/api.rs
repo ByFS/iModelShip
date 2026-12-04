@@ -257,8 +257,12 @@ async fn claim_returns_payload_with_generation() {
     assert_eq!(v["models"].as_array().unwrap().len(), 1);
     assert_eq!(v["models"][0]["author"], "Qwen");
     assert_eq!(v["models"][0]["verify"], false);
-    assert!(v.get("model_root").is_some(), "config travels with the claim");
-    assert!(v.get("target_root").is_some());
+    // The claim carries no repository or identity configuration: the
+    // model repo root, target root and keyless identity are the agent's
+    // own environment. The dispatcher holds no repository credentials.
+    for key in ["identity", "source_host", "source_user", "source_pass", "model_root", "target_root"] {
+        assert!(v.get(key).is_none(), "claim must not carry {key}");
+    }
 
     // Nothing left for a second agent
     let resp = app
