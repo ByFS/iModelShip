@@ -28,3 +28,6 @@ remote_payload.json
 *.db-shm
 *.db-wal
 /var/
+
+# Distribution binaries built for deployment (rebuilt via cargo, never shipped in git)
+/dist/
