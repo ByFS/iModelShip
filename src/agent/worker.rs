@@ -23,6 +23,21 @@ use crate::queue::dispatch::Report;
 use crate::state::ModelInfo;
 use crate::store::db::{Outcome, State};
 
+/// The optional payload of one report, as one value: `state`/`result`
+/// drive the task lifecycle, the counters drive progress display,
+/// `phase` labels a Fail with the stage it died in, and `logs` carry the
+/// human-readable detail. `Default` means "none of that in this report".
+#[derive(Default)]
+struct SendForm<'a> {
+    state: Option<State>,
+    result: Option<Outcome>,
+    progress: Option<f32>,
+    speed: Option<u64>,
+    transferred: Option<u64>,
+    phase: Option<&'a str>,
+    logs: Vec<String>,
+}
+
 /// One in-flight task's report bookkeeping: the seq cursor (per attempt,
 /// starting at 1) and the shared generation token from the claim.
 struct Reporter {
@@ -42,35 +57,30 @@ impl Reporter {
         }
     }
 
-    /// Send one report with the next seq. `Err` carries the dispatcher's
-    /// verdict: `Conflict` means the task is stale or cancelled and the
-    /// caller must stop and clean up; other errors surface as-is so the
-    /// claim loop can count unauthorized ones.
-    async fn send(
-        &self,
-        state: Option<State>,
-        result: Option<Outcome>,
-        progress: Option<f32>,
-        speed: Option<u64>,
-        transferred: Option<u64>,
-        logs: Vec<String>,
-    ) -> Result<(), ClientError> {
+    /// Send one report built from `form` with the next seq. `Err` carries
+    /// the dispatcher's verdict: `Conflict` means the task is stale or
+    /// cancelled and the caller must stop and clean up; other errors
+    /// surface as-is so the claim loop can count unauthorized ones.
+    /// `form.phase` rides only on reports that carry a Fail result: it
+    /// tells the board which phase the task died in.
+    async fn send(&self, form: SendForm<'_>) -> Result<(), ClientError> {
         let rep = Report {
             generation: self.generation,
             seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
-            state,
-            result,
-            progress,
-            speed,
-            transferred,
-            logs,
+            state: form.state,
+            result: form.result,
+            progress: form.progress,
+            speed: form.speed,
+            transferred: form.transferred,
+            phase: form.phase.map(|p| p.to_string()),
+            logs: form.logs,
         };
         self.client.report(self.id, &rep).await
     }
 
     /// A lease-renewal heartbeat: no state change, no result
     async fn heartbeat(&self) -> Result<(), ClientError> {
-        self.send(None, None, None, None, None, Vec::new()).await
+        self.send(SendForm::default()).await
     }
 }
 
@@ -218,42 +228,55 @@ pub async fn execute_task(
         })
     };
 
-    // Phase 1: connect (proves both SSH legs open)
-    if let Err(e) = rep.send(Some(State::Connect), None, None, None, None, Vec::new()).await {
+    // Phase 1: connect (proves the target leg opens)
+    let form = SendForm { state: Some(State::Connect), ..SendForm::default() };
+    if let Err(e) = rep.send(form).await {
         heartbeat.abort();
         return cleanup_on_conflict(&exec, &ctx, e).await;
     }
     if let Err(e) = exec.connect(&ctx).await {
         heartbeat.abort();
-        return fail(&rep, &exec, &ctx, e).await;
+        return fail(&rep, &exec, &ctx, "connect", e).await;
     }
 
     // Phase 2: install the ephemeral key
-    if let Err(e) = rep.send(Some(State::Connect), None, None, None, None, Vec::new()).await {
+    let form = SendForm { state: Some(State::Connect), ..SendForm::default() };
+    if let Err(e) = rep.send(form).await {
         heartbeat.abort();
         return cleanup_on_conflict(&exec, &ctx, e).await;
     }
     if let Err(e) = exec.install_key(&ctx).await {
         heartbeat.abort();
-        return fail(&rep, &exec, &ctx, e).await;
+        // Key injection happens over the target leg: a failure here is
+        // still the connect leg in spirit; the board shows it as connect
+        return fail(&rep, &exec, &ctx, "connect", e).await;
     }
 
     // Phases 3-4: transfer, then verify
-    if let Err(e) = rep.send(Some(State::Transfer), None, Some(0.0), None, None, Vec::new()).await {
+    let form = SendForm {
+        state: Some(State::Transfer),
+        progress: Some(0.0),
+        ..SendForm::default()
+    };
+    if let Err(e) = rep.send(form).await {
         heartbeat.abort();
         return cleanup_on_conflict(&exec, &ctx, e).await;
     }
+    // The phase the transfer/verify machinery died in, if it did
+    let mut failed_in: Option<&str> = None;
     let outcome = match transfer_and_verify(&exec, &ctx, &rep, &models, &verify_flags).await {
-        // Phase error: fail the task but let the report through
-        Err(e) => {
+        // Phase error: fail the task with the phase the machinery
+        // reports — see transfer_and_verify for the phase split
+        Err((phase, e)) => {
             heartbeat.abort();
-            return fail(&rep, &exec, &ctx, e).await;
+            return fail(&rep, &exec, &ctx, phase, e).await;
         }
         // Terminal outcome mirrors the old runner: a failed verify is
         // Fail, otherwise a verified task is Pass, an all-unanchored
         // task is NoAnchor, and the rest is Skip
         Ok(failed) => {
             if failed {
+                failed_in = Some("verify");
                 Outcome::Fail
             } else if verify_flags.iter().any(|f| *f) {
                 Outcome::Pass
@@ -278,13 +301,20 @@ pub async fn execute_task(
     // Phase 5: remove the ephemeral key, then report the terminal state
     if let Err(e) = exec.remove_key(&ctx).await {
         // Cleanup failure must not lose the task: log it and continue
-        let _ = rep
-            .send(None, None, None, None, None, vec![format!("remove_key failed: {e}")])
-            .await;
+        let form = SendForm {
+            logs: vec![format!("remove_key failed: {e}")],
+            ..SendForm::default()
+        };
+        let _ = rep.send(form).await;
     }
-    let res = rep
-        .send(Some(State::Done), Some(outcome), Some(1.0), None, None, Vec::new())
-        .await;
+    let form = SendForm {
+        state: Some(State::Done),
+        result: Some(outcome),
+        progress: Some(1.0),
+        phase: failed_in,
+        ..SendForm::default()
+    };
+    let res = rep.send(form).await;
     if let Err(e) = res {
         // The dispatcher rejected the terminal report: make sure the key
         // material is gone either way
@@ -296,16 +326,17 @@ pub async fn execute_task(
 
 /// Transfer every model, then verify the ones that asked for it. Returns
 /// the combined verify verdict (true = some model failed verification);
-/// a transport error short-circuits as Err. Errors are `String`: this
-/// feeds `fail()`, which logs the error into the Done(Fail) report —
-/// the claim loop's exit decision lives one level up.
+/// an execution error short-circuits as Err((phase, error)) — the phase
+/// is where the machinery died ("transfer" / "verify") and feeds the
+/// board badge; the error text feeds `fail()`, which logs it into the
+/// Done(Fail) report.
 async fn transfer_and_verify(
     exec: &Arc<dyn TaskExecutor>,
     ctx: &ExecContext,
     rep: &Arc<Reporter>,
     models: &[ModelInfo],
     verify_flags: &[bool],
-) -> Result<bool, String> {
+) -> Result<bool, (&'static str, String)> {
     let total = models.len().max(1) as f32;
     for (idx, m) in models.iter().enumerate() {
         let rep = rep.clone();
@@ -317,29 +348,47 @@ async fn transfer_and_verify(
             let overall = (idx_f + percent.clamp(0.0, 1.0)) / total;
             let rep = rep.clone();
             tokio::spawn(async move {
-                let _ = rep
-                    .send(Some(State::Transfer), None, Some(overall), Some(speed), None, Vec::new())
-                    .await;
+                let form = SendForm {
+                    state: Some(State::Transfer),
+                    progress: Some(overall),
+                    speed: Some(speed),
+                    ..SendForm::default()
+                };
+                let _ = rep.send(form).await;
             });
         });
-        exec.transfer(ctx, m, sink).await?;
+        exec.transfer(ctx, m, sink)
+            .await
+            .map_err(|e| ("transfer", e))?;
     }
 
     // Verify phase
-    rep
-        .send(Some(State::Verify), None, Some(1.0), None, None, Vec::new())
+    let form = SendForm {
+        state: Some(State::Verify),
+        progress: Some(1.0),
+        ..SendForm::default()
+    };
+    rep.send(form)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| ("verify", e.to_string()))?;
     let mut any_failed = false;
     for (m, want) in models.iter().zip(verify_flags.iter()) {
         if !*want {
             continue;
         }
-        let report = exec.verify(ctx, m).await?;
-        let res = rep
-            .send(Some(State::Verify), None, Some(1.0), None, None, report.lines.clone())
-            .await;
-        res.map_err(|e| e.to_string())?;
+        let report = exec
+            .verify(ctx, m)
+            .await
+            .map_err(|e| ("verify", e))?;
+        let form = SendForm {
+            state: Some(State::Verify),
+            progress: Some(1.0),
+            logs: report.lines.clone(),
+            ..SendForm::default()
+        };
+        rep.send(form)
+            .await
+            .map_err(|e| ("verify", e.to_string()))?;
         if report.result == VerifyResult::Fail {
             any_failed = true;
         }
@@ -358,24 +407,25 @@ async fn cleanup_on_conflict(
     Err(conflict)
 }
 
-/// A phase failed: clean the key up, then report Done(Fail) with the error
-/// in the logs so the dispatcher can decide to requeue (C10). The phase
-/// error itself is a `String` (executor-level); only the report of the
-/// failure can fail with a dispatcher verdict.
+/// A phase failed: clean the key up, then report Done(Fail) with the
+/// error in the logs and the phase it died in, so the dispatcher can
+/// requeue (C10) and the board can label the failure by phase. The
+/// phase error itself is a `String` (executor-level); only the report
+/// of the failure can fail with a dispatcher verdict.
 async fn fail(
     rep: &Arc<Reporter>,
     exec: &Arc<dyn TaskExecutor>,
     ctx: &ExecContext,
+    phase: &str,
     error: String,
 ) -> Result<(), ClientError> {
     let _ = exec.remove_key(ctx).await;
-    rep.send(
-        Some(State::Done),
-        Some(Outcome::Fail),
-        None,
-        None,
-        None,
-        vec![error],
-    )
-    .await
+    let form = SendForm {
+        state: Some(State::Done),
+        result: Some(Outcome::Fail),
+        phase: Some(phase),
+        logs: vec![error],
+        ..SendForm::default()
+    };
+    rep.send(form).await
 }

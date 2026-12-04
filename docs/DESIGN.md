@@ -38,6 +38,8 @@ stateDiagram-v2
 
 终态结果四选一: `pass` (任一模型校验通过) / `fail` (任一校验失败或重试耗尽) / `no_anchor` (全部模型无锚点) / `skip` (无校验或任务被取消)
 
+终态 `fail` 附带 `fail_phase` (`connect` / `transfer` / `verify`): 标的是"任务死在哪个阶段"。verify 阶段的执行错误 (如 SSH "no exit status") 与真校验不过同标 `verify` — 徽章只标阶段, 原因由日志与 last_error 透出; 重试期间 phase 清零, 下一次尝试写自己的判定
+
 ## 3. claim/report 协议
 
 - `POST /api/agent/claim`: 领走最旧的 `queued` 且租约为空的任务, 置租约 (`lease_expires_at = now + lease_secs`), generation +1

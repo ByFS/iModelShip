@@ -1362,3 +1362,56 @@ async fn task_target_root_pinned_carried_rejected_when_relative() {
     let row_root = st.db.lock().unwrap().get_task(1).unwrap().target_root;
     assert_eq!(row_root.as_deref(), Some("/data/weights"));
 }
+
+/// The board's last_error: the failure badge explains itself. The list
+/// carries the newest error-looking log line per task (batched, not
+/// N+1); a task without any error line falls back to its newest line,
+/// a task without logs reports null.
+#[tokio::test]
+async fn list_tasks_carries_last_error_reason() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // Task 1: fails, then logs a trivial line — the ERROR line must win
+    // over the newer plain line
+    // Task 2: only plain lines — newest line as-is
+    // Task 3: no logs at all — null
+    {
+        let mut db = st.db.lock().unwrap();
+        let t1 = db.insert_task("10.0.0.1", "root", None, None).unwrap();
+        db.append_log(t1, "connect ok").unwrap();
+        db.append_log(t1, "connect failed: password auth failed for root@10.0.0.9").unwrap();
+        db.append_log(t1, "attempt ended").unwrap();
+        let t2 = db.insert_task("10.0.0.2", "root", None, None).unwrap();
+        db.append_log(t2, "phase transfer").unwrap();
+        db.append_log(t2, "rsync done").unwrap();
+        let _t3 = db.insert_task("10.0.0.3", "root", None, None).unwrap();
+    }
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let arr: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = arr.as_array().unwrap();
+    assert_eq!(arr.len(), 3);
+
+    let by_id = |id: i64| arr.iter().find(|v| v["id"] == id).unwrap().clone();
+    let t1 = by_id(1);
+    assert_eq!(
+        t1["last_error"].as_str().unwrap(),
+        "connect failed: password auth failed for root@10.0.0.9",
+        "newest error-looking line beats the newer plain line"
+    );
+    let t2 = by_id(2);
+    assert_eq!(t2["last_error"].as_str().unwrap(), "rsync done", "no error line -> newest plain line");
+    let t3 = by_id(3);
+    assert!(t3["last_error"].is_null(), "no logs -> null");
+}

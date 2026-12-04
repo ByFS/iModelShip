@@ -4,6 +4,7 @@
 //! `Arc<Mutex<Sqlite>>` (see `state::AppState`). Reads take `&self`, writes
 //! take `&mut self`; both are only ever reached while the mutex is held.
 
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, Row};
@@ -106,6 +107,10 @@ pub struct Task {
     /// Task-level landing root on the target machine. None = the claiming
     /// agent's own `IMS_TARGET_ROOT` default applies
     pub target_root: Option<String>,
+    /// Which phase a terminal Fail died in ("connect"/"transfer"/
+    /// "verify"/"remove_key"); None = the task did not fail (or predates
+    /// the field)
+    pub fail_phase: Option<String>,
 }
 
 /// One model within a dispatch task.
@@ -254,6 +259,7 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN requested_agent TEXT",
             "ALTER TABLE tasks ADD COLUMN target_root TEXT",
+            "ALTER TABLE tasks ADD COLUMN fail_phase TEXT",
         ];
         let agent_columns = [
             "ALTER TABLE agents ADD COLUMN last_ip TEXT",
@@ -267,6 +273,14 @@ impl Sqlite {
                 }
             }
         }
+
+        // Covering index for the per-task log lookups (task_logs has no
+        // primary key): seq-ordered reads and the max-seq batch query both
+        // scan this instead of the whole table.
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_task_logs_task_seq ON task_logs (task_id, seq)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -448,6 +462,27 @@ impl Sqlite {
         Ok(())
     }
 
+    /// Record which phase a terminal Fail died in. Called by the report
+    /// applier when a Fail report carries a phase; requeueing clears it
+    /// implicitly (the next attempt writes its own verdict) and the
+    /// terminal report rewrites it for good.
+    pub fn set_fail_phase(&mut self, task_id: i64, phase: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET fail_phase = ?1 WHERE id = ?2",
+            params![phase, task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Clear the recorded failure phase (a requeued attempt starts clean)
+    pub fn clear_fail_phase(&mut self, task_id: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET fail_phase = NULL WHERE id = ?1",
+            params![task_id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_task(&self, id: i64) -> Option<Task> {
         self.conn
             .query_row(
@@ -570,6 +605,51 @@ impl Sqlite {
             Err(_) => return Vec::new(),
         };
         rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// The last log line of every given task, in one query — the board
+    /// shows it as the failure badge's reason. Error-preferring: the
+    /// newest line that looks like an error wins over the plain newest
+    /// line, so a task that failed and then logged something trivial
+    /// still explains itself. Detection is a substring test on the
+    /// lowercased line — agent log lines are free-form ("connect
+    /// failed: ...", "remove_key failed").
+    pub fn last_log_lines(&self, task_ids: &[i64]) -> HashMap<i64, String> {
+        if task_ids.is_empty() {
+            return HashMap::new();
+        }
+        let placeholders = task_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT task_id, line FROM task_logs
+             WHERE task_id IN ({placeholders})
+             ORDER BY seq ASC"
+        );
+        let Ok(mut stmt) = self.conn.prepare(&sql) else {
+            return HashMap::new();
+        };
+        let params: Vec<&i64> = task_ids.iter().collect();
+        let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(params), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        }) else {
+            return HashMap::new();
+        };
+        // Rows arrive oldest-first; keep per-task newest line and newest
+        // error-looking line as we go
+        let mut last: HashMap<i64, String> = HashMap::new();
+        let mut last_err: HashMap<i64, String> = HashMap::new();
+        for row in rows.flatten() {
+            let (id, line) = row;
+            let lower = line.to_lowercase();
+            if lower.contains("fail") || lower.contains("error") {
+                last_err.insert(id, line.clone());
+            }
+            last.insert(id, line);
+        }
+        // An error-looking line is the better explanation when one exists
+        for (id, err) in last_err {
+            last.insert(id, err);
+        }
+        last
     }
 
     // The source_credentials table is kept (rows survive; migration does not
@@ -880,10 +960,11 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         report_seq: row.get("report_seq")?,
         requested_agent: row.get("requested_agent")?,
         target_root: row.get("target_root")?,
+        fail_phase: row.get("fail_phase")?,
     })
 }
 
 /// Columns every task query selects (lease fields included)
 const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
 transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
-attempts, generation, report_seq, requested_agent, target_root";
+attempts, generation, report_seq, requested_agent, target_root, fail_phase";
