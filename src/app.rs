@@ -32,6 +32,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/users/{id}/role", post(auth::change_role))
         .route("/api/models", get(models::list_models))
         .route("/api/agents", get(agents::list_agents))
+        .route("/api/agent-tokens", get(agents::list_agent_tokens).post(agents::create_agent_token))
+        .route("/api/agent-tokens/{id}/revoke", post(agents::revoke_agent_token))
         .route("/api/status", get(status::status))
         .route(
             "/api/source-credential",
