@@ -193,13 +193,21 @@ pub async fn revoke_agent_token(
     // Evict the auth cache entries pointing at this row (the key is the
     // token hash; find it via the row we just revoked) and drop the
     // agent's catalog entry so its models leave /api/models at once —
-    // an untrusted machine's catalog must not linger in the merge
+    // an untrusted machine's catalog must not linger in the merge.
+    // No-trace principle: if that was the agent's last active
+    // credential, its registry row is now a trace — delete it too.
     {
-        let db = st.db.lock().unwrap();
+        let mut db = st.db.lock().unwrap();
         let rows = db.list_agent_tokens();
         if let Some(row) = rows.iter().find(|r| r.row_id == row_id) {
             st.token_cache.lock().unwrap().remove(&row.token_hash);
             st.catalog.lock().unwrap().entries.remove(&row.agent_id);
+            let still_active = rows
+                .iter()
+                .any(|r| r.agent_id == row.agent_id && r.revoked_at.is_none());
+            if !still_active {
+                let _ = db.delete_agent(&row.agent_id);
+            }
         }
     }
     commit(jar, StatusCode::NO_CONTENT.into_response())

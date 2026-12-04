@@ -745,6 +745,65 @@ impl Sqlite {
             )
             .unwrap_or(0)
     }
+
+    /// Physically delete one agent's registry row. Business data (tasks,
+    /// logs, models) is never touched; the caller only uses this for
+    /// agents that can no longer authenticate.
+    pub fn delete_agent(&mut self, agent_id: &str) -> rusqlite::Result<bool> {
+        let n = self
+            .conn
+            .execute("DELETE FROM agents WHERE agent_id = ?1", params![agent_id])?;
+        Ok(n > 0)
+    }
+
+    /// Row count of the raw agents table — tests assert physical
+    /// deletion, not the credential-filtered `list_agents` view
+    pub fn count_agent_rows(&self) -> i64 {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM agents", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    /// Enforce the no-trace principle at startup, before `seed_admin`.
+    ///
+    /// Trace data (agent registry rows, revoked credential rows) is
+    /// ephemeral state a fresh deployment should not inherit; business
+    /// data (tasks, task models, task logs, users) is never touched.
+    ///
+    /// Order matters, and is one transaction:
+    /// 1. Delete every revoked credential row. Doing this FIRST means a
+    ///    revoked credential can never resurrect legacy mode below.
+    /// 2. Now count the surviving (active) credential rows:
+    ///    - some exist: keep exactly the agents bound to an active
+    ///      credential; registry rows for credential-less agents are
+    ///      stale traces (e.g. an agent whose credentials were all
+    ///      revoked in a previous run) and go.
+    ///    - none exist: pure legacy mode (no credential has ever been
+    ///      minted, or all were revoked). Registered agents were
+    ///      transient legacy rows; wipe them all — a live agent
+    ///      re-registers on its next claim (within one poll cycle).
+    pub fn purge_traces(&mut self) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM agent_tokens WHERE revoked_at IS NOT NULL", [])?;
+        let active: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM agent_tokens WHERE revoked_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        if active > 0 {
+            // Keep only agents an active credential still vouches for
+            tx.execute(
+                "DELETE FROM agents WHERE agent_id NOT IN
+                 (SELECT agent_id FROM agent_tokens WHERE revoked_at IS NULL)",
+                [],
+            )?;
+        } else {
+            // Pure legacy: every registry row is a transient trace
+            tx.execute("DELETE FROM agents", [])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
