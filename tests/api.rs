@@ -12,7 +12,7 @@ use ims::store::db::Sqlite;
 
 fn test_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     AppState::new(db, runner, Config::default())
 }
 
@@ -137,7 +137,7 @@ fn test_app(st: AppState) -> axum::Router {
 fn agent_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     db.lock().unwrap().seed_admin().expect("seed admin");
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let cfg = Config {
         agent_token: Some("t0".into()),
         ..Config::default()

@@ -20,7 +20,7 @@ fn test_model() -> TaskModel {
 
 fn runner() -> (Arc<Mutex<Sqlite>>, Arc<Runner>) {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    let r = Runner::new(db.clone(), 2, Config::default());
+    let r = Runner::new(db.clone(), Config::default());
     (db, r)
 }
 

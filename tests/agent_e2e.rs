@@ -328,7 +328,7 @@ fn agent_config(base: &str) -> Arc<AgentConfig> {
 #[tokio::test]
 async fn queued_tasks_run_concurrently_up_to_max_running() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -368,7 +368,7 @@ async fn queued_tasks_run_concurrently_up_to_max_running() {
 #[tokio::test]
 async fn verify_enabled_anchored_task_ends_pass() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -397,7 +397,7 @@ async fn verify_enabled_anchored_task_ends_pass() {
 #[tokio::test]
 async fn no_anchor_task_ends_noanchor_without_verify() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -426,7 +426,7 @@ async fn no_anchor_task_ends_noanchor_without_verify() {
 #[tokio::test]
 async fn wrong_password_task_ends_fail_without_password_in_logs() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -463,7 +463,7 @@ async fn wrong_password_task_ends_fail_without_password_in_logs() {
 #[tokio::test]
 async fn verify_failure_ends_fail() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -490,7 +490,7 @@ async fn verify_failure_ends_fail() {
 #[tokio::test]
 async fn verify_disabled_anchored_task_ends_skip() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
@@ -522,7 +522,7 @@ async fn verify_disabled_anchored_task_ends_skip() {
 #[tokio::test]
 async fn two_agents_route_tasks_to_their_network() {
     let db = db();
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let mut rx = runner.subscribe();
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 

@@ -122,7 +122,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | `IMS_MODEL_ROOT` | — (必填) | 本机模型仓库目录, catalog 枚举与 rsync 传输的读取起点 |
 | `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘默认根; 任务提交时填了 "存放目录" 则被任务级值覆盖 |
 
-CLI 诊断: `ims-agent --probe-ssh HOST USER --pass IMS_PW` 用生产 russh 路径对单台目标机分步体检, 详见 docs/cli.md
+CLI 诊断: `ims-agent --probe-ssh HOST USER --pass IMS_PW [--full]` 用生产 russh 路径对单台目标机分步体检 (`--full` 额外走一遍生产临时钥注入+清理), 详见 docs/cli.md
 
 ## API 概览
 
