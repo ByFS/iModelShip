@@ -103,7 +103,6 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | `IMS_SOURCE_USER` | `root` | 源节点 SSH 用户(claim 下发给代理) |
 | `IMS_SOURCE_PASS` | — | 源节点 SSH 密码(claim 下发给代理) |
 | `IMS_IDENTITY` | — | keyless 免密登录的目标机私钥路径 |
-| `IMS_SECRET` | — | 源凭据加密密钥(AES-256-GCM 派生, 生产必填) |
 | `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |
 | `IMS_LEASE_SECS` | `60` | claim 租约时长(秒) |
 | `IMS_RETRY_LIMIT` | `3` | 失败重试上限 |
@@ -144,8 +143,6 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | GET/POST | `/api/agent-tokens` | 凭据列表 / 生成凭据(明文仅创建响应可见一次) |
 | POST | `/api/agent-tokens/{id}/revoke` | 吊销凭据(立即生效) |
 | GET | `/api/status` | 分发器/队列/源节点在线状态 |
-| GET/POST | `/api/source-credential` | 源节点凭据 |
-| POST | `/api/source-credential/test` | 测试源节点连通性 |
 | GET/POST | `/api/tasks` | 任务列表 / 创建任务 |
 | GET | `/api/tasks/{id}` | 任务详情 |
 | POST | `/api/tasks/{id}/cancel` | 取消任务(在途代理下次 report 收 409 后清理) |
@@ -212,7 +209,7 @@ cp target/x86_64-unknown-linux-musl/release/icheck /data/iModelShip/embedded/ich
 cargo test
 ```
 
-当前 88 个测试全绿(config / store / runner / dispatch / key_inject / progress / api / auth / frontend / source / verify_report / agent_client / agent_worker / agent_e2e / agent_catalog, 含 crypto 加密回环, claim/report 状态机, 代理 worker 五段执行/心跳/409 清理与全链路 e2e)
+当前 98 个测试全绿(config / store / runner / dispatch / key_inject / progress / api / auth / frontend / verify_report / agent_client / agent_worker / agent_e2e / agent_catalog / catalog, 含 claim/report 状态机, 代理 worker 五段执行/心跳/409 清理与全链路 e2e)
 
 ## 文档
 
