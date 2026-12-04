@@ -527,7 +527,7 @@
   .link-btn{background:none;border:none;color:var(--accent);font-size:12.5px;cursor:pointer;padding:0;}
 
   /* ============================================================
-     设置页
+     用户管理页
      ============================================================ */
   .admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start;}
   @media (max-width:960px){.admin-grid{grid-template-columns:1fr;}}
@@ -634,7 +634,7 @@
         节点管理
       </a>
       <a class="nav-item" data-view="settings" id="nav-settings">
-        设置
+        用户管理
       </a>
     </nav>
     <div class="side-foot">
@@ -775,7 +775,7 @@
         </div>
       </section>
 
-      <!-- 设置 -->
+      <!-- 用户管理 -->
       <section class="section" id="view-settings" hidden>
         <div class="admin-grid">
           <div class="card" style="margin-bottom:0;">
@@ -947,7 +947,7 @@
     $('pageTitle').textContent = view === 'dashboard' ? '仪表盘'
       : (view === 'dispatch' ? '模型分发'
       : (view === 'agents' ? '节点管理'
-      : (view === 'settings' ? '设置' : '任务详情')));
+      : (view === 'settings' ? '用户管理' : '任务详情')));
     $('view-dashboard').hidden = view !== 'dashboard';
     $('view-dispatch').hidden = view !== 'dispatch';
     $('view-agents').hidden = view !== 'agents';
@@ -1251,7 +1251,7 @@
     });
   }
 
-  /* ================= 设置(管理员) ================= */
+  /* ================= 用户管理(管理员) ================= */
   function renderAdmin(){
     renderUserList();
   }
