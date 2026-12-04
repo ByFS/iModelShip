@@ -6,27 +6,21 @@
 
 ## 架构
 
-```text
-┌─────────────┐   REST + SSE   ┌──────────────────────────────┐
-│  浏览器 UI   │ ◄────────────► │  ims serve (axum)            │
-└─────────────┘                │  ├─ REST API / SSE 事件流      │
-                               │  ├─ 任务队列 (claim/report)    │
-                               │  ├─ SQLite 存储 (rusqlite)     │
-                               │  └─ 内嵌静态前端 (rust-embed)   │
-                               └──────┬───────────────▲─────────┘
-                                      │ claim (HTTP)  │ report/心跳
-                                      │ Bearer token  │ (409 = 取消/过期)
-                             ┌────────▼───────────────┴─────────┐
-                             │  ims-agent (源节点侧)             │
-                             │  ├─ 任务 worker: 五段执行          │
-                             │  ├─ catalog 循环: 模型枚举上报      │
-                             │  └─ 临时钥注入 / 清理              │
-                             └──────┬──────────────┬────────────┘
-                                    │ SSH (russh)  │ rsync 数据面
-                           ┌────────▼────┐   ┌──────▼──────┐
-                           │  源节点      │──►│  目标机器    │
-                           └─────────────┘   │ 校验 + 落盘   │
-                                             └─────────────┘
+```mermaid
+flowchart LR
+    UI[浏览器 UI] <-->|REST + SSE| IMS[ims 调度器<br>任务队列 + SQLite]
+    subgraph N1[网络 A]
+        AG1[ims-agent 1] -->|SSH 编排| SRC1[源节点 A]
+        AG1 -->|SSH 管理面<br>临时钥 + icheck| T1[目标机器 X]
+        SRC1 -->|rsync 数据面直达| T1
+    end
+    subgraph N2[网络 B]
+        AG2[ims-agent 2] -->|SSH 编排| SRC2[源节点 B]
+        AG2 -->|SSH 管理面<br>临时钥 + icheck| T2[目标机器 Y]
+        SRC2 -->|rsync 数据面直达| T2
+    end
+    IMS <-->|claim / report / 心跳<br>Bearer token| AG1
+    IMS <-->|claim / report / 心跳<br>Bearer token| AG2
 ```
 
 - 控制面: `ims` 只做任务编排与状态机(claim 领取 / report 应用 / 租约与重试), 不再执行任何传输
@@ -45,7 +39,7 @@
 - 用户与角色: `admin` / `user`, Argon2id 口令散列, 私有 cookie 会话
 - keyless 免密登录: 目标机免密, 代理经 `IMS_IDENTITY` 私钥直连目标机(无需目标机密码)
 - 代理 catalog 循环: 每 30s 枚举源节点模型并上报, 源不可达时上报 `source_ok=false`
-- SSE 实时事件流(任务状态 / 日志)
+- 多 agent 支持: 每个隔离网络一套 `ims-agent`(`IMS_AGENT_ID` 区分), 任务提交时显式选 agent, claim 只发给匹配 agent; catalog 按 agent 分键合并展示
 
 ## 目录结构
 
@@ -119,6 +113,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 |---|---|---|
 | `IMS_DISPATCHER_URL` | `http://127.0.0.1:8080` | 调度器地址 |
 | `IMS_AGENT_TOKEN` | — (必填) | Bearer token, 与调度器 `IMS_AGENT_TOKEN` 一致 |
+| `IMS_AGENT_ID` | `default` | agent 身份标识: 每个隔离网络部署一个 agent 时各自唯一, 任务提交可指定路由到该 agent |
 | `IMS_POLL_INTERVAL` | `2` | claim 轮询间隔(秒) |
 | `IMS_HEARTBEAT_SECS` | `20` | 心跳间隔(秒), 必须小于租约时长 |
 | `IMS_MAX_RUNNING` | `2` | 并发任务数上限 |
@@ -143,7 +138,8 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | GET/POST | `/api/users` | 用户列表 / 新建用户 |
 | DELETE | `/api/users/{id}` | 删除用户 |
 | POST | `/api/users/{id}/role` | 修改角色 |
-| GET | `/api/models` | 模型目录(代理 catalog 上报缓存) |
+| GET | `/api/models` | 模型目录(全部 agent catalog 合并视图) |
+| GET | `/api/agents` | 已注册 agent 列表(在线状态 / 模型数 / 源可达) |
 | GET | `/api/status` | 分发器/队列/源节点在线状态 |
 | GET/POST | `/api/source-credential` | 源节点凭据 |
 | POST | `/api/source-credential/test` | 测试源节点连通性 |

@@ -65,6 +65,8 @@ async fn root_serves_index_with_title() {
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
     assert!(html.contains("<title>模型分发台</title>"), "title missing");
+    assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
+    assert!(html.contains("id=\"agentList\""), "agent registry present in settings");
 }
 
 #[tokio::test]
@@ -86,13 +88,13 @@ async fn list_models_returns_shape() {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let arr = v.as_array().unwrap();
     assert_eq!(arr.len(), 2);
-    let m = &arr[0];
-    assert!(m.get("author").is_some());
-    assert!(m.get("name").is_some());
-    assert!(m.get("size_bytes").is_some());
-    assert!(m.get("files").is_some());
-    assert!(m.get("anchored").is_some());
-    assert_eq!(m["author"], "Qwen");
-    assert_eq!(m["anchored"], true);
-    assert_eq!(arr[1]["anchored"], false);
+    // merged view is sorted by author/name, not insertion order
+    let qwen = arr.iter().find(|m| m["author"] == "Qwen").expect("Qwen row");
+    assert!(qwen.get("name").is_some());
+    assert!(qwen.get("size_bytes").is_some());
+    assert!(qwen.get("files").is_some());
+    assert!(qwen.get("anchored").is_some());
+    assert_eq!(qwen["anchored"], true);
+    let cpmb = arr.iter().find(|m| m["author"] == "OpenBMB").expect("OpenBMB row");
+    assert_eq!(cpmb["anchored"], false);
 }

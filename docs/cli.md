@@ -8,6 +8,8 @@ iModelShip 有两个二进制, 都通过环境变量配置, 具体取值见 READ
 ims serve [--port 8080]
 ```
 
+- 多 agent 部署: 每个隔离网络各跑一个 ims-agent, 用不同的 `IMS_AGENT_ID`(如 `net-a` / `net-b`)区分; 任务提交时在 UI 下拉选择对应 agent, 该任务就只会被它领取
+
 - `--port`: HTTP 监听端口, 默认 `8080`
 - 其余配置全部走环境变量: `IMS_MODEL_ROOT` `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_DB_PATH` `IMS_MAX_RUNNING` `IMS_SECRET` `IMS_AGENT_TOKEN` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT`
 - 首次启动自动建库建表并写入默认管理员 `admin` / `admin` (Argon2id 哈希), 生产环境首次登录后立即改密
@@ -21,6 +23,7 @@ IMS_AGENT_TOKEN=<与调度器一致> ims-agent
 
 - 无子命令, 全环境变量驱动, 启动即开始两个循环: 任务领取轮询 (默认 2s) 与模型目录采集上报 (默认 30s)
 - `IMS_AGENT_TOKEN` 唯一必填, 与调度器的 `IMS_AGENT_TOKEN` 不一致时 claim 收到 401, agent 会持续报错重试
+- `IMS_AGENT_ID` 为该 agent 的身份标识(默认 `default`), 以 `x-ims-agent-id` 头随每个请求上报, 调度器首次接触时自动注册; 多网络部署时各 agent 必须唯一
 - 可选覆盖: `IMS_DISPATCHER_URL` (默认 `http://127.0.0.1:8080`) `IMS_MODEL_ROOT` `IMS_SOURCE_HOST` `IMS_SOURCE_USER` `IMS_SOURCE_PASS` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_MAX_RUNNING` `IMS_LEASE_SECS` `IMS_HEARTBEAT_SECS` `IMS_RETRY_LIMIT` `IMS_POLL_INTERVAL_SECS`
 - systemd: `deploy/ims-agent.service`, 部署在源节点侧机器
 

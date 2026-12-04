@@ -18,6 +18,7 @@ use ims::state::ModelInfo;
 
 fn agent_config(base: &str) -> AgentConfig {
     AgentConfig {
+        agent_id: "net-a".to_string(),
         dispatcher_url: base.to_string(),
         token: "t0".into(),
         poll_interval: Duration::from_secs(2),
@@ -110,7 +111,7 @@ async fn catalog_error_marks_source_unreachable() {
     let seen = Arc::new(Seen::default());
     let base = fake_dispatcher(seen.clone()).await;
     let cfg = Arc::new(agent_config(&base));
-    let client = Arc::new(Client::new(&base, "t0").unwrap());
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
 
     // One catalog cycle against the dead source
     CatalogLoop::cycle(&cfg, &client).await.expect_err("source is unreachable");

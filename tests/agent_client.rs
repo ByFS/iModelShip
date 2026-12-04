@@ -17,7 +17,7 @@ use ims::queue::dispatch::Report;
 /// Fake dispatcher: records the Authorization header and body of each call,
 /// and answers what the test wants.
 fn fake_dispatcher(
-    seen: Arc<Mutex<Vec<(Option<String>, String)>>>,
+    seen: Arc<Mutex<Vec<(Option<String>, Option<String>, String)>>>,
     claim_status: StatusCode,
     report_status: StatusCode,
 ) -> Router {
@@ -32,10 +32,15 @@ fn fake_dispatcher(
                     .get("authorization")
                     .and_then(|v| v.to_str().ok())
                     .map(|s| s.to_string());
+                let agent_hdr = req
+                    .headers()
+                    .get("x-ims-agent-id")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
                 let body = axum::body::to_bytes(req.into_body(), usize::MAX)
                     .await
                     .unwrap_or_default();
-                claim_seen.lock().unwrap().push((auth, String::from_utf8_lossy(&body).into_owned()));
+                claim_seen.lock().unwrap().push((auth, agent_hdr, String::from_utf8_lossy(&body).into_owned()));
                 if claim_status == StatusCode::NO_CONTENT {
                     (claim_status, "").into_response()
                 } else {
@@ -76,7 +81,7 @@ fn fake_dispatcher(
                 report_seen
                     .lock()
                     .unwrap()
-                    .push((auth, String::from_utf8_lossy(&body).into_owned()));
+                    .push((auth, None, String::from_utf8_lossy(&body).into_owned()));
                 (
                     report_status,
                     axum::Json(serde_json::json!({})),
@@ -95,7 +100,7 @@ fn fake_dispatcher(
                 let body = axum::body::to_bytes(req.into_body(), usize::MAX)
                     .await
                     .unwrap_or_default();
-                seen.lock().unwrap().push((auth, String::from_utf8_lossy(&body).into_owned()));
+                seen.lock().unwrap().push((auth, None, String::from_utf8_lossy(&body).into_owned()));
                 (StatusCode::OK, axum::Json(serde_json::json!({}))).into_response()
             }),
         )
@@ -114,7 +119,7 @@ async fn client_sends_bearer_and_parses_claim() {
         let _ = srv.await;
     });
 
-    let client = Client::new(&format!("http://{addr}"), "t0").unwrap();
+    let client = Client::new(&format!("http://{addr}"), "t0", "net-a").unwrap();
     let claimed = client.claim().await.unwrap().expect("200 claim -> Some");
     assert_eq!(claimed.id, 7);
     assert_eq!(claimed.generation, 1);
@@ -126,6 +131,12 @@ async fn client_sends_bearer_and_parses_claim() {
 
     let calls = seen.lock().unwrap();
     assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].1.as_deref(),
+        Some("net-a"),
+        "every request carries the configured agent id header"
+    );
+
     assert_eq!(
         calls[0].0.as_deref(),
         Some("Bearer t0"),
@@ -146,7 +157,7 @@ async fn client_maps_204_to_none() {
         let _ = srv.await;
     });
 
-    let client = Client::new(&format!("http://{addr}"), "t0").unwrap();
+    let client = Client::new(&format!("http://{addr}"), "t0", "net-a").unwrap();
     let claimed = client.claim().await.unwrap();
     assert!(claimed.is_none(), "204 -> no work");
 }
@@ -164,7 +175,7 @@ async fn client_reports_and_pushes_catalog() {
         let _ = srv.await;
     });
 
-    let client = Client::new(&format!("http://{addr}"), "t0").unwrap();
+    let client = Client::new(&format!("http://{addr}"), "t0", "net-a").unwrap();
 
     // report: 200 -> Ok(Ack value derived from the endpoint), 409 -> conflict
     let rep = Report {
@@ -188,7 +199,7 @@ async fn client_reports_and_pushes_catalog() {
     assert_eq!(calls.len(), 2, "one report + one catalog call");
     assert_eq!(calls[0].0.as_deref(), Some("Bearer t0"));
     assert_eq!(calls[1].0.as_deref(), Some("Bearer t0"));
-    let report_body: serde_json::Value = serde_json::from_str(&calls[0].1).unwrap();
+    let report_body: serde_json::Value = serde_json::from_str(&calls[0].2).unwrap();
     assert_eq!(report_body["state"], "transfer", "Report serializes lowercase");
 }
 
@@ -205,7 +216,7 @@ async fn client_maps_409_to_conflict() {
         let _ = srv.await;
     });
 
-    let client = Client::new(&format!("http://{addr}"), "t0").unwrap();
+    let client = Client::new(&format!("http://{addr}"), "t0", "net-a").unwrap();
     let rep = Report {
         generation: 1,
         seq: 1,

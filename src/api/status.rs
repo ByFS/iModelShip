@@ -21,10 +21,21 @@ pub async fn status(
     let _s = session_from(&jar)?;
     let source = {
         let cache = st.catalog.lock().unwrap();
-        if cache.source_ok {
-            json!({"reachable": true, "host": st.cfg.source_host, "error": null, "updated_at": cache.updated_at})
-        } else {
-            json!({"reachable": false, "host": null, "error": "no agent report yet", "updated_at": cache.updated_at})
+        // Any agent reporting a reachable source counts; newest wins
+        let newest = cache
+            .entries
+            .values()
+            .max_by_key(|e| e.updated_at);
+        match newest {
+            Some(e) if e.source_ok => {
+                json!({"reachable": true, "host": st.cfg.source_host, "error": null, "updated_at": e.updated_at})
+            }
+            Some(e) => {
+                json!({"reachable": false, "host": null, "error": "source unreachable per latest agent report", "updated_at": e.updated_at})
+            }
+            None => {
+                json!({"reachable": false, "host": null, "error": "no agent report yet", "updated_at": 0})
+            }
         }
     };
 

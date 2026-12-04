@@ -48,13 +48,24 @@ stateDiagram-v2
   - 终态报告把状态置 `done` 并清租约, 不再续租
 - 租约三保险: 心跳周期内任意 report 续租; `sweep_expired` 周期 (lease_secs/2) 把静默过期任务重新排队或在重试上限处判失败; claim 永远跳过租约未过期的任务
 
-## 4. 去重与并发控制
+
+## 4. 多 agent 路由与注册
+
+隔离网络场景: 每个网络一套 agent + 源节点, 调度器跨网络统一编排
+
+- 身份: agent 以 `IMS_AGENT_ID` 标识, 每个请求带 `x-ims-agent-id` 头; claim/report/catalog 任意接触点自动 upsert 进 `agents` 表 (首次注册, 之后只刷 `last_seen`)
+- 路由: `tasks.requested_agent` 列, claim 的 SQL 谓词 `(requested_agent IS NULL OR requested_agent = 调用者)`; 提交任务时显式选 agent, 未选 = 任意 agent (单 agent 部署零变化)
+- catalog: 按 agent 分键存储, `/api/models` 合并 (author/name 去重, 同名取最新, 秒级平局用单调插入序号破), 排序输出稳定
+- 可观测: `GET /api/agents` 汇报每个 agent 的在线状态 (阈值 `max(lease_secs*2, 30)`), 模型数与源可达; UI 设置页渲染
+- 边界: 路由不校验 agent 是否存在 (字符串直存), 指向不存在 agent 的任务会滞留队列, 由提交 UI 的下拉约束在正常操作下不可达
+
+## 5. 去重与并发控制
 
 - 游标 `report_seq` 单调递增, 同 seq 重复应用被丢弃; `generation` 在每次 claim 时递增, 旧尝试的迟到报文直接判 stale
 - `requeue_task` 把 `report_seq` 归零: 新尝试从 seq=1 重启, 不被遗留游标吞掉首条报告
 - 所有状态变更在同一把 `Mutex<Sqlite>` 下串行, claim 用事务避免两 agent 领同一任务
 
-## 5. 目标机密钥注入 (SSH 管理面)
+## 6. 目标机密钥注入 (SSH 管理面)
 
 agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临时公钥, 传输与校验走 rsync + ssh; 任务结束 (成功/失败/取消) 时按标记删除
 
@@ -66,16 +77,15 @@ agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临
 
 生成脚本的真实执行语义在 `tests/key_inject.rs` 里被 bash/dash/sh 逐字节断言, 而非只做子串断言
 
-## 6. 存储 (SQLite)
+## 7. 存储 (SQLite)
 
-- `tasks`: 任务主表, 含 lease/claim 扩展列 (`agent_id` `assigned_at` `lease_expires_at` `attempts` `generation` `report_seq`), 迁移逐列 ALTER, 重复列报错 (SQLITE_ERROR code 1) 视为已迁移
+- `agents`: 注册 agent (agent_id, registered_at, last_seen), 任意接触点自动 upsert
+- `tasks`: 任务主表, 含路由列 `requested_agent`, 含 lease/claim 扩展列 (`agent_id` `assigned_at` `lease_expires_at` `attempts` `generation` `report_seq`), 迁移逐列 ALTER, 重复列报错 (SQLITE_ERROR code 1) 视为已迁移
 - `task_models` / `task_logs`: 模型清单与有序日志
 - `users`: 账号与角色, 密码 Argon2id 哈希
 - `source_credentials`: 源节点凭据, 密码用 `IMS_SECRET` 派生 AES 密钥加密落盘; 目标机密码不落盘, 只在调度器内存注册表里随任务生命周期存活, 调度器重启后孤儿任务拒绝被领取 (C14)
 
-## 7. 已知边界与取舍
+## 8. 已知边界与取舍
 
 - 被领取但尚未发首条 report 的任务 (state 仍为 queued, 已持租约) 不在清扫器扫描范围内; 首条 report 紧跟 claim, 静默窗口小于一个租约周期, 接受
-- agent 目录采集失败时上报空模型表 + `source_ok=false`, 会覆盖调度器缓存; 保留 last-good 目录是调度器侧待改进项
-- 单 agent 部署下 `x-ims-agent-id` 恒为 `agent`, 多代理场景需要 agent 侧带 ID 上报
 - 心跳 409 与 report 409 同语义: 停止执行, 清理密钥, 放弃任务
