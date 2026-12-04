@@ -46,7 +46,6 @@ pub struct AgentConfig {
 /// Defaults for every env-tunable field, so tests and the help text agree
 /// on one set of values.
 mod defaults {
-    pub const DISPATCHER_URL: &str = "http://127.0.0.1:8080";
     pub const POLL_INTERVAL_SECS: u64 = 2;
     pub const LEASE_SECS: u64 = 60;
     pub const HEARTBEAT_SECS: u64 = 20;
@@ -64,9 +63,17 @@ impl AgentConfig {
         let token = env_nonempty("IMS_AGENT_TOKEN")
             .ok_or_else(|| "IMS_AGENT_TOKEN is required (the dispatcher rejects agents without it)".to_string())?;
 
-        let dispatcher_url = env_or("IMS_DISPATCHER_URL", defaults::DISPATCHER_URL);
-        // Trailing slashes are tolerated: the client joins paths onto the base
-        let dispatcher_url = dispatcher_url.trim_end_matches('/').to_string();
+        // The dispatcher address is required: a wrong default would
+        // silently point the agent at another HTTP server on its own
+        // host (symptom: claim 404) or at itself. Fail fast instead.
+        let dispatcher_url = env_nonempty("IMS_DISPATCHER_URL")
+            .ok_or_else(|| {
+                "IMS_DISPATCHER_URL 为必填项 (调度器地址, 如 http://192.168.201.23:8080; \
+                 不要猜测 127.0.0.1: agent 与调度器不在同一台机器)"
+                    .to_string()
+            })?
+            .trim_end_matches('/')
+            .to_string();
 
         let poll_interval = Duration::from_secs(env_secs("IMS_POLL_INTERVAL", defaults::POLL_INTERVAL_SECS)?);
         let lease_secs = env_secs("IMS_LEASE_SECS", defaults::LEASE_SECS)?;

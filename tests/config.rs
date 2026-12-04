@@ -75,12 +75,27 @@ fn agent_config_requires_token() {
 }
 
 #[test]
+fn agent_config_requires_dispatcher_url() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    std::env::set_var("IMS_AGENT_TOKEN", "tok-1");
+    std::env::remove_var("IMS_DISPATCHER_URL");
+    let err = AgentConfig::from_env().expect_err("missing dispatcher url must fail");
+    assert!(
+        err.contains("IMS_DISPATCHER_URL"),
+        "error names the missing variable: {err}"
+    );
+    assert!(
+        err.contains("调度器"),
+        "error explains what the value should be: {err}"
+    );
+}
+
+#[test]
 fn agent_config_defaults_and_overrides() {
     let _guard = ENV_LOCK.lock().unwrap();
     std::env::set_var("IMS_AGENT_TOKEN", "tok-1");
     // Wipe the optional overrides so defaults apply
     for k in [
-        "IMS_DISPATCHER_URL",
         "IMS_POLL_INTERVAL",
         "IMS_HEARTBEAT_SECS",
         "IMS_MAX_RUNNING",
@@ -95,9 +110,10 @@ fn agent_config_defaults_and_overrides() {
     ] {
         std::env::remove_var(k);
     }
+    std::env::set_var("IMS_DISPATCHER_URL", "http://10.0.0.5:8080/");
     let cfg = AgentConfig::from_env().unwrap();
     assert_eq!(cfg.token, "tok-1");
-    assert_eq!(cfg.dispatcher_url, "http://127.0.0.1:8080");
+    assert_eq!(cfg.dispatcher_url, "http://10.0.0.5:8080", "trailing slash trimmed");
     assert_eq!(cfg.poll_interval, std::time::Duration::from_secs(2));
     assert_eq!(cfg.heartbeat_secs, std::time::Duration::from_secs(20));
     assert!(cfg.heartbeat_secs < std::time::Duration::from_secs(cfg.lease_secs), "heartbeat must fit in the lease");
@@ -105,7 +121,7 @@ fn agent_config_defaults_and_overrides() {
     assert_eq!(cfg.retry_limit, 3);
 
     // Overrides
-    std::env::set_var("IMS_DISPATCHER_URL", "http://10.0.0.5:8080/");
+    std::env::set_var("IMS_DISPATCHER_URL", "http://10.1.0.9:9090/");
     std::env::set_var("IMS_POLL_INTERVAL", "5");
     std::env::set_var("IMS_HEARTBEAT_SECS", "15");
     std::env::set_var("IMS_MAX_RUNNING", "4");
@@ -116,7 +132,7 @@ fn agent_config_defaults_and_overrides() {
     std::env::set_var("IMS_MODEL_ROOT", "/nfs/models");
     std::env::set_var("IMS_TARGET_ROOT", "/data/models");
     let cfg = AgentConfig::from_env().unwrap();
-    assert_eq!(cfg.dispatcher_url, "http://10.0.0.5:8080");
+    assert_eq!(cfg.dispatcher_url, "http://10.1.0.9:9090");
     assert_eq!(cfg.poll_interval, std::time::Duration::from_secs(5));
     assert_eq!(cfg.heartbeat_secs, std::time::Duration::from_secs(15));
     assert_eq!(cfg.max_running, 4);
