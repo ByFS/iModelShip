@@ -78,8 +78,8 @@ async fn root_serves_index_with_title() {
     let html = String::from_utf8_lossy(&body);
     assert!(html.contains("<title>模型分发台</title>"), "title missing");
     assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
-    assert!(html.contains("id=\"agentList\""), "agent registry present in settings");
-    assert!(html.contains("id=\"tokenList\""), "credential list present in settings");
+    assert!(!html.contains("id=\"agentList\""), "transport card folded into the unified table");
+    assert!(html.contains("id=\"tokenList\""), "unified node table present in node admin");
     assert!(html.contains("id=\"genTokenBtn\""), "credential generate button present");
     assert!(html.contains("function copyText("), "one-click copy helper present");
     assert!(!html.contains("genTokenModelRoot"), "model root input stays out of the credential form: agent-side concern");
