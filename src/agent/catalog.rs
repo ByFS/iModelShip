@@ -196,35 +196,79 @@ fn dir_stats(dir: &Path) -> (u64, u64) {
 /// report `source_ok=false` so the UI shows the source as unreachable.
 pub struct CatalogLoop;
 
+/// How long a PUSH failure waits before retrying — but only until the
+/// first successful push. The dispatcher commonly starts after the agent
+/// (agent first, ims second); without this, a failed first push aligns
+/// with the 30s period and the model tree stays blank for up to a full
+/// period after the dispatcher is already up.
+const RETRY_SECS_FAST: Duration = Duration::from_secs(2);
+
+/// One cycle's failure, tagged by where it happened so the loop can
+/// pick a retry cadence: only dispatcher-side (push) failures before the
+/// first success retry fast — a dispatcher that is still starting is
+/// worth polling; a local disk problem is not.
+#[derive(Debug)]
+pub enum CycleError {
+    /// The local model root could not be enumerated
+    Enumerate(String),
+    /// The dispatcher rejected or never received the push
+    Push(String),
+}
+
+impl std::fmt::Display for CycleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CycleError::Enumerate(m) | CycleError::Push(m) => write!(f, "{m}"),
+        }
+    }
+}
+
 impl CatalogLoop {
-    /// Run one enumerate+push cycle. Returns the enumeration error, if
-    /// any, after pushing the state to the dispatcher. A push failure
-    /// (transport or auth) is text here: the catalog loop has no exit
-    /// decision, the claim loop owns that.
-    pub async fn cycle(cfg: &Arc<AgentConfig>, client: &Arc<Client>) -> Result<(), String> {
+    /// Run one enumerate+push cycle. Returns the failure, if any, after
+    /// pushing the state to the dispatcher. The catalog loop itself has
+    /// no exit decision — the claim loop owns that — so callers only
+    /// read the error to log it or to pick a retry cadence.
+    pub async fn cycle(cfg: &Arc<AgentConfig>, client: &Arc<Client>) -> Result<(), CycleError> {
         match enumerate(cfg).await {
             Ok(models) => client
                 .push_catalog(&models, true)
                 .await
-                .map_err(|e| e.to_string()),
+                .map_err(|e| CycleError::Push(e.to_string())),
             Err(e) => {
                 // The agent holds no catalog memory: this pushes an empty
                 // model list with source_ok=false, which overwrites the
                 // dispatcher cache (it keeps updated_at fresh). Keeping
                 // the last-good catalog is a dispatcher-side improvement.
                 let _ = client.push_catalog(&[], false).await;
-                Err(e)
+                Err(CycleError::Enumerate(e))
             }
         }
     }
 
     /// Loop forever: an immediate cycle at startup, then every interval.
+    ///
+    /// Until the FIRST successful push, a push-level failure retries on
+    /// the fast cadence (the dispatcher may still be starting). After
+    /// that first success every cycle — success or failure — follows the
+    /// 30s period, so a down dispatcher never gets hammered.
+    /// Enumeration failures always keep the slow cadence: they are local
+    /// disk problems, and fast retries would just rescan for nothing.
     pub async fn run(cfg: Arc<AgentConfig>, client: Arc<Client>) -> ! {
+        let mut pushed_once = false;
         loop {
-            if let Err(e) = Self::cycle(&cfg, &client).await {
-                tracing::warn!("catalog cycle failed: {e}");
-            }
-            tokio::time::sleep(CATALOG_INTERVAL).await;
+            let fast = match Self::cycle(&cfg, &client).await {
+                Ok(()) => {
+                    pushed_once = true;
+                    false
+                }
+                Err(e) => {
+                    tracing::warn!("catalog cycle failed: {e}");
+                    // Fast retries only while the dispatcher has never
+                    // accepted a push from this run
+                    matches!(e, CycleError::Push(_)) && !pushed_once
+                }
+            };
+            tokio::time::sleep(if fast { RETRY_SECS_FAST } else { CATALOG_INTERVAL }).await;
         }
     }
 }
