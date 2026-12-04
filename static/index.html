@@ -908,13 +908,22 @@
       return r.json();
     });
   }
+  // models 空且没有 in-flight 加载时主动补拉, 防 init 时序窗口造成的空树;
+  // 幂等: 迟到的重复渲染无害
+  var modelsLoading = false;
   function loadModels(){
+    modelsLoading = true;
     return api('/api/models').then(function(list){
       models = list || [];
+      modelsLoading = false;
       renderDispatch();
     }).catch(function(e){
+      modelsLoading = false;
       toast('加载模型目录失败: '+e.message);
     });
+  }
+  function ensureModelsLoaded(){
+    if(!models.length && !modelsLoading){ loadModels(); }
   }
   function loadTasks(){
     return api('/api/tasks').then(function(list){
@@ -955,6 +964,7 @@
 
   /* ================= 分发向导 ================= */
   function renderDispatch(){
+    ensureModelsLoaded();
     $('dstep-1').hidden = dispatchStep !== 1;
     $('dstep-2').hidden = dispatchStep !== 2;
     $('dstep-3').hidden = dispatchStep !== 3;
