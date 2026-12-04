@@ -104,6 +104,7 @@ fn now_ts() -> i64 {
 /// plaintext appears exactly once, in this response.
 pub async fn create_agent_token(
     State(st): State<AppState>,
+    headers: axum::http::HeaderMap,
     jar: PrivateCookieJar,
     axum::Json(body): axum::Json<CreateAgentToken>,
 ) -> Response {
@@ -134,6 +135,12 @@ pub async fn create_agent_token(
                 "row_id": row_id,
                 "agent_id": agent_id,
                 "token": plaintext,
+                // The Host the admin's browser used, so the UI can print
+                // a complete copy-paste startup line for the agent box
+                "dispatcher": headers
+                    .get("host")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
             })),
         ),
     )
