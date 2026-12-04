@@ -1,15 +1,21 @@
 //! The agent worker loop: claim tasks from the dispatcher and drive each
 //! through the five lifecycle phases, reporting progress with a
-//! monotonically increasing seq. A 409 (stale/cancelled, C7) aborts the
-//! task after key cleanup; a phase failure sends a Done(Fail) report and
-//! lets the dispatcher decide about requeueing (C10).
+//! monotonically increasing seq. A `Conflict` (stale/cancelled, C7)
+//! aborts the task after key cleanup; a phase failure sends a Done(Fail)
+//! report and lets the dispatcher decide about requeueing (C10).
+//!
+//! Claim-path `Unauthorized` errors fold into `UnauthorizedExit`: three
+//! consecutive 401s mean the credential was revoked, so the process exits
+//! and systemd shows a failed unit instead of an invisible warn loop.
+//! Transport errors never count and never exit — the dispatcher may
+//! just be down.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::Semaphore;
 
-use crate::agent::client::{Claimed, Client};
+use crate::agent::client::{Claimed, Client, ClientError};
 use crate::agent::config::AgentConfig;
 use crate::agent::exec::{ExecContext, ProgressSink, TaskExecutor};
 use crate::icheck::verify::VerifyResult;
@@ -36,9 +42,10 @@ impl Reporter {
         }
     }
 
-    /// Send one report with the next seq. `Err` means the dispatcher
-    /// answered 409: the task is stale or cancelled (C7) and the caller
-    /// must stop and clean up.
+    /// Send one report with the next seq. `Err` carries the dispatcher's
+    /// verdict: `Conflict` means the task is stale or cancelled and the
+    /// caller must stop and clean up; other errors surface as-is so the
+    /// claim loop can count unauthorized ones.
     async fn send(
         &self,
         state: Option<State>,
@@ -47,7 +54,7 @@ impl Reporter {
         speed: Option<u64>,
         transferred: Option<u64>,
         logs: Vec<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ClientError> {
         let rep = Report {
             generation: self.generation,
             seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
@@ -62,29 +69,88 @@ impl Reporter {
     }
 
     /// A lease-renewal heartbeat: no state change, no result
-    async fn heartbeat(&self) -> Result<(), String> {
+    async fn heartbeat(&self) -> Result<(), ClientError> {
         self.send(None, None, None, None, None, Vec::new()).await
     }
 }
 
+/// How many consecutive claim rejections (401) to tolerate before
+/// deciding the credential is revoked and exiting. Three rides out a
+/// dispatcher restart or key rotation without losing the signal.
+const UNAUTHORIZED_EXIT_LIMIT: u32 = 3;
+
+/// Message printed before the unauthorized exit, so an operator reading
+/// `journalctl` knows exactly where to fix it. stderr, not tracing: the
+/// systemd unit has no TTY and this must survive the process.
+pub const UNAUTHORIZED_EXIT_MSG: &str =
+    "ims-agent: 凭据被调度器拒绝, 请在 Web 节点管理页重新生成并更新本机 /etc/ims/ims-agent.env";
+
+/// Decision state for the claim loop: counts consecutive `Unauthorized`
+/// responses. Reaching the limit means the credential is revoked.
+///
+/// Kept pure (no I/O, no clock) so tests can drive every error sequence
+/// without a live dispatcher.
+#[derive(Debug, Default)]
+pub struct UnauthorizedExit {
+    consecutive: u32,
+}
+
+impl UnauthorizedExit {
+    /// Fold one claim outcome into the decision. `err` is `None` on any
+    /// successful claim (work or 204). Returns `true` when the agent
+    /// should exit: `UNAUTHORIZED_EXIT_LIMIT` rejections in a row.
+    ///
+    /// A `Transport` error between two 401s keeps the count: a network
+    /// blip is not evidence the credential works again.
+    pub fn record(&mut self, err: Option<&ClientError>) -> bool {
+        match err {
+            Some(ClientError::Unauthorized) => {
+                self.consecutive += 1;
+                self.consecutive >= UNAUTHORIZED_EXIT_LIMIT
+            }
+            Some(ClientError::Transport(_)) | Some(ClientError::Conflict(_)) => false,
+            None => {
+                self.consecutive = 0;
+                false
+            }
+        }
+    }
+
+    /// Current consecutive-rejection count (for logs and tests)
+    pub fn consecutive(&self) -> u32 {
+        self.consecutive
+    }
+}
+
 /// Claim tasks forever, running at most `max_running` transfers
-/// concurrently. Never returns; transport errors are logged and retried on
-/// the next poll.
+/// concurrently. Exits the process after `UNAUTHORIZED_EXIT_LIMIT`
+/// consecutive unauthorized claims (revoked credential); every other
+/// error is logged and retried on the next poll.
 pub async fn run_agent(cfg: Arc<AgentConfig>, exec: Arc<dyn TaskExecutor>, client: Arc<Client>) -> ! {
     let gate = Arc::new(Semaphore::new(cfg.max_running));
+    let mut unauthorized = UnauthorizedExit::default();
     loop {
         // Acquire before claiming so concurrency is capped at claim time
         let permit = gate.clone().acquire_owned().await.expect("semaphore closed");
         let claimed = match client.claim().await {
-            Ok(Some(c)) => c,
+            Ok(Some(c)) => {
+                unauthorized.record(None);
+                c
+            }
             Ok(None) => {
+                unauthorized.record(None);
                 drop(permit);
                 tokio::time::sleep(cfg.poll_interval).await;
                 continue;
             }
             Err(e) => {
-                drop(permit);
+                let stop = unauthorized.record(Some(&e));
                 tracing::warn!("claim failed: {e}");
+                drop(permit);
+                if stop {
+                    eprintln!("{UNAUTHORIZED_EXIT_MSG}");
+                    std::process::exit(1);
+                }
                 tokio::time::sleep(cfg.poll_interval).await;
                 continue;
             }
@@ -113,7 +179,7 @@ pub async fn execute_task(
     exec: Arc<dyn TaskExecutor>,
     client: Arc<Client>,
     claimed: Claimed,
-) -> Result<(), String> {
+) -> Result<(), ClientError> {
     let ctx = ExecContext::from_claim(&claimed);
     let rep = Arc::new(Reporter::new(client.clone(), claimed.id, claimed.generation));
 
@@ -133,7 +199,7 @@ pub async fn execute_task(
     // Heartbeat spans every phase: connect, install_key, transfer, verify
     // and remove_key can each stall past the lease window (C12: an SSH
     // connect alone can exceed lease_secs on slow networks)
-    let (hb_res_tx, mut hb_res_rx) = tokio::sync::mpsc::channel::<String>(1);
+    let (hb_res_tx, mut hb_res_rx) = tokio::sync::mpsc::channel::<ClientError>(1);
     let heartbeat = {
         let rep = rep.clone();
         let hb_res_tx = hb_res_tx.clone();
@@ -230,7 +296,9 @@ pub async fn execute_task(
 
 /// Transfer every model, then verify the ones that asked for it. Returns
 /// the combined verify verdict (true = some model failed verification);
-/// a transport error short-circuits as Err.
+/// a transport error short-circuits as Err. Errors are `String`: this
+/// feeds `fail()`, which logs the error into the Done(Fail) report —
+/// the claim loop's exit decision lives one level up.
 async fn transfer_and_verify(
     exec: &Arc<dyn TaskExecutor>,
     ctx: &ExecContext,
@@ -258,7 +326,10 @@ async fn transfer_and_verify(
     }
 
     // Verify phase
-    rep.send(Some(State::Verify), None, Some(1.0), None, None, Vec::new()).await?;
+    rep
+        .send(Some(State::Verify), None, Some(1.0), None, None, Vec::new())
+        .await
+        .map_err(|e| e.to_string())?;
     let mut any_failed = false;
     for (m, want) in models.iter().zip(verify_flags.iter()) {
         if !*want {
@@ -268,7 +339,7 @@ async fn transfer_and_verify(
         let res = rep
             .send(Some(State::Verify), None, Some(1.0), None, None, report.lines.clone())
             .await;
-        res?;
+        res.map_err(|e| e.to_string())?;
         if report.result == VerifyResult::Fail {
             any_failed = true;
         }
@@ -276,25 +347,27 @@ async fn transfer_and_verify(
     Ok(any_failed)
 }
 
-/// The dispatcher said 409: the task is stale or cancelled. Run key
-/// cleanup and surface the conflict.
+/// The dispatcher answered `Conflict` on a report: the task is stale or
+/// cancelled. Run key cleanup and surface the conflict.
 async fn cleanup_on_conflict(
     exec: &Arc<dyn TaskExecutor>,
     ctx: &ExecContext,
-    conflict: String,
-) -> Result<(), String> {
+    conflict: ClientError,
+) -> Result<(), ClientError> {
     let _ = exec.remove_key(ctx).await;
     Err(conflict)
 }
 
 /// A phase failed: clean the key up, then report Done(Fail) with the error
-/// in the logs so the dispatcher can decide to requeue (C10).
+/// in the logs so the dispatcher can decide to requeue (C10). The phase
+/// error itself is a `String` (executor-level); only the report of the
+/// failure can fail with a dispatcher verdict.
 async fn fail(
     rep: &Arc<Reporter>,
     exec: &Arc<dyn TaskExecutor>,
     ctx: &ExecContext,
     error: String,
-) -> Result<(), String> {
+) -> Result<(), ClientError> {
     let _ = exec.remove_key(ctx).await;
     rep.send(
         Some(State::Done),
