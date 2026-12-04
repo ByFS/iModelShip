@@ -690,8 +690,18 @@
       <!-- 模型分发 -->
       <section class="section" id="view-dispatch" hidden>
         <div class="wiz-bar">
-          <div id="wizard"></div>
-          <div class="wiz-actions" id="wizActions"></div>
+          <ul class="stepper" id="wizard">
+            <li id="wstep-1"><span class="s-dot">1</span>选择模型</li>
+            <li id="wstep-2"><span class="s-dot">2</span>确定模型</li>
+            <li id="wstep-3"><span class="s-dot">3</span>发起分发</li>
+          </ul>
+          <div class="wiz-actions" id="wizActions">
+            <button class="btn" id="backStep1" onclick="backStep1()" hidden>上一步</button>
+            <button class="btn" id="backStep2" onclick="backStep2()" hidden>上一步</button>
+            <button class="btn-primary" id="toStep2" onclick="toStep2()" disabled>下一步: 确定模型</button>
+            <button class="btn-primary" id="toStep3" onclick="toStep3()" disabled>下一步: 填目标机</button>
+            <button class="btn-primary" id="launchBtn" onclick="launch()" hidden>发起分发</button>
+          </div>
         </div>
 
         <div id="dstep-1">
@@ -713,9 +723,6 @@
               <div id="preview"></div>
             </div>
           </div>
-          <div style="display:flex;justify-content:flex-end;margin-top:16px;">
-            <button class="btn-primary" id="toStep2" onclick="toStep2()" disabled>下一步: 确定模型</button>
-          </div>
         </div>
 
         <div id="dstep-2" hidden>
@@ -732,7 +739,7 @@
                 <input id="ip" type="text" placeholder="192.0.2.161">
               </div>
               <div class="field">
-                <label class="field-label">执行代理 (agent)</label>
+                <label class="field-label">调度器 (agent)</label>
                 <select id="agentSel"><option value="">任意 (自动分配)</option></select>
               </div>
               <div class="keyless-row">
@@ -752,10 +759,6 @@
               </div>
               <div class="hint-block" id="keyless-hint" style="display:none;">开启后无需输入账号密码, 若免密登录失败将提示该机器不支持免密登录</div>
             </div>
-          </div>
-          <div style="display:flex;justify-content:space-between;margin-top:16px;">
-            <button class="btn" id="backStep1" onclick="backStep1()">上一步</button>
-            <button class="btn-primary" id="toStep3" onclick="toStep3()" disabled>下一步: 填目标机</button>
           </div>
         </div>
 
@@ -779,10 +782,6 @@
                 <div id="step3-total"></div>
               </div>
             </div>
-          </div>
-          <div style="display:flex;justify-content:space-between;margin-top:16px;">
-            <button class="btn" id="backStep2" onclick="backStep2()">上一步</button>
-            <button class="btn-primary" id="launchBtn" onclick="launch()">发起分发</button>
           </div>
         </div>
       </section>
@@ -979,6 +978,17 @@
     $('dstep-1').hidden = dispatchStep !== 1;
     $('dstep-2').hidden = dispatchStep !== 2;
     $('dstep-3').hidden = dispatchStep !== 3;
+    // 顶部导航条: 按当前步显隐对应按钮 (hidden), disabled 由 renderStep1Count/validate 驱动
+    $('backStep1').hidden = dispatchStep !== 2;
+    $('backStep2').hidden = dispatchStep !== 3;
+    $('toStep2').hidden  = dispatchStep !== 1;
+    $('toStep3').hidden  = dispatchStep !== 2;
+    $('launchBtn').hidden = dispatchStep !== 3;
+    // 步骤条状态: done = 已过, current = 所在
+    for(var i = 1; i <= 3; i++){
+      var li = $('wstep-' + i);
+      li.className = i < dispatchStep ? 'done' : (i === dispatchStep ? 'current' : '');
+    }
     renderChips(); renderTree();
     if(dispatchStep === 1){ renderPreview(); renderStep1Count(); }
     if(dispatchStep === 2){ renderStep2List(); validate(); }
