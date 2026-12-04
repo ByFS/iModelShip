@@ -920,6 +920,8 @@
   // 看板排序: 默认时间倒序; 列头点击切换
   var taskSort = { key: 'time', dir: 'desc' };
   var currentUser = null;  // 登录后由 /api/me 或 /api/login 填充
+  var es = null;           // EventSource 句柄, connectSSE 幂等复用
+  var statusTimer = null;  // 侧栏状态轮询, 每个登录会话只注册一次
 
   /* ================= 工具 ================= */
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -1472,7 +1474,9 @@
     $('dspDot').className = 'dot ok';
   }
   function connectSSE(){
-    var es = new EventSource('/api/events');
+    // 幂等: 已连且未关闭就复用, 避免登录/恢复重复开流
+    if(es && es.readyState !== EventSource.CLOSED){ return; }
+    es = new EventSource('/api/events');
     function onSse(ev){
       try {
         var msg = JSON.parse(ev.data);
@@ -1485,6 +1489,44 @@
     es.addEventListener('log', onSse);
     es.addEventListener('status', onSse);
     es.onerror = function(){ /* EventSource 自动重连 */ };
+  }
+  function closeSSE(){
+    if(es){ es.close(); es = null; }
+  }
+  /* 侧栏状态: 本机心跳 / 源节点 / 分发器 */
+  function refreshStatus(){
+    api('/api/status').then(function(s){
+      var dspDot = $('dspDot'), dspVal = $('dspVal');
+      dspDot.className = 'dot ok';
+      dspVal.textContent = '运行 ' + (s.tasks.running || 0) + ' · 排队 ' + (s.tasks.pending || 0);
+      var srcDot = $('srcDot'), srcVal = $('srcVal');
+      if(s.source && s.source.reachable){
+        srcDot.className = 'dot ok';
+        srcVal.textContent = s.source.host || '在线';
+        srcVal.title = '';
+      } else {
+        srcDot.className = 'dot err';
+        srcVal.textContent = '离线';
+        srcVal.title = (s.source && s.source.error) || '';
+      }
+    }).catch(function(){
+      $('dspDot').className = 'dot err';
+      $('dspVal').textContent = '不可用';
+      $('srcDot').className = 'dot';
+      $('srcVal').textContent = '—';
+    });
+  }
+  // 认证后的统一启动路径: 会话恢复与登录成功都走这里,
+  // 保证 SSE / 模型 / 任务 / 侧栏状态在任何入口都完整启动
+  function afterAuth(u){
+    currentUser = u;
+    showApp();
+    loadModels().then(function(){ loadTasks(); });
+    loadAgents();
+    connectSSE();
+    goTo('dashboard');
+    refreshStatus();
+    if(statusTimer == null){ statusTimer = setInterval(refreshStatus, 30000); }
   }
 
   /* ================= 认证 ================= */
@@ -1509,11 +1551,9 @@
     if(!name || !pass){ err.textContent = '请输入用户名和密码'; err.classList.add('show'); return; }
     api('/api/login', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({name:name, pass:pass}) })
       .then(function(u){
-        currentUser = u;
         err.classList.remove('show');
         $('login-pass').value = '';
-        showApp();
-        goTo('dashboard');
+        afterAuth(u);
       })
       .catch(function(){ err.textContent = '用户名或密码错误'; err.classList.add('show'); });
   }
@@ -1521,6 +1561,8 @@
     api('/api/logout', { method:'POST' }).catch(function(){}).then(function(){
       currentUser = null;
       detailId = null;
+      closeSSE();
+      if(statusTimer != null){ clearInterval(statusTimer); statusTimer = null; }
       closeDrops();
       showLogin();
     });
@@ -1848,41 +1890,10 @@
       renderThemeIcon();
     });
 
-    /* 侧栏状态: 本机心跳 / 源节点 / 分发器 */
-    function refreshStatus(){
-      api('/api/status').then(function(s){
-        var dspDot = $('dspDot'), dspVal = $('dspVal');
-        dspDot.className = 'dot ok';
-        dspVal.textContent = '运行 ' + (s.tasks.running || 0) + ' · 排队 ' + (s.tasks.pending || 0);
-        var srcDot = $('srcDot'), srcVal = $('srcVal');
-        if(s.source && s.source.reachable){
-          srcDot.className = 'dot ok';
-          srcVal.textContent = s.source.host || '在线';
-          srcVal.title = '';
-        } else {
-          srcDot.className = 'dot err';
-          srcVal.textContent = '离线';
-          srcVal.title = (s.source && s.source.error) || '';
-        }
-      }).catch(function(){
-        $('dspDot').className = 'dot err';
-        $('dspVal').textContent = '不可用';
-        $('srcDot').className = 'dot';
-        $('srcVal').textContent = '—';
-      });
-    }
-
     // 会话恢复: 有 cookie 则进应用, 否则进登录页
     renderThemeIcon();
     api('/api/me').then(function(u){
-      currentUser = u;
-      showApp();
-      loadModels().then(function(){ loadTasks(); });
-      loadAgents();
-      connectSSE();
-      goTo('dashboard');
-      refreshStatus();
-      setInterval(refreshStatus, 30000);
+      afterAuth(u);
     }).catch(function(){
       currentUser = null;
       showLogin();
