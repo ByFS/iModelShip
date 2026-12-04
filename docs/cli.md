@@ -12,7 +12,7 @@ ims serve [--port 8080]
 - 推荐流程: 控制器 Web "节点管理" 页为 net-a 生成凭据 → 复制显示的启动行 → 在调度器机器粘贴执行; 吊销凭据后该调度器下一轮 claim 立即 401
 
 - `--port`: HTTP 监听端口, 默认 `8080`
-- 其余配置全部走环境变量: `IMS_DB_PATH` `IMS_AGENT_TOKEN` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT`; 控制器不再持有任何仓库/身份配置 (`IMS_MODEL_ROOT` `IMS_SOURCE_*` `IMS_IDENTITY` `IMS_TARGET_ROOT` 均已移除, 全部在调度器侧)
+- 其余配置走环境变量: `IMS_DB_PATH` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT`; 控制器不再使用任何仓库/身份/落盘配置 (`IMS_MODEL_ROOT` `IMS_SOURCE_*` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_MAX_RUNNING` 全部在调度器侧生效; 控制器 Config 中的残留解析项随后续清理移除)
 - 首次启动自动建库建表并写入默认管理员 `admin` / `admin` (Argon2id 哈希), 生产环境首次登录后立即改密
 - systemd: `deploy/ims.service` (含 StateDirectory=/var/lib/ims, 对应默认 `IMS_DB_PATH`)
 
@@ -42,11 +42,13 @@ IMS_AGENT_TOKEN=<从节点管理页生成> ims-agent
 IMS_PW='目标机密码' ./ims-agent --probe-ssh 10.10.11.2 ictrek --pass IMS_PW
 # 私钥路径 (keyless 场景):
 ./ims-agent --probe-ssh 10.10.11.2 ictrek --key /path/to/id_ed25519
+# 加 --full: 在纯探针之外再走一遍生产临时钥注入+清理 (ims-task-0 标记, 目标机 authorized_keys 零残留):
+IMS_PW='目标机密码' ./ims-agent --probe-ssh 10.10.11.2 ictrek --pass IMS_PW --full
 ```
 
 - 探针走生产的 russh 路径, 分三步打印: [1/3] 连接+认证 (带耗时) / [2/3] 开通道执行 `uname -m` (或 `--cmd` 指定命令) + 退出码 / [3/3] stdout/stderr
-- 全绿说明纯 SSH 链路健康, 故障在任务执行链的后续环节 (临时钥注入 / rsync); 复现失败时错误串自带通道尸检信息 (通道被谁终结 / 是否见过 ExitStatus / 到货字节数 / 命令原文), 原样贴回即可定性
-- 生产任务失败日志同样携带通道尸检信息 (自 ac7ef8d4 版起), 排障时优先看任务日志, 探针用于复现与对照
+- 不加 `--full` 全绿 = 纯 SSH 链路健康, 故障在任务执行链的后续环节 (临时钥注入 / rsync); 加了 `--full` 全绿则注入链也排除, 剩余嫌疑收窄到 rsync / write_file / icheck; 复现失败时错误串自带通道尸检信息 (通道被谁终结 / 是否见过 ExitStatus / 到货字节数 / 命令原文), 原样贴回即可定性
+- 生产任务失败日志同样携带通道尸检信息 (自 afdb7d7 版起), 排障时优先看任务日志, 探针用于复现与对照
 
 ### 任务落盘目录 (target_root)
 

@@ -91,9 +91,9 @@ agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临
 
 "手动 ssh 正常但任务报 `ssh channel: no exit status`" 类问题的定位手段:
 
-- `ims-agent --probe-ssh HOST USER`: 用生产 russh 路径分步体检 (连接/认证/通道/退出码/输出), 与手动 OpenSSH 形成对照实验, 隔离 "目标机问题" 与 "agent 代码问题"
+- `ims-agent --probe-ssh HOST USER` (加 `--full` 时连同生产临时钥注入+清理一起走): 用生产 russh 路径分步体检 (连接/认证/通道/退出码/输出), 与手动 OpenSSH 形成对照实验, 隔离 "目标机问题" 与 "agent 代码问题"
 - `Ssh::exec` 的 no-exit-status 错误携带通道遗言: 终结消息类型 (Eof/Close) / 是否见过 ExitStatus / 已到货 stdout/stderr 字节数 / 命令原文; 该串进任务日志, 排障不再靠猜
-- 设计边界: 探针复现 = agent 侧代码问题; 探针全绿但任务仍失败 = 故障在探针未覆盖的执行环节 (临时钥注入/rsync), 继续用任务日志的遗言定位
+- 设计边界: 探针复现 = agent 侧代码问题; 纯探针全绿但任务仍失败 = 故障在注入/rsync/write_file/icheck 环节, `--full` 可再排除注入, 继续用任务日志的遗言定位
 
 ## 7. 存储 (SQLite)
 
