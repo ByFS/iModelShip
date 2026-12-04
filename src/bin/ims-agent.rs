@@ -95,10 +95,12 @@ Usage:
   ims-agent --validate-config  check the environment then exit
     (systemd ExecStartPre uses this; a missing required variable
      exits 1 with the offending name on stderr)
-  ims-agent --probe-ssh HOST USER [--pass ENV_VAR] [--key KEY_PATH] [--cmd COMMAND]
+  ims-agent --probe-ssh HOST USER [--pass ENV_VAR] [--key KEY_PATH] [--cmd COMMAND] [--full]
     (diagnostic only: run the production SSH path against one target
      and print every step — use it when a transfer dies on
-     \"no exit status\" that manual ssh does not reproduce)
+     \"no exit status\" that manual ssh does not reproduce; --full also
+     exercises the production key injection (install_key + remove_key
+     under the ims-task-0 marker, target left clean))
 
 Exits with status 1 after 3 consecutive claim rejections (HTTP 401):
 the credential was revoked in the dispatcher web UI. Regenerate it

@@ -169,10 +169,14 @@ impl Ssh {
                 ChannelMsg::ExitStatus { exit_status } => {
                     got_exit_status = true;
                     exit = Some(exit_status);
+                    // Keep waiting: Eof usually follows, then Close
                 }
                 ChannelMsg::Eof => {
+                    // Eof only means "no more data". The exit status can
+                    // arrive AFTER it (russh does not reorder, and some
+                    // sshd paths send exit-status post-eof), so keep
+                    // reading until the channel actually closes.
                     terminator = "Eof";
-                    break;
                 }
                 ChannelMsg::Close => {
                     terminator = "Close";
