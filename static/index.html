@@ -344,6 +344,7 @@
   .tbl td.num{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
   .tbl td.model-cell{font-weight:600;min-width:0;}
   .tbl td.time{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .tbl .err-summ{color:var(--err);font-size:12px;margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;display:inline-block;vertical-align:middle;}
   .tbl .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--border-strong);margin-right:7px;vertical-align:middle;}
   .tbl .dot.run{background:var(--run);animation:pulse 1.6s infinite;}
   .tbl .dot.ok{background:var(--ok);}
@@ -1157,7 +1158,11 @@
     if(s === 'transfer') return '<span class="badge run">传输中 '+Math.round(t.progress*100)+'%</span>';
     if(s === 'verify') return '<span class="badge run">校验中 '+Math.round(t.progress*100)+'%</span>';
     if(r === 'pass') return '<span class="badge ok">校验通过</span>';
-    if(r === 'fail') return '<span class="badge err">校验失败</span>';
+    if(r === 'fail'){
+      // 失败按任务死在哪个阶段渲染, fail_phase 为 null 的旧任务回退 "校验失败"
+      var phaseText = { connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase];
+      return '<span class="badge err">'+(phaseText || '校验失败')+'</span>';
+    }
     if(r === 'noanchor') return '<span class="badge warn">未校验</span>';
     return '<span class="badge warn">未校验</span>';
   }
@@ -1208,7 +1213,7 @@
       return '<tr onclick="openDetail('+t.id+')"><td class="num">#'+String(t.id).padStart(3,'0')+'</td>'
         + '<td class="model-cell">'+esc(label)+'</td>'
         + '<td class="time">'+esc(t.ip)+'</td>'
-        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</td></tr>';
+        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+(t.last_error ? ' <span class="err-summ" title="'+esc(t.last_error)+'">'+esc(String(t.last_error).slice(0,60))+(String(t.last_error).length>60?'…':'')+'</span>' : '')+'</td></tr>';
     }).join('');
     if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"模型分发"发起一次分发</td></tr>';
     html += '</tbody></table></div>';
@@ -1242,7 +1247,7 @@
     if(t.state==='transfer') return '传输中';
     if(t.state==='verify') return '校验中';
     if(t.result==='pass') return '校验通过';
-    if(t.result==='fail') return '校验失败';
+    if(t.result==='fail') return ({ connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase] || '校验失败');
     if(t.result==='noanchor') return '未校验(无锚点)';
     return '完成';
   }
