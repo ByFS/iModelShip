@@ -164,7 +164,15 @@ fn db() -> Arc<Mutex<Sqlite>> {
 }
 
 fn submit(runner: &Runner, ip: &str, models: Vec<TaskModel>) -> i64 {
-    runner.submit(ip, "root", Some("S3cret-Passw0rd".to_string()), false, models, None)
+    runner.submit(ims::queue::runner::TaskSpec {
+        ip,
+        user: "root",
+        pass: Some("S3cret-Passw0rd".to_string()),
+        keyless: false,
+        models,
+        requested_agent: None,
+        target_root: None,
+    })
 }
 
 fn anchored_model(author: &str, name: &str, verify: bool) -> TaskModel {
@@ -249,6 +257,7 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
                             user: task.user,
                             pass,
                             keyless,
+                            target_root: task.target_root,
                         };
                         axum::Json(claimed).into_response()
                     }
@@ -518,22 +527,24 @@ async fn two_agents_route_tasks_to_their_network() {
     let base = dispatcher_app(db.clone(), runner.clone()).await;
 
     // net-a's task, net-b's task, and one open task
-    let a_task = runner.submit(
-        "192.0.2.171",
-        "root",
-        Some("S3cret-Passw0rd".into()),
-        false,
-        vec![anchored_model("Qwen", "A", false)],
-        Some("net-a"),
-    );
-    let b_task = runner.submit(
-        "192.0.2.172",
-        "root",
-        Some("S3cret-Passw0rd".into()),
-        false,
-        vec![anchored_model("Qwen", "B", false)],
-        Some("net-b"),
-    );
+    let a_task = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "192.0.2.171",
+        user: "root",
+        pass: Some("S3cret-Passw0rd".into()),
+        keyless: false,
+        models: vec![anchored_model("Qwen", "A", false)],
+        requested_agent: Some("net-a"),
+        target_root: None,
+    });
+    let b_task = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "192.0.2.172",
+        user: "root",
+        pass: Some("S3cret-Passw0rd".into()),
+        keyless: false,
+        models: vec![anchored_model("Qwen", "B", false)],
+        requested_agent: Some("net-b"),
+        target_root: None,
+    });
 
     // net-b claims first: it must NOT pick up net-a's task even though that
     // task is older (lower id)

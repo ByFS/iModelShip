@@ -103,6 +103,9 @@ pub struct Task {
     pub report_seq: i64,
     /// Agent id this task is routed to; None = any agent
     pub requested_agent: Option<String>,
+    /// Task-level landing root on the target machine. None = the claiming
+    /// agent's own `IMS_TARGET_ROOT` default applies
+    pub target_root: Option<String>,
 }
 
 /// One model within a dispatch task.
@@ -194,7 +197,8 @@ impl Sqlite {
                 speed INTEGER NOT NULL DEFAULT 0,
                 transferred INTEGER NOT NULL DEFAULT 0,
                 started_at INTEGER,
-                finished_at INTEGER
+                finished_at INTEGER,
+                target_root TEXT
             );
             CREATE TABLE IF NOT EXISTS task_models (
                 task_id INTEGER NOT NULL,
@@ -249,6 +253,7 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN report_seq INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE tasks ADD COLUMN requested_agent TEXT",
+            "ALTER TABLE tasks ADD COLUMN target_root TEXT",
         ];
         let agent_columns = [
             "ALTER TABLE agents ADD COLUMN last_ip TEXT",
@@ -350,18 +355,21 @@ impl Sqlite {
         Ok(())
     }
 
-    /// Insert a task and return its id. `requested_agent` routes the task
-    /// to one agent id; None means any agent may claim it.
+    /// Insert a task and return its id. `requested_agent` routes the
+    /// task to one agent id; None means any agent may claim it.
+    /// `target_root` overrides the landing root for this one task;
+    /// None = the claiming agent's own `IMS_TARGET_ROOT` default.
     pub fn insert_task(
         &mut self,
         ip: &str,
         user: &str,
         requested_agent: Option<&str>,
+        target_root: Option<&str>,
     ) -> rusqlite::Result<i64> {
         self.conn.execute(
-            "INSERT INTO tasks (created_at, ip, user, state, requested_agent)
-             VALUES (?1, ?2, ?3, 'queued', ?4)",
-            params![now(), ip, user, requested_agent],
+            "INSERT INTO tasks (created_at, ip, user, state, requested_agent, target_root)
+             VALUES (?1, ?2, ?3, 'queued', ?4, ?5)",
+            params![now(), ip, user, requested_agent, target_root],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -871,10 +879,11 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         generation: row.get("generation")?,
         report_seq: row.get("report_seq")?,
         requested_agent: row.get("requested_agent")?,
+        target_root: row.get("target_root")?,
     })
 }
 
 /// Columns every task query selects (lease fields included)
 const TASK_COLUMNS: &str = "id, created_at, ip, user, state, result, progress, speed, \
 transferred, started_at, finished_at, agent_id, assigned_at, lease_expires_at, \
-attempts, generation, report_seq, requested_agent";
+attempts, generation, report_seq, requested_agent, target_root";
