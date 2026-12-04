@@ -63,9 +63,18 @@ fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
 pub async fn list_tasks(State(st): State<AppState>) -> Json<Vec<Value>> {
     let db = st.db.lock().unwrap();
     let tasks = db.list_tasks();
+    // One batched query for every task's last log line: the board shows
+    // it on the failure badge so the list explains itself without a
+    // detail round-trip per row
+    let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
+    let last_lines = db.last_log_lines(&ids);
     let out = tasks
         .iter()
-        .map(|t| task_json(t, &db.task_models(t.id)))
+        .map(|t| {
+            let mut v = task_json(t, &db.task_models(t.id));
+            v["last_error"] = json!(last_lines.get(&t.id));
+            v
+        })
         .collect();
     Json(out)
 }

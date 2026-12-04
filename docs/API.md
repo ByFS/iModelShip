@@ -25,7 +25,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图) | session |
 | GET | `/api/models/{author}/{name}/history` | 该模型的全部历史任务, 按 `created_at` 倒序; 空结果返回 `[]` | session |
 | GET | `/api/status` | 队列状态 | session |
-| GET | `/api/tasks` | 任务列表 | session |
+| GET | `/api/tasks` | 任务列表, 每行含 `last_error` (失败原因摘要: 最新一条含 fail/error 的日志行, 无则取最新日志, 无日志为 null) | session |
 | POST | `/api/tasks` | 创建任务, 见下 | session |
 | GET | `/api/tasks/{id}` | 任务详情, 含模型与日志 | session |
 | POST | `/api/tasks/{id}/cancel` | 取消任务 | session |

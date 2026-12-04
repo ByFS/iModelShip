@@ -4,6 +4,7 @@
 //! `Arc<Mutex<Sqlite>>` (see `state::AppState`). Reads take `&self`, writes
 //! take `&mut self`; both are only ever reached while the mutex is held.
 
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, Row};
@@ -272,6 +273,14 @@ impl Sqlite {
                 }
             }
         }
+
+        // Covering index for the per-task log lookups (task_logs has no
+        // primary key): seq-ordered reads and the max-seq batch query both
+        // scan this instead of the whole table.
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_task_logs_task_seq ON task_logs (task_id, seq)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -596,6 +605,51 @@ impl Sqlite {
             Err(_) => return Vec::new(),
         };
         rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// The last log line of every given task, in one query — the board
+    /// shows it as the failure badge's reason. Error-preferring: the
+    /// newest line that looks like an error wins over the plain newest
+    /// line, so a task that failed and then logged something trivial
+    /// still explains itself. Detection is a substring test on the
+    /// lowercased line — agent log lines are free-form ("connect
+    /// failed: ...", "remove_key failed").
+    pub fn last_log_lines(&self, task_ids: &[i64]) -> HashMap<i64, String> {
+        if task_ids.is_empty() {
+            return HashMap::new();
+        }
+        let placeholders = task_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT task_id, line FROM task_logs
+             WHERE task_id IN ({placeholders})
+             ORDER BY seq ASC"
+        );
+        let Ok(mut stmt) = self.conn.prepare(&sql) else {
+            return HashMap::new();
+        };
+        let params: Vec<&i64> = task_ids.iter().collect();
+        let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(params), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        }) else {
+            return HashMap::new();
+        };
+        // Rows arrive oldest-first; keep per-task newest line and newest
+        // error-looking line as we go
+        let mut last: HashMap<i64, String> = HashMap::new();
+        let mut last_err: HashMap<i64, String> = HashMap::new();
+        for row in rows.flatten() {
+            let (id, line) = row;
+            let lower = line.to_lowercase();
+            if lower.contains("fail") || lower.contains("error") {
+                last_err.insert(id, line.clone());
+            }
+            last.insert(id, line);
+        }
+        // An error-looking line is the better explanation when one exists
+        for (id, err) in last_err {
+            last.insert(id, err);
+        }
+        last
     }
 
     // The source_credentials table is kept (rows survive; migration does not
