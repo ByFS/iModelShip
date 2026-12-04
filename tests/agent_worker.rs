@@ -194,7 +194,7 @@ fn agent_config(base: &str) -> Arc<AgentConfig> {
         heartbeat_secs: Duration::from_millis(10),
         max_running: 2,
         retry_limit: 3,
-        source_host: "src.internal".into(),
+        source_host: Some("src.internal".into()),
         source_user: "svc".into(),
         source_pass: Some("pw".into()),
         identity: None,

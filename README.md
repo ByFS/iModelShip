@@ -118,9 +118,9 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | `IMS_HEARTBEAT_SECS` | `20` | 心跳间隔(秒), 必须小于租约时长 |
 | `IMS_MAX_RUNNING` | `2` | 并发任务数上限 |
 | `IMS_RETRY_LIMIT` | `3` | 与调度器一致的重试上限 |
-| `IMS_SOURCE_HOST` | `127.0.0.1` | 源节点主机(catalog 枚举用) |
-| `IMS_SOURCE_USER` | `root` | 源节点 SSH 用户 |
-| `IMS_SOURCE_PASS` | — | 源节点 SSH 密码 |
+| `IMS_SOURCE_HOST` | — (不配) | 仅远程源节点需要: 源节点与 agent 不同机时配置, catalog 走 SSH 扫描; 不配 = agent 与源节点同机, 直接读本机 `IMS_MODEL_ROOT`, 零 SSH 零凭据 |
+| `IMS_SOURCE_USER` | `root` | 远程源节点 SSH 用户(仅 `IMS_SOURCE_HOST` 配置时使用) |
+| `IMS_SOURCE_PASS` | — | 远程源节点 SSH 密码(仅 `IMS_SOURCE_HOST` 配置时使用) |
 | `IMS_IDENTITY` | — | keyless 目标机私钥路径 |
 | `IMS_MODEL_ROOT` | — (必填) | 源节点模型权重目录, catalog 枚举与 rsync 传输的读取起点 |
 | `IMS_TARGET_ROOT` | `/data/models` | 目标机落盘根目录 |

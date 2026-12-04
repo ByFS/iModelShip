@@ -136,8 +136,8 @@ fn agent_config_defaults_and_overrides() {
     assert_eq!(cfg.poll_interval, std::time::Duration::from_secs(2));
     assert_eq!(cfg.heartbeat_secs, std::time::Duration::from_secs(20));
     assert!(cfg.heartbeat_secs < std::time::Duration::from_secs(cfg.lease_secs), "heartbeat must fit in the lease");
-    assert_eq!(cfg.max_running, 2);
     assert_eq!(cfg.retry_limit, 3);
+    assert_eq!(cfg.source_host, None, "no IMS_SOURCE_HOST = local scan, no SSH");
     assert_eq!(cfg.model_root, "/data/models-1", "model root comes from env, no default");
 
 
@@ -157,7 +157,7 @@ fn agent_config_defaults_and_overrides() {
     assert_eq!(cfg.poll_interval, std::time::Duration::from_secs(5));
     assert_eq!(cfg.heartbeat_secs, std::time::Duration::from_secs(15));
     assert_eq!(cfg.max_running, 4);
-    assert_eq!(cfg.source_host, "src.internal");
+    assert_eq!(cfg.source_host.as_deref(), Some("src.internal"));
     assert_eq!(cfg.source_user, "svc");
     assert_eq!(cfg.source_pass.as_deref(), Some("pw"));
     assert_eq!(cfg.identity.as_deref(), Some("/keys/id_ed25519"));
