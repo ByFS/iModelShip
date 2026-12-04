@@ -40,6 +40,7 @@ flowchart LR
 - keyless 免密登录: 目标机免密, 代理经 `IMS_IDENTITY` 私钥直连目标机(无需目标机密码)
 - 代理 catalog 循环: 每 30s 枚举源节点模型并上报, 源不可达时上报 `source_ok=false`
 - 多 agent 支持: 每个隔离网络一套 `ims-agent`(`IMS_AGENT_ID` 区分), 任务提交时显式选 agent, claim 只发给匹配 agent; catalog 按 agent 分键合并展示
+- Agent 凭据管理: 每个凭据绑定一个 agent_id, Web 设置页生成/吊销; 明文只在生成时显示一次, 库里只存 SHA-256; 生成过凭据后全局共享 token 失效
 
 ## 目录结构
 
@@ -117,7 +118,7 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `IMS_DISPATCHER_URL` | `http://127.0.0.1:8080` | 调度器地址 |
-| `IMS_AGENT_TOKEN` | — (必填) | Bearer token, 与调度器 `IMS_AGENT_TOKEN` 一致 |
+| `IMS_AGENT_TOKEN` | — (必填) | 接入凭据: 从调度器 Web 设置页"Agent 凭据"生成后填入 (兼容: 未生成过凭据时也可与调度器 `IMS_AGENT_TOKEN` 一致) |
 | `IMS_AGENT_ID` | `default` | agent 身份标识: 每个隔离网络部署一个 agent 时各自唯一, 任务提交可指定路由到该 agent |
 | `IMS_POLL_INTERVAL` | `2` | claim 轮询间隔(秒) |
 | `IMS_HEARTBEAT_SECS` | `20` | 心跳间隔(秒), 必须小于租约时长 |
@@ -145,6 +146,8 @@ curl http://127.0.0.1:8080/healthz   # -> ok
 | POST | `/api/users/{id}/role` | 修改角色 |
 | GET | `/api/models` | 模型目录(全部 agent catalog 合并视图) |
 | GET | `/api/agents` | 已注册 agent 列表(在线状态 / 模型数 / 源可达) |
+| GET/POST | `/api/agent-tokens` | 凭据列表 / 生成凭据(明文仅创建响应可见一次) |
+| POST | `/api/agent-tokens/{id}/revoke` | 吊销凭据(立即生效) |
 | GET | `/api/status` | 分发器/队列/源节点在线状态 |
 | GET/POST | `/api/source-credential` | 源节点凭据 |
 | POST | `/api/source-credential/test` | 测试源节点连通性 |

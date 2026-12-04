@@ -11,6 +11,13 @@ use ims::agent::exec::RealExecutor;
 use ims::agent::worker::run_agent;
 
 pub async fn run() -> anyhow::Result<()> {
+    // Help wins over config validation: `--help`/`-h` must print usage
+    // even when the environment is unconfigured
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        print!("{}", HELP);
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -22,6 +29,7 @@ pub async fn run() -> anyhow::Result<()> {
         Ok(c) => Arc::new(c),
         Err(e) => {
             eprintln!("ims-agent: {e}");
+            eprintln!("ims-agent: run with --help for the variable list");
             std::process::exit(1);
         }
     };
@@ -40,6 +48,44 @@ pub async fn run() -> anyhow::Result<()> {
     // The task worker runs on the main task forever
     run_agent(cfg, Arc::new(RealExecutor), client).await
 }
+
+/// Usage text for `--help`. ims-agent has no subcommands: everything is
+/// environment-driven, so help lists the variables and their defaults.
+const HELP: &str = "\
+ims-agent — iModelShip transfer agent
+
+Runs on (or beside) the model source node. Pulls tasks from the dispatcher
+and drives source->target SSH/rsync transfers. No subcommands; configure
+by environment.
+
+Usage:
+  ims-agent
+
+Environment:
+  IMS_AGENT_TOKEN        (required) shared bearer token, must match the
+                         dispatcher's IMS_AGENT_TOKEN
+  IMS_AGENT_ID           agent identity for multi-network routing
+                         (default: default)
+  IMS_DISPATCHER_URL     dispatcher base URL (default: http://127.0.0.1:8080)
+  IMS_POLL_INTERVAL      claim poll cadence in seconds (default: 2)
+  IMS_LEASE_SECS         lease length in seconds (default: 60)
+  IMS_HEARTBEAT_SECS     heartbeat cadence in seconds (default: 20, must
+                         stay below IMS_LEASE_SECS)
+  IMS_MAX_RUNNING        concurrent task limit (default: 2)
+  IMS_RETRY_LIMIT        requeue limit (default: 3)
+  IMS_SOURCE_HOST        source node host for catalog scans
+                         (default: 127.0.0.1)
+  IMS_SOURCE_USER        source node SSH user (default: root)
+  IMS_SOURCE_PASS        source node SSH password
+  IMS_IDENTITY           private key for keyless target logins
+  IMS_MODEL_ROOT         model root on the source node
+                         (default: /mnt/models)
+  IMS_TARGET_ROOT        landing root on target machines
+                         (default: /data/models)
+
+Example:
+  IMS_AGENT_TOKEN=secret IMS_AGENT_ID=net-a ./ims-agent
+";
 
 fn main() -> anyhow::Result<()> {
     // Multi-threaded runtime: transfers, heartbeats and the catalog loop
