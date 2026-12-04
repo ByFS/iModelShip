@@ -230,3 +230,81 @@ async fn client_maps_409_to_conflict() {
     let res = client.report(7, &rep).await;
     assert!(res.is_err(), "409 surfaces as an error for the worker loop");
 }
+
+#[tokio::test]
+async fn client_maps_401_claim_to_unauthorized() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    // The fake answers every claim with the given status
+    let app = fake_dispatcher(seen.clone(), StatusCode::UNAUTHORIZED, StatusCode::OK);
+    let srv = axum::serve(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        app,
+    );
+    let addr = srv.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = srv.await;
+    });
+
+    let client = Client::new(&format!("http://{addr}"), "revoked", "net-a").unwrap();
+    let err = client.claim().await.unwrap_err();
+    assert_eq!(err, ims::agent::client::ClientError::Unauthorized);
+}
+
+#[tokio::test]
+async fn client_maps_401_report_to_unauthorized() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let app = fake_dispatcher(seen.clone(), StatusCode::OK, StatusCode::UNAUTHORIZED);
+    let srv = axum::serve(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        app,
+    );
+    let addr = srv.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = srv.await;
+    });
+
+    let client = Client::new(&format!("http://{addr}"), "revoked", "net-a").unwrap();
+    let rep = Report {
+        generation: 1,
+        seq: 1,
+        state: None,
+        result: None,
+        progress: None,
+        speed: None,
+        transferred: None,
+        logs: vec![],
+    };
+    let err = client.report(7, &rep).await.unwrap_err();
+    assert_eq!(err, ims::agent::client::ClientError::Unauthorized);
+}
+
+#[tokio::test]
+async fn client_maps_409_report_to_conflict_variant() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let app = fake_dispatcher(seen.clone(), StatusCode::OK, StatusCode::CONFLICT);
+    let srv = axum::serve(
+        tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        app,
+    );
+    let addr = srv.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = srv.await;
+    });
+
+    let client = Client::new(&format!("http://{addr}"), "t0", "net-a").unwrap();
+    let rep = Report {
+        generation: 1,
+        seq: 1,
+        state: None,
+        result: None,
+        progress: None,
+        speed: None,
+        transferred: None,
+        logs: vec![],
+    };
+    let err = client.report(7, &rep).await.unwrap_err();
+    assert!(
+        matches!(err, ims::agent::client::ClientError::Conflict(_)),
+        "409 is a Conflict variant, got {err:?}"
+    );
+}

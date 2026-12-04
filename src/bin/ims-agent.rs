@@ -85,6 +85,11 @@ Usage:
     (systemd ExecStartPre uses this; a missing required variable
      exits 1 with the offending name on stderr)
 
+Exits with status 1 after 3 consecutive claim rejections (HTTP 401):
+the credential was revoked in the dispatcher web UI. Regenerate it
+there and update this machine's environment file; network errors are
+never fatal and retry on the next poll.
+
 Environment:
   IMS_AGENT_TOKEN        (required) credential minted in the dispatcher
                          web UI (settings -> agent credentials)
