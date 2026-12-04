@@ -1,0 +1,198 @@
+//! The `--probe-ssh` diagnostic: run the exact production SSH path
+//! (russh TCP connect -> password/key auth -> channel exec 'uname -m')
+//! against one target and print every step. Field use: when a transfer
+//! dies on "no exit status" while OpenSSH's own client works on the same
+//! host+credentials, this probe shows which step diverges.
+//!
+//! Not part of the normal agent loop: `maybe_run` returns None unless
+//! the first argument is `--probe-ssh`, so systemd units are unaffected.
+
+use crate::exec::ssh::Ssh;
+
+/// Usage printed when --probe-ssh gets the wrong arguments
+const PROBE_USAGE: &str = "usage: ims-agent --probe-ssh HOST USER [--pass ENV_VAR_NAME] [--key KEY_PATH] [--cmd COMMAND]";
+
+/// Parse `--probe-ssh HOST USER [--pass ENV_VAR_NAME] [--key KEY_PATH] [--cmd COMMAND]`
+/// from the raw argv. Errors are usage strings for the caller to print.
+fn parse_args(args: &[String]) -> Result<Option<ProbeSpec>, String> {
+    // args[0] is the binary name; look for --probe-ssh anywhere
+    let Some(pos) = args.iter().position(|a| a == "--probe-ssh") else {
+        return Ok(None);
+    };
+    let rest = &args[pos + 1..];
+    if rest.len() < 2 {
+        return Err(PROBE_USAGE.to_string());
+    }
+    let mut spec = ProbeSpec {
+        host: rest[0].clone(),
+        user: rest[1].clone(),
+        pass: None,
+        key: None,
+        cmd: "uname -m".to_string(),
+    };
+    let mut i = 2;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--pass" => {
+                let Some(name) = rest.get(i + 1) else {
+                    return Err(PROBE_USAGE.to_string());
+                };
+                // Read now, not later: the environment may change while
+                // the probe sleeps between steps
+                let Some(v) = std::env::var(name).ok().filter(|v| !v.is_empty()) else {
+                    return Err(format!("environment variable {name} is empty or unset"));
+                };
+                spec.pass = Some(v);
+                i += 2;
+            }
+            "--key" => {
+                let Some(k) = rest.get(i + 1) else {
+                    return Err(PROBE_USAGE.to_string());
+                };
+                spec.key = Some(k.clone());
+                i += 2;
+            }
+            "--cmd" => {
+                let Some(c) = rest.get(i + 1) else {
+                    return Err(PROBE_USAGE.to_string());
+                };
+                spec.cmd = c.clone();
+                i += 2;
+            }
+            other => return Err(format!("unknown probe argument {other:?}\n{PROBE_USAGE}")),
+        }
+    }
+    Ok(Some(spec))
+}
+
+/// What one probe run targets
+struct ProbeSpec {
+    host: String,
+    user: String,
+    pass: Option<String>,
+    key: Option<String>,
+    cmd: String,
+}
+
+/// Run the probe if `--probe-ssh` is present; returns the process exit
+/// code when the probe ran (None = not a probe invocation, continue as
+/// the agent). Every step prints so the output can be pasted as-is.
+pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
+    let Some(spec) = parse_args(args).map_err(|e| anyhow::anyhow!("{e}"))? else {
+        return Ok(None);
+    };
+
+    println!("ims-agent SSH probe — the exact production russh path");
+    println!("target: {}@{} (command: {:?})", spec.user, spec.host, spec.cmd);
+
+    let t0 = std::time::Instant::now();
+    println!("[1/3] connecting (russh client, same config as transfers)...");
+    let ssh = match &spec.key {
+        Some(path) => {
+            println!("      auth: publickey via {path}");
+            Ssh::connect_with_key(&spec.host, &spec.user, path).await
+        }
+        None => {
+            println!("      auth: password ({} characters)", spec.pass.as_ref().map(|p| p.len()).unwrap_or(0));
+            let pass = match &spec.pass {
+                Some(p) => Some(p.as_str()),
+                None => {
+                    eprintln!("probe failed: no password. Pass --pass ENV_VAR_NAME or --key KEY_PATH");
+                    return Ok(Some(2));
+                }
+            };
+            Ssh::connect(&spec.host, &spec.user, pass).await
+        }
+    };
+    let ssh = match ssh {
+        Ok(s) => {
+            println!("      connected + authenticated in {:?}", t0.elapsed());
+            s
+        }
+        Err(e) => {
+            eprintln!("      FAILED: {e}");
+            return Ok(Some(1));
+        }
+    };
+
+    println!("[2/3] opening channel and running {:?}...", spec.cmd);
+    let t1 = std::time::Instant::now();
+    match ssh.exec(&spec.cmd).await {
+        Ok((code, stdout, stderr)) => {
+            println!("      exec finished in {:?}, exit code {code}", t1.elapsed());
+            println!("[3/3] output:");
+            if !stdout.trim().is_empty() {
+                println!("      stdout: {}", stdout.trim());
+            }
+            if !stderr.trim().is_empty() {
+                println!("      stderr: {}", stderr.trim());
+            }
+            println!("probe OK — the production path works against this target");
+            Ok(Some(if code == 0 { 0 } else { code }))
+        }
+        Err(e) => {
+            eprintln!("      exec FAILED: {e}");
+            eprintln!("probe reproduced the failure — the diagnostics above tell where the channel broke");
+            Ok(Some(1))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(rest: &[&str]) -> Vec<String> {
+        std::iter::once("ims-agent".to_string())
+            .chain(rest.iter().map(|s| s.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn not_a_probe_returns_none() {
+        assert!(parse_args(&argv(&["--validate-config"])).unwrap().is_none());
+        assert!(parse_args(&argv(&[])).unwrap().is_none());
+    }
+
+    #[test]
+    fn minimal_probe_parses_host_user() {
+        let spec = parse_args(&argv(&["--probe-ssh", "10.10.11.2", "root"]))
+            .unwrap()
+            .expect("spec");
+        assert_eq!(spec.host, "10.10.11.2");
+        assert_eq!(spec.user, "root");
+        assert_eq!(spec.cmd, "uname -m", "default command is the production one");
+        assert!(spec.pass.is_none());
+        assert!(spec.key.is_none());
+    }
+
+    #[test]
+    fn flags_parse_in_any_position() {
+        std::env::set_var("IMS_TEST_PROBE_PW", "swordfish");
+        let spec = parse_args(&argv(&[
+            "--probe-ssh", "h", "u", "--cmd", "id", "--pass", "IMS_TEST_PROBE_PW",
+        ]))
+        .unwrap()
+        .expect("spec");
+        assert_eq!(spec.cmd, "id");
+        assert_eq!(spec.pass.as_deref(), Some("swordfish"));
+        std::env::remove_var("IMS_TEST_PROBE_PW");
+    }
+
+    #[test]
+    fn missing_host_is_a_usage_error() {
+        assert!(parse_args(&argv(&["--probe-ssh"])).is_err());
+        assert!(parse_args(&argv(&["--probe-ssh", "only-host"])).is_err());
+    }
+
+    #[test]
+    fn unknown_flag_is_a_usage_error() {
+        assert!(parse_args(&argv(&["--probe-ssh", "h", "u", "--wat"])).is_err());
+    }
+
+    #[test]
+    fn missing_pass_env_is_rejected() {
+        assert!(parse_args(&argv(&["--probe-ssh", "h", "u", "--pass", "IMS_DEFINITELY_UNSET_XYZ"]))
+            .is_err());
+    }
+}

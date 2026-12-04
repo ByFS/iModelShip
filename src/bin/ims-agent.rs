@@ -8,6 +8,7 @@ use ims::agent::catalog::CatalogLoop;
 use ims::agent::client::Client;
 use ims::agent::config::AgentConfig;
 use ims::agent::exec::RealExecutor;
+use ims::agent::probe;
 use ims::agent::worker::run_agent;
 
 pub async fn run() -> anyhow::Result<()> {
@@ -16,6 +17,16 @@ pub async fn run() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         print!("{}", HELP);
         return Ok(());
+    }
+    // SSH diagnostic probe: exercise the exact production russh path
+    // (connect -> authenticate -> exec 'uname -m') against one target,
+    // printing every step. Run it on the agent machine when a transfer
+    // dies on "no exit status" — the step-by-step output shows where the
+    // channel breaks where OpenSSH's own client cannot reproduce it.
+    // Passes the plain command line through to the probe module.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = probe::maybe_run(&args).await? {
+        std::process::exit(code);
     }
     // Config preflight for systemd ExecStartPre: validate the same
     // from_env + client checks the real startup path uses, then exit 0.
@@ -84,6 +95,10 @@ Usage:
   ims-agent --validate-config  check the environment then exit
     (systemd ExecStartPre uses this; a missing required variable
      exits 1 with the offending name on stderr)
+  ims-agent --probe-ssh HOST USER [--pass ENV_VAR] [--key KEY_PATH] [--cmd COMMAND]
+    (diagnostic only: run the production SSH path against one target
+     and print every step — use it when a transfer dies on
+     \"no exit status\" that manual ssh does not reproduce)
 
 Exits with status 1 after 3 consecutive claim rejections (HTTP 401):
 the credential was revoked in the dispatcher web UI. Regenerate it
