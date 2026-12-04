@@ -83,7 +83,9 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("id=\"genTokenBtn\""), "credential generate button present");
     assert!(html.contains("function copyText("), "one-click copy helper present");
     assert!(html.contains("showModelDetail"), "model row click opens detail preview");
-    assert!(html.contains("点击模型查看详情"), "preview empty-state text matches click behavior");
+    assert!(html.contains("id=\"toStep2\""), "wizard step1 next button present");
+    assert!(html.contains("id=\"toStep3\""), "wizard step2 next button present");
+    assert!(html.contains("id=\"launchBtn\""), "wizard launch button present");
 }
 
 #[tokio::test]
