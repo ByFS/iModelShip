@@ -23,9 +23,6 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | POST | `/api/users/{id}/role` | 改角色 | admin |
 | GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图) | session |
 | GET | `/api/status` | 队列状态 | session |
-| GET | `/api/source-credential` | 源节点凭据 (密码脱敏) | session |
-| POST | `/api/source-credential` | 保存源节点凭据 | session |
-| POST | `/api/source-credential/test` | 实测凭据连通性 | session |
 | GET | `/api/tasks` | 任务列表 | session |
 | POST | `/api/tasks` | 创建任务, 见下 | session |
 | GET | `/api/tasks/{id}` | 任务详情, 含模型与日志 | session |

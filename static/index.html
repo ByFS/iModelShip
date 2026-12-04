@@ -779,26 +779,6 @@
       <section class="section" id="view-settings" hidden>
         <div class="admin-grid">
           <div class="card" style="margin-bottom:0;">
-            <h2>源连接设置</h2>
-            <div class="field">
-              <label class="field-label">源主机</label>
-              <input id="src-host" type="text" placeholder="192.0.2.210">
-            </div>
-            <div class="field">
-              <label class="field-label">账号</label>
-              <input id="src-user" type="text" placeholder="root">
-            </div>
-            <div class="field">
-              <label class="field-label">密码</label>
-              <input id="src-pass" type="password" placeholder="••••••">
-            </div>
-            <div style="display:flex;gap:8px;">
-              <button class="btn" id="testSrcBtn">测试连接</button>
-              <button class="btn-primary" id="saveSrcBtn">保存</button>
-            </div>
-            <div class="hint-block" id="srcStatus">尚未配置源连接, 填好账号密码后保存</div>
-          </div>
-          <div class="card" style="margin-bottom:0;">
             <h2>用户管理</h2>
             <div id="userList"></div>
             <div class="d-sec">新建用户</div>
@@ -1274,16 +1254,6 @@
   /* ================= 设置(管理员) ================= */
   function renderAdmin(){
     renderUserList();
-    // 源连接: 从后端读取已保存的 host/user, 密码不回显
-    api('/api/source-credential').then(function(sc){
-      $('src-host').value = sc.host || '';
-      $('src-user').value = sc.user || '';
-      $('src-pass').value = '';
-      $('srcStatus').textContent = '已配置源连接(' + (sc.host||'-') + '), 填新密码可更新';
-    }).catch(function(){
-      $('src-host').value = ''; $('src-user').value = ''; $('src-pass').value = '';
-      $('srcStatus').textContent = '尚未配置源连接, 填好账号密码后保存';
-    });
   }
   // Agent 注册表: 每个 agent 一行, 在线状态 + 模型数 + 源可达
   function renderAgentList(){
@@ -1426,25 +1396,6 @@
       .then(function(){ toast('已吊销'); renderTokens(); renderAgentList(); })
       .catch(function(e){ toast('吊销失败: ' + e.message); });
   }
-  function saveSource(){
-    var host = $('src-host').value.trim();
-    var user = $('src-user').value.trim();
-    var pass = $('src-pass').value;
-    if(!host || !user || !pass){ $('srcStatus').textContent = '请填写源主机、账号和密码'; return; }
-    api('/api/source-credential', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({host:host, user:user, pass:pass}) })
-      .then(function(){ $('src-pass').value=''; $('srcStatus').textContent='已保存源连接设置'; toast('源连接设置已保存'); })
-      .catch(function(e){ $('srcStatus').textContent='保存失败: '+e.message; });
-  }
-  function testSource(){
-    var host = $('src-host').value.trim();
-    var user = $('src-user').value.trim();
-    var pass = $('src-pass').value;
-    if(!host || !user || !pass){ $('srcStatus').textContent = '请填写源主机、账号和密码后再测试'; return; }
-    $('srcStatus').textContent = '正在测试连接...';
-    api('/api/source-credential/test', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({host:host, user:user, pass:pass}) })
-      .then(function(r){ $('srcStatus').textContent = r.ok ? '连接成功' : '连接失败: ' + (r.error||''); })
-      .catch(function(e){ $('srcStatus').textContent = '测试失败: '+e.message; });
-  }
   function renderUserList(){
     api('/api/users').then(function(users){
       var el = $('userList');
@@ -1533,8 +1484,6 @@
     $('accountSave').addEventListener('click', saveAccount);
     $('accountModal').addEventListener('click', function(e){ if(e.target === $('accountModal')) closeAccount(); });
     $('addUserBtn').addEventListener('click', addUser);
-    $('testSrcBtn').addEventListener('click', testSource);
-    $('saveSrcBtn').addEventListener('click', saveSource);
     document.addEventListener('click', closeDrops);
     $('search').addEventListener('input', function(e){ searchVal = e.target.value; renderTree(); renderChips(); });
     $('ip').addEventListener('input', validate);

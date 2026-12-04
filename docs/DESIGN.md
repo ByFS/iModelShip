@@ -84,7 +84,7 @@ agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临
 - `tasks`: 任务主表, 含路由列 `requested_agent`, 含 lease/claim 扩展列 (`agent_id` `assigned_at` `lease_expires_at` `attempts` `generation` `report_seq`), 迁移逐列 ALTER, 重复列报错 (SQLITE_ERROR code 1) 视为已迁移
 - `task_models` / `task_logs`: 模型清单与有序日志
 - `users`: 账号与角色, 密码 Argon2id 哈希
-- `source_credentials`: 源节点凭据, 密码用 `IMS_SECRET` 派生 AES 密钥加密落盘; 目标机密码不落盘, 只在调度器内存注册表里随任务生命周期存活, 调度器重启后孤儿任务拒绝被领取 (C14)
+- `source_credentials`: 表保留(历史数据不删), 但 API 已移除 — 传输代理在源节点本地枚举 catalog 并上报, 调度器不再需要源节点凭据; 目标机密码不落盘, 只在调度器内存注册表里随任务生命周期存活, 调度器重启后孤儿任务拒绝被领取 (C14)
 
 ## 8. 已知边界与取舍
 

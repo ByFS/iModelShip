@@ -1,7 +1,6 @@
 pub mod agent;
 pub mod cli;
 pub mod config;
-pub mod crypto;
 pub mod queue;
 pub mod store;
 
