@@ -2,22 +2,21 @@
 
 iModelShip 的总体架构与关键设计决策, 接口契约见 `docs/API.md`, 使用方式见 `docs/cli.md` 与 README
 
-## 1. 拆分: 控制面 ims + 数据面 ims-agent
+## 1. 拆分: 控制器 ims + 调度器 ims-agent
 
-调度器 `ims` 不执行任何传输, 只做任务编排与状态机; 传输代理 `ims-agent` 跑在源节点侧, 领取任务后在源节点与目标机之间建立直达数据通路
+控制器 `ims` 不执行任何传输, 只做任务编排与状态机; 调度器 `ims-agent` 领取任务后, 从本机模型仓库目录与目标机之间建立直达数据通路
 
 ```mermaid
 flowchart LR
-    UI[浏览器 UI] -->|REST + SSE| IMS[ims 调度器]
+    UI[浏览器 UI] -->|REST + SSE| IMS[控制器 ims]
     IMS -->|SQLite| DB[(ims.db)]
-    AG[ims-agent] -->|claim 轮询| IMS
+    AG[调度器 ims-agent] -->|claim 轮询| IMS
     AG -->|report / heartbeat / catalog| IMS
-    AG -->|SSH 管理面| TGT[目标机器]
-    SRC[源节点 rsync] -->|数据面直达| TGT
-    AG -->|上传 icheck 执行| TGT
+    AG -->|SSH 管理面| TGT[目标机]
+    AG -->|rsync 从本机仓库直推 + icheck 上传| TGT
 ```
 
-- 数据不经过调度器与代理进程: agent 只做编排与 SSH 管理面操作, rsync 由源节点直接向目标机推
+- 数据不经过控制器: ims-agent 从本机模型仓库目录直接 rsync 推向目标机, 控制器只看状态
 - agent 零持久状态: 任务所需的全部上下文 (目标凭据, 模型清单, 校验开关) 都由 claim 响应携带, agent 重启不丢任务
 - 认证两层: 管理面 REST 走 session cookie, agent 端点走 `Authorization: Bearer <IMS_AGENT_TOKEN>` 共享令牌
 
@@ -51,7 +50,7 @@ stateDiagram-v2
 
 ## 4. 多 agent 路由与注册
 
-隔离网络场景: 每个网络一套 agent + 源节点, 调度器跨网络统一编排
+隔离网络场景: 每个网络一套调度器 ims-agent (模型仓库目录在它本机), 控制器跨网络统一编排
 
 - 身份: 凭据绑定 agent_id, 认证中间件按凭据行注入请求身份 (自报 `x-ims-agent-id` 头仅展示, 不可伪造身份); claim/report/catalog 任意接触点自动 upsert 进 `agents` 表 (首次注册, 之后只刷 `last_seen`)
 - 凭据: `agent_tokens` 表 (agent_id, token_hash UNIQUE, created_at, revoked_at), UI 生成/吊销; 明文只在创建响应出现一次; 认证走 SHA-256 + 内存缓存 (吊销时清缓存, 立即生效); 表里存在任何有效凭据时, 兼容的全局 `IMS_AGENT_TOKEN` 立即失效
@@ -84,7 +83,7 @@ agent 用任务目标凭据登录一次, 注入一把带任务标记注释的临
 - `tasks`: 任务主表, 含路由列 `requested_agent`, 含 lease/claim 扩展列 (`agent_id` `assigned_at` `lease_expires_at` `attempts` `generation` `report_seq`), 迁移逐列 ALTER, 重复列报错 (SQLITE_ERROR code 1) 视为已迁移
 - `task_models` / `task_logs`: 模型清单与有序日志
 - `users`: 账号与角色, 密码 Argon2id 哈希
-- `source_credentials`: 表保留(历史数据不删), 但 API 已移除 — 传输代理在源节点本地枚举 catalog 并上报, 调度器不再需要源节点凭据; 目标机密码不落盘, 只在调度器内存注册表里随任务生命周期存活, 调度器重启后孤儿任务拒绝被领取 (C14)
+- `source_credentials`: 表保留(历史数据不删), 但 API 已移除 — 调度器在本机模型仓库目录枚举 catalog 并上报, 仓库凭据不需要; 目标机密码不落盘, 只在控制器内存注册表里随任务生命周期存活, 控制器重启后孤儿任务拒绝被领取 (C14)
 
 ## 8. 已知边界与取舍
 
