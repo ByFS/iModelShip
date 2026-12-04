@@ -1296,23 +1296,28 @@
   function renderTokens(){
     var el = $('tokenList');
     if(!el){ return; }
-    api('/api/agent-tokens').then(function(list){
+    // 设备状态 (在线/离线) 来自 /api/agents, 按 agent_id 关联进凭据行
+    var agentsReq = api('/api/agents').then(function(a){ return a; }, function(){ return []; });
+    Promise.all([api('/api/agent-tokens'), agentsReq]).then(function(rs){
+      var list = rs[0] || [];
+      var onlineByAgent = {};
+      (rs[1] || []).forEach(function(a){ onlineByAgent[a.agent] = a.online; });
       el.textContent = '';
-      if(!(list || []).length){
+      if(!list.length){
         var p = document.createElement('div');
         p.className = 'hint-block';
         p.textContent = '尚未生成任何凭据; 为每个 agent 生成一个后, 调度器只认这些凭据';
         el.appendChild(p);
         return;
       }
-      // 表格式凭据列表: ID / 来源 IP / 状态 / 操作
+      // 一张表: ID / IP / 凭据状态 / 设备状态 / 操作
       // 前端同层守约: 只有已吊销的行才渲染删除按钮, 有效凭据只可吊销
       var wrap = document.createElement('div');
       wrap.className = 'tbl-wrap';
       var tbl = document.createElement('table');
       tbl.className = 'tbl';
       tbl.innerHTML = '<thead><tr>'
-        + '<th>Agent ID</th><th>来源 IP</th><th>状态</th><th style="text-align:right;">操作</th>'
+        + '<th>Agent ID</th><th>来源 IP</th><th>凭据状态</th><th>设备状态</th><th style="text-align:right;">操作</th>'
         + '</tr></thead><tbody></tbody>';
       var tb = tbl.querySelector('tbody');
       list.forEach(function(t){
@@ -1325,6 +1330,9 @@
         ipTd.textContent = t.last_ip || '-';
         var stTd = document.createElement('td');
         stTd.innerHTML = '<span class="dot ' + (t.revoked_at ? 'err' : 'ok') + '"></span> ' + (t.revoked_at ? '已吊销' : '有效');
+        var devTd = document.createElement('td');
+        var online = onlineByAgent[t.agent_id];
+        devTd.innerHTML = '<span class="dot ' + (online ? 'ok' : 'err') + '"></span> ' + (online ? '在线' : '离线');
         var opTd = document.createElement('td');
         opTd.style.textAlign = 'right';
         if(!t.revoked_at){
@@ -1340,7 +1348,7 @@
           del.onclick = function(){ deleteToken(t.row_id, t.agent_id); };
           opTd.appendChild(del);
         }
-        tr.appendChild(idTd); tr.appendChild(ipTd); tr.appendChild(stTd); tr.appendChild(opTd);
+        tr.appendChild(idTd); tr.appendChild(ipTd); tr.appendChild(stTd); tr.appendChild(devTd); tr.appendChild(opTd);
         tb.appendChild(tr);
       });
       wrap.appendChild(tbl);
