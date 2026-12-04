@@ -29,10 +29,9 @@ pub async fn claim(
     let (pass, keyless) = st.runner.creds_for(task.id).unwrap_or((None, false));
 
     // The claim carries only what the dispatcher alone knows: the task,
-    // its target credentials and the requested agent. The model repo
-    // root, target root and keyless identity live in the agent's own
-    // environment — the dispatcher holds no repository-side credentials
-    // and never ships them again.
+    // its target credentials, its routing and — when the submitter asked
+    // for a task-level landing root — that override. The model repo root
+    // and keyless identity stay in the agent's own environment.
     Json(json!({
         "id": task.id,
         "generation": task.generation,
@@ -49,6 +48,7 @@ pub async fn claim(
         "pass": pass,
         "keyless": keyless,
         "agent": task.requested_agent,
+        "target_root": task.target_root,
     }))
     .into_response()
 }

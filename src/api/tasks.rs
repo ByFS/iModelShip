@@ -2,6 +2,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,6 +25,10 @@ pub struct CreateTask {
     /// network's agent); None/empty -> any agent may claim it
     #[serde(default)]
     pub agent: Option<String>,
+    /// Task-level landing root on the target machine. None/empty = the
+    /// claiming agent's own `IMS_TARGET_ROOT` default
+    #[serde(default)]
+    pub target_root: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,7 +88,7 @@ pub async fn get_task(
 pub async fn create_task(
     State(st): State<AppState>,
     Json(body): Json<CreateTask>,
-) -> Json<Value> {
+) -> Response {
     // Resolve each selected model's size/files/anchored from the agent-
     // reported catalog, so the dashboard can show real sizes and the verify
     // flag can be honoured. A not-yet-reported catalog degrades to a size-0
@@ -117,10 +122,29 @@ pub async fn create_task(
         .collect();
 
     let requested = body.agent.as_deref().filter(|a| !a.is_empty());
-    let id = st
-        .runner
-        .submit(&body.ip, &body.user, body.pass, body.keyless, models, requested);
-    Json(json!({"id": id}))
+    // Task-level landing root: optional override, empty == unset. Must be
+    // absolute — a relative path would resolve differently per agent user
+    // and silently scatter the model over the target machine
+    let target_root = body.target_root.as_deref().filter(|r| !r.is_empty());
+    if let Some(root) = target_root {
+        if !std::path::Path::new(root).is_absolute() {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"error": "target_root 必须是绝对路径 (以 / 开头), 例如 /data/weights"})),
+            )
+                .into_response();
+        }
+    }
+    let id = st.runner.submit(crate::queue::runner::TaskSpec {
+        ip: &body.ip,
+        user: &body.user,
+        pass: body.pass,
+        keyless: body.keyless,
+        models,
+        requested_agent: requested,
+        target_root,
+    });
+    (StatusCode::CREATED, Json(json!({"id": id}))).into_response()
 }
 
 pub async fn cancel_task(
