@@ -123,6 +123,11 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("data-sort=\"size\""), "board size column is sortable");
     assert!(html.contains("data-sort=\"time\""), "board time column is sortable");
     assert!(html.contains("setTaskSort"), "board sorting state machine present");
+    // 登录后必须启动 SSE: 会话恢复与登录成功共用 afterAuth, 防"重新登录后不刷新"回归
+    assert!(html.contains("function afterAuth"), "single post-auth bootstrap path");
+    assert!(html.contains("afterAuth(u)"), "login goes through the bootstrap");
+    assert!(html.contains("if(es && es.readyState !== EventSource.CLOSED)"), "SSE connect is idempotent");
+    assert!(html.contains("closeSSE()"), "logout closes the event stream");
     assert!(html.contains("function fmtClock"), "board clock formatter present");
     assert!(html.contains("function logLineHTML"), "log lines render level and clock");
     assert!(html.contains("log-warn"), "warn log level styling present");
