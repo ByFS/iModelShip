@@ -1110,3 +1110,68 @@ async fn token_delete_only_after_revoke() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
+
+/// The token list rows carry the bound agent's last known IP (registry join)
+#[tokio::test]
+async fn token_list_rows_carry_last_ip() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    // Mint a credential for net-a and let "it" claim once from the mock
+    // socket so the registry records a last_ip
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"agent_id":"net-a"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = created["token"].as_str().unwrap().to_string();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["agent_id"] == "net-a")
+        .expect("net-a credential row");
+    // The mock ConnectInfo layer stamps 127.0.0.1
+    assert_eq!(row["last_ip"], "127.0.0.1", "token row carries the agent's source IP");
+    // No secret ever rides along
+    assert!(row.get("token").is_none() && row.get("token_hash").is_none());
+}
