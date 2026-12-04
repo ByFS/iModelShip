@@ -30,6 +30,7 @@ hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", 
 http-body-util = "0.1"
 axum-extra = { version = "0.12.6", features = ["cookie", "cookie-private"] }
 base64 = "0.23.1"
+walkdir = "2"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
