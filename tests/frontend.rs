@@ -88,7 +88,7 @@ async fn root_serves_index_with_title() {
     // 表单校验接线: ip/user/pass oninput + keyless onchange 都要触发 validate
     let validate_bindings = html.matches("validate").count();
     assert!(validate_bindings >= 8, "target form revalidates on every input");
-    assert!(html.contains("id=\"wizard\""), "wizard stepper present");
+    assert!(html.contains("id=\"target-root\""), "target directory input present on the form");
 }
 
 #[tokio::test]

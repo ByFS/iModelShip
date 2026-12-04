@@ -494,8 +494,6 @@
   .sw input:checked + .sw-track{background:var(--accent);}
   .sw input:checked + .sw-track .sw-knob{left:18px;}
   .sw-label{font-size:12px;color:var(--fg);white-space:nowrap;}
-  .keyless-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;}
-  .keyless-row .sw-label{font-size:13px;font-weight:600;}
   .field.disabled{opacity:.5;pointer-events:none;}
   .field.disabled input{background:var(--surface-2);}
 
@@ -742,22 +740,26 @@
                 <label class="field-label">调度器 (agent)</label>
                 <select id="agentSel"><option value="">任意 (自动分配)</option></select>
               </div>
-              <div class="keyless-row">
-                <span class="sw-label">免密登录</span>
-                <label class="sw">
-                  <input type="checkbox" id="keyless">
-                  <span class="sw-track"><span class="sw-knob"></span></span>
-                </label>
-              </div>
               <div class="field" id="field-user">
                 <label class="field-label">账号</label>
                 <input id="user" type="text" placeholder="root">
               </div>
               <div class="field" id="field-pass">
-                <label class="field-label">密码</label>
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <label class="field-label" style="margin-bottom:0;">密码</label>
+                  <label class="sw">
+                    <input type="checkbox" id="keyless">
+                    <span class="sw-track"><span class="sw-knob"></span></span>
+                    <span class="sw-label">免密登录</span>
+                  </label>
+                </div>
                 <input id="pass" type="password" placeholder="••••••">
               </div>
-              <div class="hint-block" id="keyless-hint" style="display:none;">开启后无需输入账号密码, 若免密登录失败将提示该机器不支持免密登录</div>
+              <div class="hint-block" id="keyless-hint" style="display:none;">开启后无需输入密码, 若免密登录失败将提示该机器不支持免密登录</div>
+              <div class="field">
+                <label class="field-label">存放目录 (留空用默认 /data/models)</label>
+                <input id="target-root" type="text" placeholder="/data/models">
+              </div>
             </div>
           </div>
         </div>
@@ -1095,9 +1097,11 @@
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
         + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files</div></div>'+badge+'</div>';
     }).join('');
+    var tr = $('target-root') ? $('target-root').value.trim() : '';
     $('step3-target').innerHTML =
       '<div class="kv"><span class="k">目标机 IP</span><span class="val">'+esc($('ip').value.trim())+'</span></div>'
-      + '<div class="kv"><span class="k">账号</span><span class="val">'+esc($('user').value.trim())+'</span></div>';
+      + '<div class="kv"><span class="k">账号</span><span class="val">'+esc($('user').value.trim())+'</span></div>'
+      + '<div class="kv"><span class="k">存放目录</span><span class="val">'+(tr ? esc(tr) : '默认 (/data/models)')+'</span></div>';
   }
   function validate(){
     var ip = $('ip').value.trim();
@@ -1126,13 +1130,18 @@
       user: $('user').value.trim(),
       pass: $('pass').value,
       keyless: !!$('keyless').checked,
-      verify_map: verifyMap
+      verify_map: verifyMap,
+      target_root: $('target-root') ? $('target-root').value.trim() : ''
     };
     if(agentVal){ payload.agent = agentVal; }
     api('/api/tasks', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(payload) })
       .then(function(r){
         selected = {}; verifyMap = {};
         $('pass').value = '';
+        // 发起成功是会话边界: 表单回干净初态 (免密开关关闭, 密码框恢复显示)
+        $('keyless').checked = false;
+        $('field-pass').style.display = '';
+        $('keyless-hint').style.display = 'none';
         dispatchStep = 1;
         detailId = r.id;
         goTo('detail');
@@ -1561,8 +1570,9 @@
     $('keyless').addEventListener('change', function(){
       var k = $('keyless').checked;
       $('keyless-hint').style.display = k ? '' : 'none';
-      $('pass').disabled = k;
-      if(k) $('pass').value = '';
+      // 免密时整个密码 field 隐藏 (不只是禁用), 取消勾选恢复
+      $('field-pass').style.display = k ? 'none' : '';
+      $('pass').value = '';
       validate();
     });
     var THEME_PATHS = {
