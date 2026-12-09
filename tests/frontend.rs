@@ -90,7 +90,8 @@ async fn root_serves_index_with_title() {
     assert!(validate_bindings >= 8, "target form revalidates on every input");
     assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
     assert!(html.contains("last_error"), "board rows surface the last error line");
-    assert!(html.contains("err-summ"), "error summary style present");
+    assert!(html.contains("code-block"), "startup command renders in a code block");
+    assert!(html.contains("copy-btn"), "code block carries a copy button");
 }
 
 #[tokio::test]
