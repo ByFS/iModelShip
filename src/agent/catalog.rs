@@ -26,30 +26,53 @@ use crate::state::ModelInfo;
 /// How often the agent re-enumerates and pushes the catalog.
 const CATALOG_INTERVAL: Duration = Duration::from_secs(30);
 
-/// The shell script run on the source node: list author dirs, then per
-/// author the model dirs, probing the anchor marker, file count and byte
-/// size. One exec, tab-separated output.
+/// The shell script run on the remote repository: walk from the root,
+/// reporting every directory that directly holds a file (same model
+/// criterion as the local walker), with author = parent dir, platform =
+/// the first-level directory under the root, anchor probe, file count
+/// and byte size. One exec, tab-separated output; pure container
+/// directories are descended, not reported.
 pub fn catalog_script(root: &str) -> String {
     let root = root.trim_end_matches('/');
     format!(
         r#"
-for author in "{root}"/*/; do
-  a=$(basename "$author")
-  for model in "$author"*/; do
-    m=$(basename "$model")
-    anchor=0
-    [ -f "$model.iCheck/anchor/anchor_hash.json" ] && anchor=1
-    files=$(find "$model" -type f 2>/dev/null | wc -l)
-    size=$(du -sb "$model" 2>/dev/null | cut -f1)
-    printf '%s\t%s\t%s\t%s\t%s\n' "$a" "$m" "$size" "$files" "$anchor"
+walk() {{
+  dir="$1"
+  for entry in "$dir"/*/; do
+    [ -d "$entry" ] || continue
+    # Platform of this subtree: the caller's platform if we are already
+    # inside one, else this entry's own name (the root's children ARE
+    # the platform layer). Computed per entry — never assigned to the
+    # caller's variable, which would leak to the next loop iteration.
+    if [ -n "$2" ]; then
+      sub_platform="$2"
+    else
+      sub_platform=$(basename "$entry")
+    fi
+    if find "$entry" -maxdepth 1 -type f 2>/dev/null | head -1 | grep -q .; then
+      # This directory holds files directly: it is a model
+      files=$(find "$entry" -type f 2>/dev/null | wc -l)
+      size=$(du -sb "$entry" 2>/dev/null | cut -f1)
+      anchor=0
+      [ -f "$entry.iCheck/anchor/anchor_hash.json" ] && anchor=1
+      a=$(basename "$(dirname "$entry")")
+      m=$(basename "$entry")
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sub_platform" "$a" "$m" "$size" "$files" "$anchor"
+    else
+      # Pure container: descend with this subtree's platform
+      walk "$entry" "$sub_platform"
+    fi
   done
-done
+}}
+walk "{root}" ""
 "#
     )
 }
 
-/// Parse the tab-separated enumeration output into models. Malformed lines
-/// are skipped; unparseable numbers become 0.
+/// Parse the tab-separated enumeration output into models. Malformed
+/// lines are skipped; unparseable numbers become 0. Lines with five
+/// fields come from an older script without the platform column and
+/// keep an empty platform.
 pub fn parse_catalog_output(out: &str) -> Vec<ModelInfo> {
     let mut models = Vec::new();
     for line in out.lines() {
@@ -57,12 +80,23 @@ pub fn parse_catalog_output(out: &str) -> Vec<ModelInfo> {
         if parts.len() < 5 {
             continue;
         }
+        let (platform, author, name) = if parts.len() >= 6 {
+            (parts[0].to_string(), parts[1].to_string(), parts[2].to_string())
+        } else {
+            (String::new(), parts[0].to_string(), parts[1].to_string())
+        };
+        let (size, files, anchored) = if parts.len() >= 6 {
+            (parts[3].parse().unwrap_or(0), parts[4].parse().unwrap_or(0), parts[5] == "1")
+        } else {
+            (parts[2].parse().unwrap_or(0), parts[3].parse().unwrap_or(0), parts[4] == "1")
+        };
         models.push(ModelInfo {
-            author: parts[0].to_string(),
-            name: parts[1].to_string(),
-            size_bytes: parts[2].parse().unwrap_or(0),
-            files: parts[3].parse().unwrap_or(0),
-            anchored: parts[4] == "1",
+            author,
+            name,
+            size_bytes: size,
+            files,
+            anchored,
+            platform,
         });
     }
     models
@@ -118,15 +152,17 @@ async fn enumerate_ssh(cfg: &AgentConfig, host: &str) -> Result<Vec<ModelInfo>, 
 /// the SSH script assumes and deeper platform/author/model layouts
 /// (HuggingFace, ModelScope) without reporting the platform layers as
 /// models. author = parent directory name, name = the model directory's
-/// own name, so `root/HuggingFace/DeepSeek-R1` reports author=HuggingFace,
-/// name=DeepSeek-R1.
+/// own name; platform = the first-level directory under the root the
+/// model hangs from (equal to the author on flat layouts).
 fn enumerate_local(root: &str) -> Result<Vec<ModelInfo>, String> {
     let root = Path::new(root);
     let mut models = Vec::new();
-    // Directories still to consider: (path, depth from root). Depth 0 is
-    // the configured root itself, which is never a model
-    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
-    while let Some((dir, depth)) = stack.pop() {
+    // Directories still to consider: (path, depth from root, the
+    // first-level directory name this subtree hangs from). Depth 0 is
+    // the configured root itself, which is never a model and carries no
+    // platform yet.
+    let mut stack: Vec<(PathBuf, usize, String)> = vec![(root.to_path_buf(), 0, String::new())];
+    while let Some((dir, depth, platform)) = stack.pop() {
         let entries = dir
             .read_dir()
             .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
@@ -161,11 +197,22 @@ fn enumerate_local(root: &str) -> Result<Vec<ModelInfo>, String> {
                 size_bytes,
                 files,
                 anchored,
+                platform,
             });
         } else {
-            // The root, or a pure container directory: descend
+            // The root, or a pure container directory: descend. Depth-1
+            // children set (or keep) the platform for their subtree —
+            // for flat layouts the platform IS the author-level
+            // directory, matching the definition "first-level dir name"
             for sub in subdirs {
-                stack.push((sub, depth + 1));
+                let sub_platform = if depth == 0 {
+                    sub.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                } else {
+                    platform.clone()
+                };
+                stack.push((sub, depth + 1, sub_platform));
             }
         }
     }
