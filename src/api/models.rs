@@ -14,10 +14,37 @@ use crate::api::auth::session_from;
 use crate::state::AppState;
 
 /// List the models reported by the transfer agents, merged across all
-/// registered agents (same author/name deduped to the newest report).
+/// registered agents (same author/name deduped to the newest report),
+/// each row annotated with its dispatch statistics. Stats are fully
+/// derived: one GROUP BY over task_models JOIN tasks — attempt-based
+/// counting (every task row counts from creation, terminal or in-flight
+/// or cancelled), a model the ledger has never seen reports 0/null.
 pub async fn list_models(State(st): State<AppState>) -> Json<Vec<Value>> {
     let cache = st.catalog.lock().unwrap();
-    Json(cache.merged().iter().map(|m| m.to_json()).collect())
+    let models = cache.merged();
+    drop(cache);
+    let stats = {
+        let db = st.db.lock().unwrap();
+        db.dispatch_stats()
+    };
+    Json(models
+        .iter()
+        .map(|m| {
+            let mut v = m.to_json();
+            let key = (m.author.clone(), m.name.clone());
+            match stats.get(&key) {
+                Some((count, last)) => {
+                    v["dispatch_count"] = json!(count);
+                    v["last_dispatch_at"] = json!(last);
+                }
+                None => {
+                    v["dispatch_count"] = json!(0);
+                    v["last_dispatch_at"] = json!(Option::<i64>::None);
+                }
+            }
+            v
+        })
+        .collect())
 }
 
 /// `GET /api/models/{author}/{name}/history` — every task that ever

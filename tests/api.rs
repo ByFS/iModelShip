@@ -1415,3 +1415,74 @@ async fn list_tasks_carries_last_error_reason() {
     let t3 = by_id(3);
     assert!(t3["last_error"].is_null(), "no logs -> null");
 }
+
+/// /api/models rows carry derived dispatch statistics: dispatched
+/// models show count + last date; catalog models the ledger never saw
+/// report 0/null. Attempt-based counting includes terminal tasks.
+#[tokio::test]
+async fn models_list_carries_dispatch_stats() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // Two catalog models; only Qwen/A was ever dispatched
+    let cat = serde_json::json!({
+        "models": [
+            {"author": "Qwen", "name": "A", "size_bytes": 1, "files": 1, "anchored": false},
+            {"author": "OpenBMB", "name": "Never", "size_bytes": 1, "files": 1, "anchored": false}
+        ],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // One task containing Qwen/A, driven to a terminal state
+    let payload = serde_json::json!({
+        "ip": "10.0.0.5", "user": "root", "pass": "x",
+        "models": [{"author": "Qwen", "name": "A"}],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let id: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = id["id"].as_i64().unwrap();
+    {
+        let mut db = st.db.lock().unwrap();
+        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Skip), 1.0, 1, 1)
+            .unwrap();
+    }
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = v.as_array().unwrap();
+    let qa = arr.iter().find(|m| m["name"] == "A").expect("Qwen/A listed");
+    let never = arr.iter().find(|m| m["name"] == "Never").expect("Never listed");
+    assert_eq!(qa["dispatch_count"], 1, "dispatched once");
+    assert!(qa["last_dispatch_at"].is_number(), "last date is the task's creation time");
+    assert_eq!(never["dispatch_count"], 0, "never dispatched -> 0");
+    assert!(never["last_dispatch_at"].is_null(), "never dispatched -> null");
+}
