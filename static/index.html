@@ -1053,7 +1053,7 @@
     if(!modelFocus){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
     var m = models.find(function(x){ return x.author===modelFocus.author && x.name===modelFocus.name; });
     if(!m){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
-    el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'</div>'
+    el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'/'+esc(m.name)+'</div>'
       + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span>'
       + (m.platform ? '<span class="mini-badge">来源: '+esc(m.platform)+'</span>' : '')+'</div>'
       + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
