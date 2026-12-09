@@ -467,6 +467,9 @@
   .picker-search .icon svg{width:15px;height:15px;}
   .chips{display:flex;gap:6px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--border);background:var(--surface-2);}
   .tree{max-height:calc(100vh - 320px);min-height:360px;overflow:auto;}
+  .tree-head{display:flex;gap:14px;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:11.5px;color:var(--fg-muted);position:sticky;top:0;z-index:2;}
+  .tree-head .th-sort{cursor:pointer;user-select:none;white-space:nowrap;}
+  .tree-head .th-sort:hover{color:var(--accent);}
   .sec-head{
     position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:10px;
     padding:8px 12px;background:var(--surface-2);border-bottom:1px solid var(--border);
@@ -914,6 +917,39 @@
     return n+' B';
   }
   function mkey(m){ return m.author+'/'+m.name; }
+  // 相对时间: null=从未(调用方判), 负值/未来时间(时钟漂移)兜底 "刚刚"
+  function fmtRel(ts){
+    if(ts == null){ return null; }
+    var now = Math.floor(Date.now()/1000);
+    var d = now - ts;
+    if(d < 0){ return '刚刚'; }
+    if(d < 60){ return '刚刚'; }
+    if(d < 3600){ return Math.floor(d/60) + ' 分钟前'; }
+    if(d < 86400){ return Math.floor(d/3600) + ' 小时前'; }
+    if(d < 86400*30){ return Math.floor(d/86400) + ' 天前'; }
+    return Math.floor(d/(86400*30)) + ' 个月前';
+  }
+  // 树排序: 组内排序, sortKey=last/name/size, 再点切换方向
+  var treeSort = { key: 'default', dir: 'asc' };
+  function setTreeSort(key){
+    if(treeSort.key === key){ treeSort.dir = treeSort.dir === 'asc' ? 'desc' : 'asc'; }
+    else { treeSort.key = key; treeSort.dir = 'asc'; }
+    renderTree();
+  }
+  function sortGroup(g){
+    if(treeSort.key === 'default'){ return g; }
+    var dir = treeSort.dir === 'asc' ? 1 : -1;
+    return g.slice().sort(function(a, b){
+      if(treeSort.key === 'last'){
+        // 从未调度视作最陈旧: null 映射 -1, 升序时永远置顶
+        var av = (a.last_dispatch_at == null) ? -1 : a.last_dispatch_at;
+        var bv = (b.last_dispatch_at == null) ? -1 : b.last_dispatch_at;
+        return (av - bv) * dir;
+      }
+      if(treeSort.key === 'size'){ return (a.size_bytes - b.size_bytes) * dir; }
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -dir : (a.name.toLowerCase() > b.name.toLowerCase() ? dir : 0);
+    });
+  }
   function toast(msg){
     var el = $('toast'); el.textContent = msg; el.classList.add('show');
     clearTimeout(el._t); el._t = setTimeout(function(){ el.classList.remove('show'); }, 2200);
@@ -1027,18 +1063,26 @@
     var list = visibleModels();
     var groups = {};
     list.forEach(function(m){ (groups[m.author] = groups[m.author]||[]).push(m); });
-    var html = '';
+    // 可点列头: 排序状态指示, 点击切换 (组内排序, 分组结构稳定)
+    var arrow = function(k){ return treeSort.key === k ? (treeSort.dir === 'asc' ? ' ↑' : ' ↓') : ''; };
+    var html = '<div class="tree-head">'
+      + '<span class="th-sort" onclick="setTreeSort(\'name\')">模型'+arrow('name')+'</span>'
+      + '<span class="th-sort" onclick="setTreeSort(\'size\')">大小'+arrow('size')+'</span>'
+      + '<span class="th-sort" onclick="setTreeSort(\'last\')">上次调度'+arrow('last')+'</span>'
+      + '</div>';
     Object.keys(groups).sort().forEach(function(author){
-      var g = groups[author];
+      var g = sortGroup(groups[author]);
       html += '<div class="sec-head"><span class="auth">'+esc(author)+'</span><span class="cnt">'+g.length+'</span></div>';
       g.forEach(function(m){
         var k = mkey(m), isSel = !!selected[k];
         // 点击行 = 查看详情 (焦点态独立于勾选); 勾选框 stopPropagation 保持独立
         var isFocus = modelFocus && modelFocus.author === m.author && modelFocus.name === m.name;
+        var rel = fmtRel(m.last_dispatch_at);
         html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<div class="mbody"><div class="model-name">'+esc(m.name)+'</div>'
           + '<div class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' files</span>'
+          + '<span class="plat-tag">'+(rel || '从未调度')+'</span>'
           + '<span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div></div></div>';
       });
     });
@@ -1054,8 +1098,15 @@
       + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div>'
       + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
       + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>'
-      + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">加载分发记录…</div>';
+      + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">' + heatSummary(m) + '</div>';
     loadModelHistory(m.author, m.name);
+  }
+  // 调度热度摘要: 替代裸 "暂无分发记录" (空态), 数据来自 /api/models 行
+  function heatSummary(m){
+    var n = m.dispatch_count || 0;
+    var rel = fmtRel(m.last_dispatch_at);
+    if(!n || !rel){ return '从未被调度过'; }
+    return '调度 ' + n + ' 次 · 上次 ' + rel;
   }
   // 历史分发记录: 该模型出现在哪些任务里, 倒序
   function loadModelHistory(author, name){
@@ -1063,7 +1114,7 @@
     if(!host){ return; }
     api('/api/models/'+encodeURIComponent(author)+'/'+encodeURIComponent(name)+'/history').then(function(rows){
       if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
-      if(!(rows || []).length){ host.textContent = '暂无分发记录'; return; }
+      if(!(rows || []).length){ return; }   // 空历史保留热度摘要 (调度 N 次 · 上次 X 前)
       host.textContent = '';
       host.style.background = 'none';
       host.style.border = 'none';
@@ -1079,7 +1130,7 @@
       host.appendChild(list);
     }).catch(function(){
       if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
-      host.textContent = '暂无分发记录';
+      return;   // 失败保留热度摘要
     });
   }
   function renderStep1Count(){
@@ -1540,6 +1591,7 @@
 
   /* ================= 暴露 ================= */
   window.setAuthor = function(a){ authorFilter = a; renderDispatch(); };
+  window.setTreeSort = setTreeSort;
   window.toggleModel = function(author, name){
     var k = author+'/'+name;
     if(selected[k]){ delete selected[k]; delete verifyMap[k]; } else selected[k] = true;
