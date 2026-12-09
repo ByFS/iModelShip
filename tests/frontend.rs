@@ -92,7 +92,8 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("last_error"), "board rows surface the last error line");
     assert!(html.contains("code-block"), "startup command renders in a code block");
     assert!(html.contains("plat-tag"), "model origin tag present in tree and step2 lists");
-    assert!(html.contains("m.platform"), "platform field rendered when reported");
+    assert!(html.contains("modelKey"), "three-part model key with platform in the signature");
+    assert!(html.contains("?platform="), "history request separates dual-source models by platform");
 }
 
 #[tokio::test]

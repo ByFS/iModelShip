@@ -901,7 +901,7 @@
   var view = 'dashboard';
   var detailId = null;
   var dispatchStep = 1;
-  var modelFocus = null;   // 详情焦点: {author, name}, 点击行设置, 独立于勾选
+  var modelFocus = null;   // 详情焦点: {platform, author, name}, 点击行设置, 独立于勾选
   var authorFilter = '全部';
   var searchVal = '';
   var taskFilter = 'all';
@@ -915,7 +915,10 @@
     if(n >= 1e6) return (n/1e6).toFixed(1)+' MB';
     return n+' B';
   }
-  function mkey(m){ return m.author+'/'+m.name; }
+  // 模型唯一键: (platform, author, name) 三元组; 无 platform 的旧报文走二层 'author/name' 兼容
+  function mkey(m){ return m.platform ? m.platform + '/' + m.author + '/' + m.name : m.author + '/' + m.name; }
+  // 树行 onclick 传参到 key 的对齐版 (散点拼法统一走 mkey 语义)
+  function modelKey(platform, author, name){ return platform ? platform + '/' + author + '/' + name : author + '/' + name; }
   function toast(msg){
     var el = $('toast'); el.textContent = msg; el.classList.add('show');
     clearTimeout(el._t); el._t = setTimeout(function(){ el.classList.remove('show'); }, 2200);
@@ -1036,9 +1039,9 @@
       g.forEach(function(m){
         var k = mkey(m), isSel = !!selected[k];
         // 点击行 = 查看详情 (焦点态独立于勾选); 勾选框 stopPropagation 保持独立
-        var isFocus = modelFocus && modelFocus.author === m.author && modelFocus.name === m.name;
-        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
-          + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        var isFocus = modelFocus && modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === k;
+        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+          + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<div class="mbody"><div class="model-name">'+esc(m.name)+'</div>'
           + '<div class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' files</span>'
           + (m.platform ? '<span class="plat-tag">'+esc(m.platform)+'</span>' : '')
@@ -1051,7 +1054,7 @@
   function renderPreview(){
     var el = $('preview');
     if(!modelFocus){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
-    var m = models.find(function(x){ return x.author===modelFocus.author && x.name===modelFocus.name; });
+    var m = models.find(function(x){ return modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === mkey(x); });
     if(!m){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
     el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'</div>'
       + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span>'
@@ -1059,14 +1062,17 @@
       + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
       + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>'
       + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">加载分发记录…</div>';
-    loadModelHistory(m.author, m.name);
+    loadModelHistory(m.platform, m.author, m.name);
   }
-  // 历史分发记录: 该模型出现在哪些任务里, 倒序
-  function loadModelHistory(author, name){
+  // 历史分发记录: 该模型出现在哪些任务里, 倒序; 双源模型按平台分离 (?platform=)
+  function loadModelHistory(platform, author, name){
     var host = $('modelHistory');
     if(!host){ return; }
-    api('/api/models/'+encodeURIComponent(author)+'/'+encodeURIComponent(name)+'/history').then(function(rows){
-      if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
+    var url = '/api/models/'+encodeURIComponent(author)+'/'+encodeURIComponent(name)+'/history'
+      + (platform ? '?platform='+encodeURIComponent(platform) : '');
+    var focused = function(){ return modelFocus && modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === modelKey(platform, author, name); };
+    api(url).then(function(rows){
+      if(!focused()){ return; }
       if(!(rows || []).length){ host.textContent = '暂无分发记录'; return; }
       host.textContent = '';
       host.style.background = 'none';
@@ -1082,7 +1088,7 @@
       });
       host.appendChild(list);
     }).catch(function(){
-      if(!modelFocus || modelFocus.author !== author || modelFocus.name !== name){ return; }
+      if(!focused()){ return; }
       host.textContent = '暂无分发记录';
     });
   }
@@ -1099,7 +1105,7 @@
     el.innerHTML = sel.map(function(m){
       var k = mkey(m);
       var v = m.anchored
-        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+' onchange="toggleVerify(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+' onchange="toggleVerify(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<span class="sw-track"><span class="sw-knob"></span></span><span class="sw-label">校验</span></label>'
         : '<span class="v-na">不支持自动校验</span>';
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
@@ -1143,7 +1149,7 @@
     var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
     var agentVal = $('agentSel') ? ($('agentSel').value || '') : '';
     var payload = {
-      models: sel.map(function(m){ return {author: m.author, name: m.name}; }),
+      models: sel.map(function(m){ return {platform: m.platform || '', author: m.author, name: m.name}; }),
       ip: $('ip').value.trim(),
       user: $('user').value.trim(),
       pass: $('pass').value,
@@ -1545,17 +1551,17 @@
 
   /* ================= 暴露 ================= */
   window.setAuthor = function(a){ authorFilter = a; renderDispatch(); };
-  window.toggleModel = function(author, name){
-    var k = author+'/'+name;
+  window.toggleModel = function(platform, author, name){
+    var k = modelKey(platform, author, name);
     if(selected[k]){ delete selected[k]; delete verifyMap[k]; } else selected[k] = true;
     renderDispatch();
   };
-  window.showModelDetail = function(author, name){
-    modelFocus = { author: author, name: name };
+  window.showModelDetail = function(platform, author, name){
+    modelFocus = { platform: platform, author: author, name: name };
     if(dispatchStep === 1){ renderTree(); renderPreview(); }
   };
-  window.toggleVerify = function(author, name){
-    var k = author+'/'+name;
+  window.toggleVerify = function(platform, author, name){
+    var k = modelKey(platform, author, name);
     if(verifyMap[k]) delete verifyMap[k]; else verifyMap[k] = true;
     renderStep2List(); renderStep3();
   };
