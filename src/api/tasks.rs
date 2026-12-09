@@ -35,10 +35,19 @@ pub struct CreateTask {
 pub struct ModelRef {
     pub author: String,
     pub name: String,
+    /// Repository platform of the selected row; empty/missing = the
+    /// two-level-layout model. Together with author+name it identifies
+    /// the exact catalog row (same name on two platforms = two models).
+    #[serde(default)]
+    pub platform: String,
 }
 
 fn model_label(m: &TaskModel) -> String {
-    format!("{}/{}", m.author, m.name)
+    if m.platform.is_empty() {
+        format!("{}/{}", m.author, m.name)
+    } else {
+        format!("{}/{}/{}", m.platform, m.author, m.name)
+    }
 }
 
 fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
@@ -99,17 +108,18 @@ pub async fn create_task(
     State(st): State<AppState>,
     Json(body): Json<CreateTask>,
 ) -> Response {
-    // Resolve each selected model's size/files/anchored from the agent-
-    // reported catalog, so the dashboard can show real sizes and the verify
-    // flag can be honoured. A not-yet-reported catalog degrades to a size-0
-    // placeholder that still transfers; verify is then only enabled for
-    // models explicitly listed in verify_map.
-    let catalog: std::collections::HashMap<String, crate::state::ModelInfo> = {
+    // Resolve each selected model's size/files/anchored/platform from
+    // the agent-reported catalog, so the dashboard can show real sizes
+    // and the verify flag can be honoured. Resolution key is the
+    // identity triple (platform, author, name); a not-yet-reported
+    // catalog degrades to a size-0 placeholder that keeps the submitted
+    // platform, so the identity survives anyway.
+    let catalog: std::collections::HashMap<(String, String, String), crate::state::ModelInfo> = {
         let cache = st.catalog.lock().unwrap();
         cache
             .merged()
             .into_iter()
-            .map(|m| (format!("{}/{}", m.author, m.name), m))
+            .map(|m| ((m.platform.clone(), m.author.clone(), m.name.clone()), m))
             .collect()
     };
 
@@ -117,16 +127,27 @@ pub async fn create_task(
         .models
         .into_iter()
         .map(|m| {
-            let key = format!("{}/{}", m.author, m.name);
-            let info = catalog.get(&key);
-            let verify = body.verify_map.get(&key).copied().unwrap_or(false);
+            let info = catalog.get(&(m.platform.clone(), m.author.clone(), m.name.clone()));
+            let (size_bytes, files, anchored, platform) = match info {
+                Some(i) => (i.size_bytes, i.files, i.anchored, i.platform.clone()),
+                None => (0, 0, false, m.platform.clone()),
+            };
+            // verify_map keys mirror the label: platform/author/name
+            // when a platform is set, author/name when it is empty
+            let verify_key = if m.platform.is_empty() {
+                format!("{}/{}", m.author, m.name)
+            } else {
+                format!("{}/{}/{}", m.platform, m.author, m.name)
+            };
+            let verify = body.verify_map.get(&verify_key).copied().unwrap_or(false);
             TaskModel {
                 author: m.author,
                 name: m.name,
-                size_bytes: info.map(|i| i.size_bytes).unwrap_or(0),
-                files: info.map(|i| i.files).unwrap_or(0),
-                anchored: info.map(|i| i.anchored).unwrap_or(false),
+                size_bytes,
+                files,
+                anchored,
                 verify,
+                platform,
             }
         })
         .collect();

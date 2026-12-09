@@ -183,6 +183,7 @@ fn anchored_model(author: &str, name: &str, verify: bool) -> TaskModel {
         files: 2,
         anchored: true,
         verify,
+        platform: String::new(),
     }
 }
 
@@ -194,6 +195,7 @@ fn no_anchor_model(author: &str, name: &str) -> TaskModel {
         files: 2,
         anchored: false,
         verify: false,
+        platform: String::new(),
     }
 }
 
@@ -251,6 +253,7 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
                                     files: m.files,
                                     anchored: m.anchored,
                                     verify: m.verify,
+                                    platform: m.platform.clone(),
                                 })
                                 .collect(),
                             ip: task.ip,

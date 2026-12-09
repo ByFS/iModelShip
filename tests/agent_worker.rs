@@ -170,6 +170,7 @@ fn claimed() -> ims::agent::client::Claimed {
             files: 2,
             anchored: true,
             verify: true,
+            platform: String::new(),
         }],
         ip: "192.0.2.161".into(),
         user: "root".into(),
@@ -332,6 +333,7 @@ fn exec_context_target_root_task_override_beats_local_default() {
             files: 1,
             anchored: false,
             verify: false,
+            platform: String::new(),
         }],
         ip: "192.0.2.1".into(),
         user: "root".into(),
@@ -396,4 +398,38 @@ async fn connect_phase_error_labels_connect() {
     let (_, terminal) = reports.last().expect("terminal report");
     assert_eq!(terminal["result"], "fail");
     assert_eq!(terminal["phase"], "connect");
+}
+
+/// path_for_model is the single source of the on-disk model path: three
+/// layouts route through it (platform inserted), two-level layout keeps
+/// the legacy three-segment path.
+#[test]
+fn path_for_model_routes_both_layouts() {
+    use ims::state::ModelInfo;
+
+    let m = |platform: &str| ModelInfo {
+        author: "Qwen".into(),
+        name: "Qwen3-VL-2B-Instruct".into(),
+        size_bytes: 1,
+        files: 1,
+        anchored: false,
+        platform: platform.into(),
+    };
+
+    // Three-level: root/platform/author/name — what rsync reads and
+    // verify walks
+    assert_eq!(
+        ims::agent::exec::path_for_model("/data/models", &m("HuggingFace")),
+        "/data/models/HuggingFace/Qwen/Qwen3-VL-2B-Instruct"
+    );
+    // Two-level fallback: platform empty -> the legacy path exactly
+    assert_eq!(
+        ims::agent::exec::path_for_model("/data/models", &m("")),
+        "/data/models/Qwen/Qwen3-VL-2B-Instruct"
+    );
+    // Trailing slash in root is trimmed
+    assert_eq!(
+        ims::agent::exec::path_for_model("/data/models/", &m("ModelScope")),
+        "/data/models/ModelScope/Qwen/Qwen3-VL-2B-Instruct"
+    );
 }

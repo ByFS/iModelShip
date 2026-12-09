@@ -203,7 +203,7 @@ pub async fn execute_task(
             size_bytes: m.size_bytes,
             files: m.files,
             anchored: m.anchored,
-            platform: String::new(),
+            platform: m.platform.clone(),
         })
         .collect();
     let verify_flags: Vec<bool> = claimed.models.iter().map(|m| m.verify).collect();

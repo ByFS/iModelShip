@@ -1248,6 +1248,7 @@ async fn model_history_lists_matching_tasks_newest_first() {
             files: 1,
             anchored: true,
             verify: false,
+            platform: String::new(),
         }
     }
 
@@ -1445,4 +1446,141 @@ async fn list_tasks_carries_last_error_reason() {
     assert_eq!(t2["last_error"].as_str().unwrap(), "rsync done", "no error line -> newest plain line");
     let t3 = by_id(3);
     assert!(t3["last_error"].is_null(), "no logs -> null");
+}
+
+/// Platform is part of the model identity: same author+name from two
+/// platforms merge into TWO catalog rows, a task selecting both keeps
+/// two task_models rows (never overwriting), the claim carries both,
+/// and history separates by platform.
+#[tokio::test]
+async fn same_name_two_platforms_are_two_models_end_to_end() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    // Catalog with the same author+name on two platforms
+    let cat = serde_json::json!({
+        "models": [
+            {"author": "Qwen", "name": "Twin", "size_bytes": 1, "files": 1, "anchored": false, "platform": "HuggingFace"},
+            {"author": "Qwen", "name": "Twin", "size_bytes": 2, "files": 2, "anchored": false, "platform": "ModelScope"}
+        ],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // /api/models keeps both rows
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder().uri("/api/models").body(Body::empty()).unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let twins: Vec<_> = v.as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
+    assert_eq!(twins.len(), 2, "same name on two platforms = two rows: {v}");
+    let platforms: Vec<&str> = twins.iter().map(|m| m["platform"].as_str().unwrap()).collect();
+    assert!(platforms.contains(&"HuggingFace") && platforms.contains(&"ModelScope"));
+
+    // A task selecting BOTH twins: two rows in task_models
+    let payload = serde_json::json!({
+        "ip": "10.0.0.5", "user": "root", "pass": "x",
+        "models": [
+            {"author": "Qwen", "name": "Twin", "platform": "HuggingFace"},
+            {"author": "Qwen", "name": "Twin", "platform": "ModelScope"}
+        ],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let id: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let id = id["id"].as_i64().unwrap();
+    {
+        let db = st.db.lock().unwrap();
+        let rows = db.task_models(id);
+        assert_eq!(rows.len(), 2, "both twins stored, no overwrite");
+        let platforms: Vec<&str> = rows.iter().map(|m| m.platform.as_str()).collect();
+        assert!(platforms.contains(&"HuggingFace") && platforms.contains(&"ModelScope"));
+    }
+
+    // The claim carries both models with their platforms (the agent
+    // addresses root/platform/author/name per twin)
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let claimed: Vec<_> = v["models"].as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
+    assert_eq!(claimed.len(), 2, "claim carries both twins");
+    assert!(claimed.iter().any(|m| m["platform"] == "HuggingFace"));
+    assert!(claimed.iter().any(|m| m["platform"] == "ModelScope"));
+
+    // History separates by platform (query parameter)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Twin/history?platform=HuggingFace")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1, "HuggingFace twin's history");
+    // The other platform: the same task row is NOT its history
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Twin/history?platform=ModelScope")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(
+        v.as_array().unwrap().len(),
+        1,
+        "ModelScope twin's history has its own task row"
+    );
+    // Legacy URL (no platform) = the two-level twin: none here
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Twin/history")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 0, "no two-level twin was dispatched");
 }

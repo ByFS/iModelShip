@@ -38,6 +38,7 @@ pub async fn claim(
         "models": models.iter().map(|m| json!({
             "author": m.author,
             "name": m.name,
+            "platform": m.platform,
             "size_bytes": m.size_bytes,
             "files": m.files,
             "anchored": m.anchored,

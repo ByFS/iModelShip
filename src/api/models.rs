@@ -20,16 +20,20 @@ pub async fn list_models(State(st): State<AppState>) -> Json<Vec<Value>> {
     Json(cache.merged().iter().map(|m| m.to_json()).collect())
 }
 
-/// `GET /api/models/{author}/{name}/history` — every task that ever
-/// included this exact model, newest first. Session-guarded like every
+/// `GET /api/models/{author}/{name}/history?platform=P` — every task
+/// that ever included this exact model, newest first. The model
+/// identity is the (platform, author, name) triple: same author+name
+/// from two platforms are two different histories. `platform` is a
+/// query parameter, empty/absent = the two-level-layout model (the
+/// legacy URL shape stays valid). Session-guarded like every
 /// management endpoint; author/name are single path segments matched
-/// case-sensitively. Unknown models are not an error: an empty array is
-/// the truthful answer (the model exists in the catalog but was never
-/// shipped).
+/// case-sensitively. Unknown models are not an error: an empty array
+/// is the truthful answer.
 pub async fn model_history(
     State(st): State<AppState>,
     jar: PrivateCookieJar,
     Path((author, name)): Path<(String, String)>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let session = match session_from(&jar) {
         Ok(s) => s,
@@ -37,9 +41,10 @@ pub async fn model_history(
     };
     let _ = session;
 
+    let platform = query.get("platform").map(|p| p.as_str()).unwrap_or("");
     let entries = {
         let db = st.db.lock().unwrap();
-        db.model_history(&author, &name)
+        db.model_history(platform, &author, &name)
     };
     let out: Vec<Value> = entries
         .iter()
