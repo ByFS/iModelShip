@@ -197,7 +197,7 @@ async fn local_scan_reports_anchor_and_flat_layout() {
     let anchored: Vec<_> = models.iter().filter(|m| m.name == "Anchored-1").collect();
     assert_eq!(anchored.len(), 1);
     assert!(anchored[0].anchored, ".iCheck/anchor/anchor_hash.json marks anchored");
-    assert_eq!(anchored[0].files, 2, "anchor marker counts as a file");
+    assert_eq!(anchored[0].files, 1, ".iCheck bookkeeping is excluded from the file count");
     let plain: Vec<_> = models.iter().filter(|m| m.name == "Qwen3-VL-2B").collect();
     assert!(!plain[0].anchored);
     // Flat layout: the platform equals the author-level directory name
