@@ -13,6 +13,7 @@ ims serve [--port 8080]
 
 - `--port`: HTTP 监听端口, 默认 `8080`
 - 其余配置走环境变量: `IMS_DB_PATH` `IMS_LEASE_SECS` `IMS_RETRY_LIMIT` (各自语义与默认值见 `ims serve --help`); 控制器不再持有任何仓库/身份/落盘配置 (`IMS_MODEL_ROOT` `IMS_SOURCE_*` `IMS_IDENTITY` `IMS_TARGET_ROOT` `IMS_MAX_RUNNING` 全部在调度器侧生效, 控制器侧解析已移除)
+- 日志: `RUST_LOG` 控制 (默认 `info`, 事件见下); 排障时可 `RUST_LOG=debug` 看 SSH 通道诊断
 - 首次启动自动建库建表并写入默认管理员 `admin` / `admin` (Argon2id 哈希), 生产环境首次登录后立即改密
 - systemd: `deploy/ims.service` (含 StateDirectory=/var/lib/ims, 对应默认 `IMS_DB_PATH`)
 
@@ -54,6 +55,12 @@ IMS_PW='目标机密码' ./ims-agent --probe-ssh 10.10.11.2 ictrek --pass IMS_PW
 
 - 提交任务时 "存放目录" 填绝对路径 = 该任务的落盘根 (如 `/data/models/custom`); 留空 = 执行它的调度器自己的 `IMS_TARGET_ROOT` 默认值
 - 相对路径被 422 拒绝; 该值随 claim 下发给调度器, 不进任何持久配置
+
+### 日志 (RUST_LOG)
+
+- 两个二进制都由 `RUST_LOG` 控制, 默认 `info`: INFO 级覆盖启动配置摘要 / claim 领取 / 目标腿连通 / 临时钥注入 / 传输开始与完成 (含字节数与均速) / 校验结果 / 任务终态 — 成功路径不再静默
+- 心跳是 DEBUG 级 (`RUST_LOG=debug` 可见租约续期流, 长传输排障时用)
+- 凭据只记 "present(N chars)" 不记值; 私钥只记路径不记内容
 
 ## 健康检查
 
