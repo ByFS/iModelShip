@@ -187,5 +187,101 @@ async fn live_real_rsync_streams_progress() {
             stamps.len()
         );
     }
+    let now = std::fs::read_to_string(&ak).unwrap_or_default();
+    let cleaned: String = now.lines().filter(|l| !l.contains(&pub_line[..40])).collect::<Vec<_>>().join("\n");
+    std::fs::write(&ak, format!("{cleaned}\n")).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// RealExecutor::transfer against a FRESH target: the destination tree
+/// does not exist at all (no /dst, no platform dir, no author dir) —
+/// rsync alone would fail mkdir; the executor's parent-preparing
+/// management-leg mkdir must build the chain. Three-level platform
+/// path shape (the production failure the user hit).
+#[tokio::test]
+async fn real_executor_transfer_creates_missing_parents() {
+    use ims::agent::config::AgentConfig;
+    use ims::agent::exec::{ExecContext, RealExecutor, TaskExecutor};
+    use ims::agent::client::Claimed;
+    use ims::state::ModelInfo;
+
+    let _guard = RSYNC_ENV_LOCK.lock().unwrap();
+    let user = std::env::var("USER").unwrap_or_else(|_| "fs".into());
+    let base = format!("/tmp/ims-mkdir-{}", std::process::id());
+    let keydir = format!("{base}/key");
+    // FRESH destination: only base exists; dst root itself is created
+    // by the executor's mkdir chain
+    let dst_root = format!("{base}/targetroot");
+    std::fs::create_dir_all(&keydir).unwrap();
+    std::fs::create_dir_all(format!("{base}/repo/ModelScope/Qwen/M1")).unwrap();
+    std::fs::write(format!("{base}/repo/ModelScope/Qwen/M1/w.bin"), b"hello").unwrap();
+    std::process::Command::new("ssh-keygen")
+        .args(["-t", "ed25519", "-f", &format!("{keydir}/k"), "-N", "", "-q"])
+        .status()
+        .unwrap();
+    // Install the key for the local sshd, remove it at the end
+    let pub_line = std::fs::read_to_string(format!("{keydir}/k.pub")).unwrap();
+    let ak = std::env::var("HOME").unwrap() + "/.ssh/authorized_keys";
+    let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&ak).unwrap();
+    use std::io::Write;
+    writeln!(f, "{pub_line}").unwrap();
+    drop(f);
+
+    let cfg = AgentConfig {
+        agent_id: "t".into(),
+        dispatcher_url: "http://unused".into(),
+        token: "t".into(),
+        poll_interval: std::time::Duration::from_secs(2),
+        lease_secs: 60,
+        heartbeat_secs: std::time::Duration::from_secs(20),
+        max_running: 2,
+        retry_limit: 3,
+        source_host: None,
+        source_user: "root".into(),
+        source_pass: None,
+        identity: Some(format!("{keydir}/k")),
+        model_root: format!("{base}/repo"),
+        target_root: dst_root.clone(),
+    };
+    let claim = Claimed {
+        id: 99,
+        generation: 1,
+        models: vec![],
+        ip: "127.0.0.1".into(),
+        user: user.clone(),
+        pass: None,
+        keyless: true,
+        target_root: None,
+    };
+    let ctx = ExecContext::from_claim(&claim, &cfg);
+    let model = ModelInfo {
+        author: "Qwen".into(),
+        name: "M1".into(),
+        size_bytes: 5,
+        files: 1,
+        anchored: false,
+        platform: "ModelScope".into(),
+    };
+    let exec = RealExecutor;
+    // Production sequence: install_key first (injects the ephemeral
+    // public key on the target, stages the private half locally), then
+    // transfer — against a destination tree that does not exist yet
+    exec.install_key(&ctx)
+        .await
+        .expect("install_key stages the ephemeral key");
+    let sink: ims::agent::exec::ProgressSink = Box::new(|_p, _s| {});
+    exec.transfer(&ctx, &model, sink)
+        .await
+        .expect("fresh-target transfer succeeds (mkdir chain)");
+    let _ = exec.remove_key(&ctx).await;
+
+    // The full three-level chain landed
+    assert!(
+        std::path::Path::new(&format!("{dst_root}/ModelScope/Qwen/M1/w.bin")).exists(),
+        "three-level path created from nothing, contents land in the model dir itself"
+    );
+    let now = std::fs::read_to_string(&ak).unwrap_or_default();
+    let cleaned: String = now.lines().filter(|l| !l.contains(&pub_line[..40])).collect::<Vec<_>>().join("\n");
+    std::fs::write(&ak, format!("{cleaned}\n")).unwrap();
     let _ = std::fs::remove_dir_all(&base);
 }
