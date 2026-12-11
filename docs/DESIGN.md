@@ -57,7 +57,7 @@ stateDiagram-v2
 - 身份: 凭据绑定 agent_id, 认证中间件按凭据行注入请求身份 (自报 `x-ims-agent-id` 头仅展示, 不可伪造身份); claim/report/catalog 任意接触点自动 upsert 进 `agents` 表 (首次注册, 之后只刷 `last_seen`)
 - 凭据: `agent_tokens` 表 (agent_id, token_hash UNIQUE, created_at, revoked_at), UI 生成/吊销; 明文只在创建响应出现一次; 认证走 SHA-256 + 内存缓存 (吊销时清缓存, 立即生效); 表里存在任何有效凭据时, 兼容的全局 `IMS_AGENT_TOKEN` 立即失效
 - 路由: `tasks.requested_agent` 列, claim 的 SQL 谓词 `(requested_agent IS NULL OR requested_agent = 调用者)`; 提交任务时显式选 agent, 未选 = 任意 agent (单 agent 部署零变化)
-- catalog: 按 agent 分键存储, `/api/models` 合并 (author/name 去重, 同名取最新, 秒级平局用单调插入序号破), 排序输出稳定
+- catalog: 按 agent 分键存储, `/api/models` 合并, 唯一键 = (platform, author, name) 三元组 — 同名不同源两行并存; 同键平局取最新上报, 秒级平局用单调插入序号破, 排序输出稳定。platform 同时是路径实体: agent 传输/校验路径 `仓库根/platform/author/name` (空 = 二层布局回退旧三段), task_models 落库行与 claim 报文都携带 platform
 - 可观测: `GET /api/agents` 汇报每个 agent 的在线状态 (阈值 `max(lease_secs*2, 30)`), 模型数与源可达; UI 设置页渲染
 - 边界: 路由不校验 agent 是否存在 (字符串直存), 指向不存在 agent 的任务会滞留队列, 由提交 UI 的下拉约束在正常操作下不可达
 

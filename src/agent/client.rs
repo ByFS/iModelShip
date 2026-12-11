@@ -81,6 +81,11 @@ pub struct Claimed {
 pub struct ClaimedModel {
     pub author: String,
     pub name: String,
+    /// Repository platform (three-level layout path component); empty =
+    /// two-level layout, paths fall back to root/author/name. Missing in
+    /// older dispatcher payloads (serde default) for the same reason.
+    #[serde(default)]
+    pub platform: String,
     pub size_bytes: u64,
     pub files: u64,
     pub anchored: bool,

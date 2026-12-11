@@ -14,6 +14,7 @@ fn store_roundtrip_task_models_logs() {
             files: 12,
             anchored: true,
             verify: true,
+            platform: String::new(),
         },
         TaskModel {
             author: "OpenBMB".into(),
@@ -22,6 +23,7 @@ fn store_roundtrip_task_models_logs() {
             files: 8,
             anchored: false,
             verify: false,
+            platform: String::new(),
         },
     ];
     db.insert_models(id, &models).expect("insert models");
@@ -281,6 +283,7 @@ fn purge_traces_keeps_credentialed_agents_and_business_data() {
             files: 2,
             anchored: true,
             verify: false,
+            platform: String::new(),
         }],
     )
     .expect("insert models");
@@ -436,5 +439,6 @@ fn model(author: &str, name: &str) -> TaskModel {
         files: 1,
         anchored: true,
         verify: false,
+        platform: String::new(),
     }
 }

@@ -154,18 +154,8 @@ impl TaskExecutor for RealExecutor {
         let model = model.clone();
         let mut on_progress = on_progress;
         Box::pin(async move {
-            let src = format!(
-                "{}/{}/{}",
-                ctx.model_root.trim_end_matches('/'),
-                model.author,
-                model.name
-            );
-            let dst = format!(
-                "{}/{}/{}",
-                ctx.target_root.trim_end_matches('/'),
-                model.author,
-                model.name
-            );
+            let src = path_for_model(ctx.model_root.trim_end_matches('/'), &model);
+            let dst = path_for_model(ctx.target_root.trim_end_matches('/'), &model);
             let key_path = source_key_path(ctx.task_id);
             // rsync runs right here: the repository is local, the data
             // plane goes this machine -> target directly, never through
@@ -205,12 +195,7 @@ impl TaskExecutor for RealExecutor {
                     arch.as_str()
                 ));
             }
-            let model_path = format!(
-                "{}/{}/{}",
-                ctx.target_root.trim_end_matches('/'),
-                model.author,
-                model.name
-            );
+            let model_path = path_for_model(ctx.target_root.trim_end_matches('/'), &model);
             crate::icheck::verify::verify_model(&target, ctx.task_id, &model_path, arch, bin)
                 .await
                 .map_err(|e| e.to_string())
@@ -238,6 +223,22 @@ impl TaskExecutor for RealExecutor {
 
 fn source_key_path(task_id: i64) -> String {
     format!("/tmp/ims-key-{task_id}")
+}
+
+/// Model directory under `root`, platform-aware: three-level
+/// repositories place models at root/platform/author/name (platform
+/// from the catalog, e.g. HuggingFace/ModelScope); an empty platform
+/// is the two-level layout and falls back to root/author/name, exactly
+/// the pre-platform path. Every path-facing consumer (transfer src and
+/// dst, verify target) funnels through this one helper so the layouts
+/// can never drift apart.
+pub fn path_for_model(root: &str, m: &ModelInfo) -> String {
+    let root = root.trim_end_matches('/');
+    if m.platform.is_empty() {
+        format!("{root}/{}/{}", m.author, m.name)
+    } else {
+        format!("{root}/{}/{}/{}", m.platform, m.author, m.name)
+    }
 }
 
 /// Connect to the target machine using the configured identity when the
