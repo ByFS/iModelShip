@@ -213,6 +213,64 @@ async fn create_and_get_task_roundtrip() {
     assert_eq!(d["logs"].as_array().unwrap().len(), 0);
 }
 
+/// The task detail carries total_bytes: the sum of the task's model
+/// sizes (resolved from the agent catalog at creation). The detail page
+/// pairs it with the live transferred counter for remaining time.
+#[tokio::test]
+async fn task_detail_reports_total_bytes() {
+    let app = test_app(agent_state());
+
+    // Catalog first: sizes resolve at task creation from it
+    let cat = serde_json::json!({
+        "models": [
+            {"author": "Qwen", "name": "M1", "size_bytes": 1000, "files": 2, "anchored": true},
+            {"author": "Qwen", "name": "M2", "size_bytes": 2500, "files": 3, "anchored": false}
+        ],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let payload = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "M1"}, {"author": "Qwen", "name": "M2"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "verify_map": {}
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks/1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let d: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(d["total_bytes"], 3500, "sum of the task's model sizes: {d}");
+}
+
 // ---- Agent endpoints (token-authed claim/report/catalog) ----
 
 /// Path traversal never enters the queue: unsafe author/name/platform
