@@ -346,6 +346,9 @@
   .tbl td.time{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
   .tbl th.th-sort{cursor:pointer;user-select:none;}
   .tbl th.th-sort:hover{color:var(--accent);}
+  /* 状态格: dot 与徽章同一行, 窄列不拆行 (issue #48) */
+  .tbl .status-cell{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;vertical-align:middle;}
+  .tbl .status-cell .dot{margin-right:0;}
   .log-line{display:flex;gap:8px;white-space:pre-wrap;word-break:break-all;}
   .log-line .log-ts{color:var(--fg-muted);flex:none;font-variant-numeric:tabular-nums;}
   .log-line .log-lv{flex:none;font-weight:600;}
@@ -708,6 +711,7 @@
             <input id="taskSearch" type="text" placeholder="搜索模型 / 目标机 IP">
           </div>
           <div class="filters" id="filters"></div>
+          <button class="btn btn-sm" id="pruneDoneBtn" style="margin-left:auto;" onclick="pruneDone()">清理已完成</button>
         </div>
         <div id="taskList"></div>
       </section>
@@ -1382,7 +1386,7 @@
         + '<td class="model-cell">'+esc(label)+'</td>'
         + '<td class="time">'+esc(t.ip)+'</td>'
         + '<td class="time">'+size+'</td>'
-        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</td>'
+        + '<td><span class="status-cell"><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</span></td>'
         + '<td class="time">'+taskDurText(t)+'</td>'
         + '<td class="time" title="'+esc(fmtClockFull(t.created_at))+'">'+fmtClock(t.created_at)+'</td></tr>';
     }).join('');
@@ -1412,7 +1416,9 @@
     $('detailTitle').textContent = label + ' → ' + t.ip;
     $('detailMeta').innerHTML = '#'+String(t.id).padStart(3,'0')+'<span>·</span>'+stateBadge(t);
     $('detailActions').innerHTML = '<button class="btn" onclick="goTo(\'dashboard\')">返回</button>'
-      + (t.state==='done' ? '' : '<button class="btn btn-danger" onclick="cancelTask('+t.id+')">取消任务</button>');
+      + (t.state==='done'
+        ? '<button class="btn btn-danger" onclick="deleteTask('+t.id+')">删除</button>'
+        : '<button class="btn btn-danger" onclick="cancelTask('+t.id+')">取消任务</button>');
     var pct = Math.round((t.progress||0)*100);
     var running = (t.state==='connect' || t.state==='transfer' || t.state==='verify');
     var bar = running ? '<div class="pbar"><div class="pbar-fill" style="width:'+pct+'%"></div></div>' : '';
@@ -1466,6 +1472,26 @@
   }
   function cancelTask(id){
     api('/api/tasks/'+id+'/cancel', { method:'POST' }).then(function(){ loadDetail(id); }).catch(function(e){ toast('取消失败: '+e.message); });
+  }
+  // 删除终态任务: 二次确认, 成功后回看板 (列表随 goTo 的 loadTasks 刷新)
+  function deleteTask(id){
+    if(!confirm('删除任务 #'+String(id).padStart(3,'0')+'? 删除后不可恢复')){ return; }
+    api('/api/tasks/'+id, { method:'DELETE' })
+      .then(function(){
+        toast('任务已删除');
+        detailId = null;
+        goTo('dashboard');
+      })
+      .catch(function(e){ toast('删除失败: '+e.message); });
+  }
+  // 批量清理已完成任务: 数量取当前列表里的 done 计数, 确认后调用 prune
+  function pruneDone(){
+    var n = tasks.filter(function(t){ return t.state==='done'; }).length;
+    if(!n){ toast('没有已完成的任务'); return; }
+    if(!confirm('将删除 ' + n + ' 个已完成任务, 删除后不可恢复. 继续?')){ return; }
+    api('/api/tasks/prune', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({scope:'done'}) })
+      .then(function(r){ toast('已删除 ' + ((r && r.deleted != null) ? r.deleted : n) + ' 个任务'); loadTasks(); })
+      .catch(function(e){ toast('清理失败: '+e.message); });
   }
 
   /* ================= SSE ================= */
@@ -1799,6 +1825,11 @@
   window.setTaskFilter = setTaskFilter;
   window.toStep3 = function(){ setDispatchStep(3); };
   window.openDetail = openDetail;
+  // 内联 onclick 按全局作用域查找: 这些动作必须挂到 window
+  window.cancelTask = cancelTask;
+  window.deleteTask = deleteTask;
+  window.pruneDone = pruneDone;
+  window.goTo = goTo;
   window.toStep2 = function(){ setDispatchStep(2); };
   window.generateToken = generateToken;
   window.backStep1 = function(){ dispatchStep=1; renderDispatch(); };
