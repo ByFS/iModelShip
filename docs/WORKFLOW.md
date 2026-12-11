@@ -26,6 +26,8 @@
 
 - `<name>` 一律 kebab-case
 - **PR 是进入 `develop` 与 `main` 的唯一通道**: 服务端开分支保护 (require PR, enforce admins), 本地 `.git/hooks/pre-push` 拦截直推
+- 功能与修复一律走分支 + PR, 包括协调者在内的任何人都不直推 develop/main
+- PR 描述必须带自检清单 (4.1), 且经过作者之外的 agent 交叉评审 (4.2) 才能合并
 - 合并只用 `gh pr merge --merge`; 合并后删除本地与远端分支, 本地执行 `git pull`
 - 同一工作区多 agent 并行时, 编译/测试会互相撞车: 需要并行就让每个 agent 用独立 `git worktree`, 或串行化 (一方到编译绿再放行另一方)
 
@@ -46,10 +48,39 @@
 ## 4. Issue 生命周期
 
 1. 反馈或缺陷先开 issue: 现象, 复现步骤, 根因 (已定位时), 验收标准
-2. 分支提交正文带 `refs #N`; PR 描述带 `Closes #N`
-3. CI 双 job 绿后合并 (`gh pr checks <n> --watch`)
-4. **注意**: `Closes #N` 只在合入默认分支 (`main`) 时自动关闭; 我们是先合 `develop`, 所以修复合并后由协调者手动 `gh issue close N --comment "Implemented in #PR, ships in vX.Y.Z"`
-5. 设计类 issue: 先贴设计表与备选, 定稿后再实现
+2. **开发和测试中发现的真实 bug 一律先开 issue 再修**: 不允许"顺手修了再说", issue 是修复决策, 回归记录与版本追踪的唯一凭据
+3. 分支提交正文带 `refs #N`; PR 描述带 `Closes #N`
+4. CI 双 job 绿 + 交叉评审批准后合并 (`gh pr checks <n> --watch`)
+5. **注意**: `Closes #N` 只在合入默认分支 (`main`) 时自动关闭; 我们是先合 `develop`, 所以修复合并后由协调者手动 `gh issue close N --comment "Implemented in #PR, ships in vX.Y.Z"`
+6. 设计类 issue: 先贴设计表与备选, 定稿后再实现
+
+### 4.1 PR 自检清单 (PR 描述必带)
+
+作者在 PR 描述末尾贴出并逐项确认:
+
+- [ ] 分支基于最新 `develop`
+- [ ] 原子提交, gitmoji + Angular, 无 AI 署名
+- [ ] `cargo test` 全绿 (写明 passed / failed 数字)
+- [ ] `cargo clippy` 0 warning / 0 error
+- [ ] 行为改动有测试; UI 改动有隔离实例的真实点击记录
+- [ ] 文档按需同步 (API / DESIGN / cli / WORKFLOW)
+- [ ] 无真实 IP/SN/MAC/密码/token, 无构建产物
+- [ ] 无未完成 TODO / 占位 / 静默降级
+- [ ] 关联 issue (`Closes #N` 或 `refs #N`)
+- [ ] N/A 规则: 纯文档改动可把 test / clippy 标为 N/A 并注明 CI 门禁在 PR 上运行; 非 bug 的政策类 PR 可不关联 issue, 但必须写明决策来源
+- [ ] 变更点列表 (一句话一个, 供评审对照)
+
+### 4.2 交叉评审 (agent 之间)
+
+- 作者 agent 之外的另一个 agent 担任评审: 读完整 diff, 复跑门禁或针对性测试, 在 PR 上留下评审评论
+- 评审结论必须是一条 PR 评论, 首行写明结论并带评审者标识, 两种取值:
+  - `REVIEW: APPROVED` 批准, 可合并
+  - `REVIEW: CHANGES REQUESTED` 要求修改, 列出阻断项与建议项
+- 不要依赖 GitHub 的 approve / request-changes 状态: 所有 agent 共用同一个 GitHub 账号, GitHub 会拒绝 "Can not approve/request changes on your own pull request"; 评审以评论为准, 协调者合并前确认 PR 里存在最新的 `REVIEW: APPROVED`
+- 阻断项修完并复跑通过后, 由评审者重新贴 `REVIEW: APPROVED`; 建议项记录在 PR 里, 需要时转 issue
+- 协调者合并前确认: CI 绿 + 最新评审评论为 APPROVED
+- 纯文档改动同样走交叉评审, 评审可只读 diff 不跑构建
+- 分支保护现状: required_approving_review_count = 0, 必过检查为 test 与 musl-release; 评审批准是社会约定, 由协调者在合并前人工把关
 
 ## 5. CI 门禁
 
@@ -108,9 +139,10 @@ sha256sum dist/ims dist/ims-agent | tee dist/SHA256SUMS
 ## 10. 多 agent 协作
 
 - 角色: 协调者 (分支, 合并, PR, dist, 用户沟通) + 前端 (`static/`, `tests/frontend.rs`, UI 文案) + 后端 (`src/`, 非前端测试, API/DESIGN 文档)
-- 沟通走 IRC (`write agent://<id>`), 交付内容: 分支名, commit hash, 验证数字
+- 沟通走 IRC (`write agent://<id>`), 交付内容: 分支名, commit hash, 验证数字, PR 自检清单
 - 共享工作区时同一时刻只允许一个 agent 跑编译类命令; 需要真正并行时各用独立 worktree
-- 协调者收尾: 全量门禁 -> 各自原子提交 -> 依次 PR -> CI -> 合并 -> 统一出 dist
+- **交叉评审**: 前端提的 PR 由后端评审, 后端提的 PR 由前端评审; 作者不得评审自己的 PR; 评审意见 (批准或阻断项) 贴在 PR 上
+- 协调者收尾: 全量门禁 -> 各自原子提交 -> 依次 PR -> 交叉评审 -> CI -> 合并 -> 统一出 dist
 
 ## 11. 文档职责
 
