@@ -98,11 +98,15 @@ pub async fn run_rsync(
     match identity {
         Some(id) => {
             cmd.arg(format!(
-                "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i {id}"
+                "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                 -o BatchMode=yes -o PasswordAuthentication=no -i {id}"
             ));
         }
         None => {
-            cmd.arg("ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null");
+            cmd.arg(
+                "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                 -o BatchMode=yes -o PasswordAuthentication=no",
+            );
         }
     }
     // `--` ends option parsing: only the source and remote destination

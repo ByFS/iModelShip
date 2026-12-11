@@ -165,9 +165,36 @@ impl TaskExecutor for RealExecutor {
         let model = model.clone();
         let mut on_progress = on_progress;
         Box::pin(async move {
-            let src = path_for_model(ctx.model_root.trim_end_matches('/'), &model);
+            // Trailing slash on the source: rsync then copies the model
+            // directory's CONTENTS into the destination instead of
+            // nesting the directory itself inside it (src "M1" -> dst
+            // ".../M1" without the slash would land files in
+            // ".../M1/M1/"). The destination is exactly where the model
+            // lives on the target — same shape on both ends.
+            let src = format!("{}/", path_for_model(ctx.model_root.trim_end_matches('/'), &model));
             let dst = path_for_model(ctx.target_root.trim_end_matches('/'), &model);
             let key_path = source_key_path(ctx.task_id);
+
+            // rsync only creates the LAST path component of the
+            // destination; on a fresh target the platform/author
+            // parents above the model dir do not exist and rsync dies
+            // with "mkdir failed: No such file or directory". The
+            // management leg (ephemeral key or keyless identity — the
+            // same one every other phase uses) prepares the parent
+            // chain first.
+            let parent = match dst.rfind('/') {
+                Some(i) => &dst[..i],
+                None => "/",
+            };
+            let ssh = connect_target(&ctx).await?;
+            let (code, _, stderr) = ssh
+                .exec(&format!("mkdir -p {}", crate::exec::ssh::shell_escape(parent)))
+                .await
+                .map_err(|e| e.to_string())?;
+            if code != 0 {
+                return Err(format!("cannot prepare target dir {parent:?}: {stderr}"));
+            }
+
             // rsync runs right here: the repository is local, the data
             // plane goes this machine -> target directly, never through
             // the dispatcher. The sink derives the transfer speed from
