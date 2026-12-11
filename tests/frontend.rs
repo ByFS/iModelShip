@@ -95,6 +95,8 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("setTreeSort"), "tree column sorting present");
     assert!(html.contains("heatSummary"), "dispatch heat summary on the detail card");
     assert!(html.contains("从未调度"), "never-dispatched models marked in the tree");
+    assert!(html.contains("plat-tag"), "model origin tag present in tree and step2 lists");
+    assert!(html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"), "preview shows the full author/name");
 }
 
 #[tokio::test]

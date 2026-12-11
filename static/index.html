@@ -441,6 +441,8 @@
   .mini-badge.warn{color:var(--warn);background:var(--warn-soft);}
   .mini-badge.run{color:var(--run);background:var(--run-soft);}
   .mini-badge.err{color:var(--err);background:var(--err-soft);}
+  .plat-tag{font-size:11px;color:var(--fg-muted);white-space:nowrap;}
+  .mini-badge:not(.ok):not(.warn):not(.err):not(.run){color:var(--fg-muted);background:var(--surface-2);border:1px solid var(--border);}
 
   /* ============================================================
      分发向导
@@ -1083,6 +1085,7 @@
           + '<div class="mbody"><div class="model-name">'+esc(m.name)+'</div>'
           + '<div class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' files</span>'
           + '<span class="plat-tag">'+(rel || '从未调度')+'</span>'
+          + (m.platform ? '<span class="plat-tag">'+esc(m.platform)+'</span>' : '')
           + '<span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div></div></div>';
       });
     });
@@ -1094,8 +1097,9 @@
     if(!modelFocus){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
     var m = models.find(function(x){ return x.author===modelFocus.author && x.name===modelFocus.name; });
     if(!m){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
-    el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'</div>'
-      + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div>'
+    el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'/'+esc(m.name)+'</div>'
+      + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span>'
+      + (m.platform ? '<span class="mini-badge">来源: '+esc(m.platform)+'</span>' : '')+'</div>'
       + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
       + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>'
       + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">' + heatSummary(m) + '</div>';
@@ -1150,7 +1154,8 @@
           + '<span class="sw-track"><span class="sw-knob"></span></span><span class="sw-label">校验</span></label>'
         : '<span class="v-na">不支持自动校验</span>';
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
-        + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files</div></div>'+v+'</div>';
+        + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files'
+        + (m.platform ? ' · <span class="plat-tag">'+esc(m.platform)+'</span>' : '')+'</div></div>'+v+'</div>';
     }).join('');
   }
   function renderStep3(){
