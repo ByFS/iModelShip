@@ -542,6 +542,34 @@ impl Sqlite {
         (running, pending)
     }
 
+    /// Per-model dispatch statistics, fully derived (no table, no
+    /// counter, no trigger — the red line of this feature): one GROUP BY
+    /// over task_models JOIN tasks. "Dispatch" is attempt-based: every
+    /// task row counts, the moment it is created — all terminal states,
+    /// in-flight and cancelled included. Returns (author, name) ->
+    /// (dispatch_count, last_dispatch_at = MAX(tasks.created_at)).
+    /// Models never dispatched simply do not appear; the caller merges
+    /// them as 0/null from the catalog side.
+    pub fn dispatch_stats(&self) -> HashMap<(String, String), (i64, Option<i64>)> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT m.author, m.name, COUNT(*) AS dispatch_count, MAX(t.created_at) AS last_dispatch_at
+             FROM task_models m
+             JOIN tasks t ON t.id = m.task_id
+             GROUP BY m.author, m.name",
+        ) else {
+            return HashMap::new();
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                (row.get::<_, i64>(2)?, row.get::<_, Option<i64>>(3)?),
+            ))
+        }) else {
+            return HashMap::new();
+        };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
     pub fn task_models(&self, id: i64) -> Vec<TaskModel> {
         let mut stmt = match self.conn.prepare(
             "SELECT author, name, platform, size_bytes, files, anchored, verify
