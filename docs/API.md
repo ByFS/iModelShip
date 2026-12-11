@@ -135,6 +135,7 @@ report 报文 (每次尝试内 `seq` 从 1 单调递增):
 - `state`/`result` 缺省时沿用存量值; 终态 report 置 `done` 并清租约
 - 旧 generation 或重复 seq → 200 (去重 ack), agent 继续执行; 只有 409 代表取消
 - `phase` 只随 Fail 出现 (`connect`/`transfer`/`verify`): 标任务死在哪个阶段, 落库为 `tasks.fail_phase`, 列表与详情行以 `fail_phase` 暴露, 看板徽章按它显示"连接失败/传输失败/校验失败"; 无 phase 的旧失败任务回退显示"校验失败"
+- `logs` 每行统一 `LEVEL message key=value ...` 格式 (`LEVEL` ∈ `INFO|WARN|ERROR`), 行内不带时间戳 — 控制器落库 `ts`, 前端据此渲染时间与配色; 含空格的 value 用双引号包裹 (如 `detail="rsync exit 11: ..."`); 人类可读 size/rate 用 1024 进制 (如 `size=17.6GB`, `avg=57.1MB/s`); 事件示例: `INFO connect target=root@192.0.2.161`, `INFO transfer start model=Qwen/Qwen3-VL-2B-Instruct size=4B files=2 dst=/data/models/Qwen/Qwen3-VL-2B-Instruct`, `INFO transfer done model=... size=4B elapsed=0.4s avg=10.0B/s`, `INFO verify pass model=... files=2`, `INFO finished result=verified transferred=4B elapsed=0.6s`
 catalog 报文 (agent 侧枚举的模型行; `platform` = 仓库根下第一层子目录名 — 三层布局 (如 HuggingFace/ModelScope) 报平台名, 二层布局与 author 同名, 归档区报自己的名字; 旧版 agent 报文缺该字段解析为空串, `/api/models` 原样透传):
 
 ```json

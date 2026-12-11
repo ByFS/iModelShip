@@ -197,31 +197,18 @@ impl TaskExecutor for RealExecutor {
 
             // rsync runs right here: the repository is local, the data
             // plane goes this machine -> target directly, never through
-            // the dispatcher. The sink derives the transfer speed from
-            // consecutive progress bytes: (bytes_now - bytes_then) /
-            // elapsed seconds, bytes/s the report carries
-            let mut last: Option<(std::time::Instant, u64)> = None;
+            // the dispatcher. The speed is rsync's OWN smoothed rate
+            // (progress2 third column): deriving it from consecutive
+            // byte deltas produced multi-GB/s spikes, because coalesced
+            // progress lines can arrive microseconds apart while the
+            // byte counter jumps gigabytes at a time
             run_rsync(
                 &src,
                 &ctx.target_ip,
                 &ctx.target_user,
                 &dst,
                 Some(&key_path),
-                move |p| {
-                    let speed = match last {
-                        Some((t, b)) => {
-                            let dt = t.elapsed().as_secs_f64();
-                            if dt > 0.0 && p.bytes >= b {
-                                ((p.bytes - b) as f64 / dt) as u64
-                            } else {
-                                0
-                            }
-                        }
-                        None => 0,
-                    };
-                    last = Some((std::time::Instant::now(), p.bytes));
-                    on_progress(p.percent, speed);
-                },
+                move |p| on_progress(p.percent, p.rate.unwrap_or(0)),
             )
             .await
             .map_err(|e| e.to_string())
