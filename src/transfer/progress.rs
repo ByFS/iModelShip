@@ -11,6 +11,9 @@ pub struct Progress {
     pub bytes: u64,
     pub total: u64,
     pub percent: f32,
+    /// rsync's own smoothed rate in bytes/s — the progress2 third
+    /// column (`88.00MB/s`); None when the line carries no rate
+    pub rate: Option<u64>,
 }
 
 /// Strip `\r` and ANSI CSI escape sequences from an rsync output line, then
@@ -41,6 +44,28 @@ fn clean_tokens(line: &str) -> Vec<String> {
         .collect()
 }
 
+/// Parse rsync's human rate token (`512B/s`, `300.00kB/s`,
+/// `88.00MB/s`, `1.20GB/s`, `0.50TB/s`) into bytes per second. rsync
+/// uses DECIMAL units (1000), unlike the log formatter's 1024 — the
+/// number must match what rsync itself displayed. Anything else (the
+/// mm:ss tail, a missing column) is `None`.
+fn parse_rate(tok: &str) -> Option<u64> {
+    let t = tok.strip_suffix("/s")?;
+    let (num, scale) = if let Some(v) = t.strip_suffix("TB") {
+        (v, 1_000_000_000_000u64)
+    } else if let Some(v) = t.strip_suffix("GB") {
+        (v, 1_000_000_000u64)
+    } else if let Some(v) = t.strip_suffix("MB") {
+        (v, 1_000_000u64)
+    } else if let Some(v) = t.strip_suffix("kB").or_else(|| t.strip_suffix("KB")) {
+        (v, 1_000u64)
+    } else {
+        (t.strip_suffix('B')?, 1u64)
+    };
+    let value: f64 = num.parse().ok()?;
+    Some((value * scale as f64) as u64)
+}
+
 /// Parse one rsync `--info=progress2` line, e.g.
 /// `  123,456,789  42%  88.00MB/s   0:00:08`.
 /// Returns `None` for lines that are not progress2 updates.
@@ -57,6 +82,7 @@ pub fn parse_progress2(line: &str) -> Option<Progress> {
         bytes,
         total: 0,
         percent: pct / 100.0,
+        rate: tokens.get(2).and_then(|t| parse_rate(t)),
     })
 }
 
