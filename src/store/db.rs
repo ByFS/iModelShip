@@ -547,22 +547,28 @@ impl Sqlite {
     /// over task_models JOIN tasks. "Dispatch" is attempt-based: every
     /// task row counts, the moment it is created — all terminal states,
     /// in-flight and cancelled included. Returns (author, name) ->
-    /// (dispatch_count, last_dispatch_at = MAX(tasks.created_at)).
+    /// (dispatch_count, last_dispatch_at = MAX(tasks.created_at)), keyed by
+    /// the (platform, author, name) identity - same-name dual-source models
+    /// are distinct rows.
     /// Models never dispatched simply do not appear; the caller merges
     /// them as 0/null from the catalog side.
-    pub fn dispatch_stats(&self) -> HashMap<(String, String), (i64, Option<i64>)> {
+    pub fn dispatch_stats(&self) -> HashMap<(String, String, String), (i64, Option<i64>)> {
         let Ok(mut stmt) = self.conn.prepare(
-            "SELECT m.author, m.name, COUNT(*) AS dispatch_count, MAX(t.created_at) AS last_dispatch_at
+            "SELECT m.platform, m.author, m.name, COUNT(*) AS dispatch_count, MAX(t.created_at) AS last_dispatch_at
              FROM task_models m
              JOIN tasks t ON t.id = m.task_id
-             GROUP BY m.author, m.name",
+             GROUP BY m.platform, m.author, m.name",
         ) else {
             return HashMap::new();
         };
         let Ok(rows) = stmt.query_map([], |row| {
             Ok((
-                (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
-                (row.get::<_, i64>(2)?, row.get::<_, Option<i64>>(3)?),
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ),
+                (row.get::<_, i64>(3)?, row.get::<_, Option<i64>>(4)?),
             ))
         }) else {
             return HashMap::new();
