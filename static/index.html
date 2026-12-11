@@ -344,7 +344,16 @@
   .tbl td.num{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
   .tbl td.model-cell{font-weight:600;min-width:0;}
   .tbl td.time{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
-  .tbl .err-summ{color:var(--err);font-size:12px;margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;display:inline-block;vertical-align:middle;}
+  .tbl th.th-sort{cursor:pointer;user-select:none;}
+  .tbl th.th-sort:hover{color:var(--accent);}
+  .log-line{display:flex;gap:8px;white-space:pre-wrap;word-break:break-all;}
+  .log-line .log-ts{color:var(--fg-muted);flex:none;font-variant-numeric:tabular-nums;}
+  .log-line .log-lv{flex:none;font-weight:600;}
+  .log-line .log-msg{flex:1;min-width:0;white-space:pre-wrap;word-break:break-all;font-family:var(--mono);}
+  .log-info .log-lv{color:var(--fg-muted);}
+  .log-info .log-msg{color:var(--fg-muted);}
+  .log-warn .log-lv,.log-warn .log-msg{color:var(--warn);}
+  .log-err .log-lv,.log-err .log-msg{color:var(--err);}
   .tbl .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--border-strong);margin-right:7px;vertical-align:middle;}
   .tbl .dot.run{background:var(--run);animation:pulse 1.6s infinite;}
   .tbl .dot.ok{background:var(--ok);}
@@ -852,7 +861,7 @@
         <div class="panel" id="detailProgress"></div>
         <div class="panel">
           <h2>实时日志</h2>
-          <pre class="log" id="detailLog"></pre>
+          <div class="log" id="detailLog"></div>
         </div>
         <div class="panel">
           <h2>模型明细 <span class="h2-hint">点击模型查看其进度与日志, 再点一次返回整体</span></h2>
@@ -908,6 +917,8 @@
   var authorFilter = '全部';
   var searchVal = '';
   var taskFilter = 'all';
+  // 看板排序: 默认时间倒序; 列头点击切换
+  var taskSort = { key: 'time', dir: 'desc' };
   var currentUser = null;  // 登录后由 /api/me 或 /api/login 填充
 
   /* ================= 工具 ================= */
@@ -937,6 +948,57 @@
     if(h > 0) return h + ' 小时 ' + m + ' 分';
     if(m > 0) return m + ' 分 ' + s + ' 秒';
     return s + ' 秒';
+  }
+  function pad2(n){ return (n < 10 ? '0' : '') + n; }
+  // 看板时间列: 当天 HH:MM:SS, 跨天 MM-DD HH:MM; title 用完整时间
+  function fmtClock(ts){
+    if(!ts) return '—';
+    var d = new Date(ts*1000);
+    var now = new Date();
+    var hms = pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
+    if(d.toDateString() === now.toDateString()) return hms;
+    return pad2(d.getMonth()+1)+'-'+pad2(d.getDate())+' '+pad2(d.getHours())+':'+pad2(d.getMinutes());
+  }
+  function fmtClockFull(ts){
+    if(!ts) return '';
+    var d = new Date(ts*1000);
+    return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate())
+      +' '+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());
+  }
+  // 看板排序取值: 大小 (bytes), 用时 (秒), 时间 (unix 秒); 无值返回 null 参与排序时置后
+  function taskSizeVal(t){ return (t.total_bytes == null) ? null : t.total_bytes; }
+  function taskDurVal(t){
+    if(t.state === 'queued') return null;
+    if(t.state === 'done'){
+      return (t.started_at && t.finished_at) ? (t.finished_at - t.started_at) : null;
+    }
+    return t.started_at ? (Math.floor(Date.now()/1000) - t.started_at) : null;
+  }
+  function taskDurText(t){
+    var v = taskDurVal(t);
+    return (v == null) ? '—' : fmtDur(v);
+  }
+  function setTaskSort(key){
+    if(taskSort.key === key){ taskSort.dir = taskSort.dir === 'asc' ? 'desc' : 'asc'; }
+    else { taskSort.key = key; taskSort.dir = (key === 'time' || key === 'id') ? 'desc' : 'asc'; }
+    renderTasks();
+  }
+  // null 值无论升降序都置后, 避免排队任务在"用时升序"里霸占最前
+  function cmpNullable(a, b, dir){
+    if(a == null && b == null) return 0;
+    if(a == null) return 1;
+    if(b == null) return -1;
+    return (a - b) * dir;
+  }
+  function sortTasks(list){
+    var dir = taskSort.dir === 'asc' ? 1 : -1;
+    var key = taskSort.key;
+    return list.slice().sort(function(a, b){
+      if(key === 'id'){ return (a.id - b.id) * dir; }
+      if(key === 'size'){ return cmpNullable(taskSizeVal(a), taskSizeVal(b), dir); }
+      if(key === 'dur'){ return cmpNullable(taskDurVal(a), taskDurVal(b), dir); }
+      return cmpNullable(a.created_at, b.created_at, dir);
+    });
   }
   // 相对时间: null=从未(调用方判), 负值/未来时间(时钟漂移)兜底 "刚刚"
   function fmtRel(ts){
@@ -1249,9 +1311,10 @@
     if(s === 'verify') return '<span class="badge run">校验中 '+Math.round(t.progress*100)+'%</span>';
     // 终态: failed 按阶段渲染; verified 标出校验通过; 其余 success 显示成功
     if(r === 'failed'){
-      // 失败按任务死在哪个阶段渲染, fail_phase 为 null 的旧任务回退 "校验失败"
+      // 失败按任务死在哪个阶段渲染, fail_phase 为 null 的旧任务回退 "校验失败";
+      // 原因放 title 悬浮可见, 看板不再堆可见摘要
       var phaseText = { connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase];
-      return '<span class="badge err">'+(phaseText || '校验失败')+'</span>';
+      return '<span class="badge err"'+(t.last_error ? ' title="'+esc(t.last_error)+'"' : '')+'>'+(phaseText || '校验失败')+'</span>';
     }
     if(r === 'cancelled') return '<span class="badge warn">已取消</span>';
     if(r === 'verified') return '<span class="badge ok">校验通过</span>';
@@ -1298,16 +1361,30 @@
       if(taskFilter === 'done') return t.state==='done';
       return true;
     });
-    var html = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>编号</th><th>模型</th><th>目标机</th><th>状态</th></tr></thead><tbody>';
-    html += list.map(function(t){
+    // 列头可点排序: 编号 / 大小 / 用时 / 时间 (模型与目标机保持自然序)
+    var arrow = function(k){ return taskSort.key === k ? (taskSort.dir === 'asc' ? ' ↑' : ' ↓') : ''; };
+    var sorted = sortTasks(list);
+    var html = '<div class="tbl-wrap"><table class="tbl"><thead><tr>'
+      + '<th class="th-sort" data-sort="id">编号'+arrow('id')+'</th>'
+      + '<th>模型</th><th>目标机</th>'
+      + '<th class="th-sort" data-sort="size">大小'+arrow('size')+'</th>'
+      + '<th>状态</th>'
+      + '<th class="th-sort" data-sort="dur">用时'+arrow('dur')+'</th>'
+      + '<th class="th-sort" data-sort="time">时间'+arrow('time')+'</th>'
+      + '</tr></thead><tbody>';
+    html += sorted.map(function(t){
       var label = (t.models||[]).join(', ');
       var dot = dotClass(t);
+      var size = (t.total_bytes == null) ? '—' : fmtBytes(t.total_bytes);
       return '<tr onclick="openDetail('+t.id+')"><td class="num">#'+String(t.id).padStart(3,'0')+'</td>'
         + '<td class="model-cell">'+esc(label)+'</td>'
         + '<td class="time">'+esc(t.ip)+'</td>'
-        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+(t.last_error ? ' <span class="err-summ" title="'+esc(t.last_error)+'">'+esc(String(t.last_error).slice(0,60))+(String(t.last_error).length>60?'…':'')+'</span>' : '')+'</td></tr>';
+        + '<td class="time">'+size+'</td>'
+        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</td>'
+        + '<td class="time">'+taskDurText(t)+'</td>'
+        + '<td class="time" title="'+esc(fmtClockFull(t.created_at))+'">'+fmtClock(t.created_at)+'</td></tr>';
     }).join('');
-    if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"权重分发"发起一次分发</td></tr>';
+    if(!list.length) html += '<tr><td colspan="7" class="tbl-empty">暂无任务, 前往"权重分发"发起一次分发</td></tr>';
     html += '</tbody></table></div>';
     $('taskList').innerHTML = html;
   }
@@ -1315,6 +1392,19 @@
   function openDetail(id){ detailId = id; goTo('detail'); }
 
   /* ================= 详情 ================= */
+  // 日志行标准化: HH:MM:SS LEVEL message; 旧行无 LEVEL 前缀按 INFO 处理
+  function logLineHTML(l){
+    var line = String(l.line == null ? '' : l.line);
+    var m = /^(INFO|WARN|ERROR)\s+([\s\S]*)$/.exec(line);
+    var level = m ? m[1] : 'INFO';
+    var msg = m ? m[2] : line;
+    var d = l.ts ? new Date(l.ts*1000) : null;
+    var hms = d ? pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()) : '--:--:--';
+    var cls = level === 'ERROR' ? 'log-err' : (level === 'WARN' ? 'log-warn' : 'log-info');
+    return '<div class="log-line '+cls+'"><span class="log-ts">'+hms+'</span>'
+      + '<span class="log-lv">'+level+'</span>'
+      + '<span class="log-msg">'+esc(msg)+'</span></div>';
+  }
   function renderDetail(t){
     var label = (t.models||[]).join(', ');
     $('detailTitle').textContent = label + ' → ' + t.ip;
@@ -1349,8 +1439,11 @@
     }
     stats += '</div>';
     $('detailProgress').innerHTML = bar + stats;
-    var logs = (t.logs||[]).map(function(l){ return esc(l.line); }).join('\n');
-    $('detailLog').innerHTML = logs;
+    // 日志行渲染: 等级配色; 贴底时自动滚到最新 (用户上翻查看历史时不打断)
+    var box = $('detailLog');
+    var stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+    box.innerHTML = (t.logs||[]).map(logLineHTML).join('');
+    if(stick){ box.scrollTop = box.scrollHeight; }
     $('detailModels').innerHTML = (t.models||[]).map(function(m){
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m)+'</div></div></div>';
     }).join('');
@@ -1720,6 +1813,11 @@
       if(row){ toggleVerify(row.dataset.platform, row.dataset.author, row.dataset.name); }
     });
     document.addEventListener('click', closeDrops);
+    // 看板列头排序: 数据只在 data-sort 属性里, 事件委托
+    $('taskList').addEventListener('click', function(e){
+      var th = e.target.closest('.th-sort');
+      if(th && th.dataset.sort){ setTaskSort(th.dataset.sort); }
+    });
     $('search').addEventListener('input', function(e){ searchVal = e.target.value; renderTree(); renderChips(); });
     $('ip').addEventListener('input', validate);
     $('user').addEventListener('input', validate);

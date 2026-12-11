@@ -116,7 +116,17 @@ async fn root_serves_index_with_title() {
     let validate_bindings = html.matches("validate").count();
     assert!(validate_bindings >= 8, "target form revalidates on every input");
     assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
-    assert!(html.contains("last_error"), "board rows surface the last error line");
+    assert!(html.contains("last_error"), "failure reason rides the badge title");
+    assert!(html.contains("title=\"'+esc(t.last_error)"), "failed badges carry the reason as a hover title");
+    assert!(!html.contains("err-summ"), "the visible error summary is gone from the board");
+    assert!(html.contains("data-sort=\"dur\""), "board duration column is sortable");
+    assert!(html.contains("data-sort=\"size\""), "board size column is sortable");
+    assert!(html.contains("data-sort=\"time\""), "board time column is sortable");
+    assert!(html.contains("setTaskSort"), "board sorting state machine present");
+    assert!(html.contains("function fmtClock"), "board clock formatter present");
+    assert!(html.contains("function logLineHTML"), "log lines render level and clock");
+    assert!(html.contains("log-warn"), "warn log level styling present");
+    assert!(html.contains("log-err"), "error log level styling present");
     assert!(html.contains("code-block"), "startup command renders in a code block");
     assert!(html.contains("function fmtRel"), "relative time helper present");
     assert!(html.contains("setTreeSort"), "tree column sorting present");
