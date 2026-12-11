@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 
-use crate::api::auth::{commit, session_from};
+use crate::api::auth::{commit, require_admin, session_from};
 use crate::state::AppState;
 /// How long without contact before an agent counts as offline. Generous
 /// against the claim cadence so a busy agent never flaps: an idle agent
@@ -26,7 +26,9 @@ pub async fn list_agents(State(st): State<AppState>, jar: PrivateCookieJar) -> R
         Ok(s) => s,
         Err(code) => return (code, Json(json!({"error": "unauthorized"}))).into_response(),
     };
-    let _ = session;
+    if let Err(code) = require_admin(&session) {
+        return commit(jar, (code, Json(json!({"error": "forbidden"}))));
+    }
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -113,7 +115,9 @@ pub async fn create_agent_token(
         Ok(s) => s,
         Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
     };
-    let _ = session;
+    if let Err(code) = require_admin(&session) {
+        return commit(jar, (code, Json(json!({"error": "forbidden"}))));
+    }
     let agent_id = body.agent_id.trim().to_string();
     if agent_id.is_empty() {
         return commit(jar, (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error": "agent_id must not be empty"}))));
@@ -153,7 +157,9 @@ pub async fn list_agent_tokens(State(st): State<AppState>, jar: PrivateCookieJar
         Ok(s) => s,
         Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
     };
-    let _ = session;
+    if let Err(code) = require_admin(&session) {
+        return commit(jar, (code, Json(json!({"error": "forbidden"}))));
+    }
     let rows = { st.db.lock().unwrap().list_agent_tokens() };
     let out: Vec<serde_json::Value> = rows
         .into_iter()
@@ -182,7 +188,9 @@ pub async fn revoke_agent_token(
         Ok(s) => s,
         Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
     };
-    let _ = session;
+    if let Err(code) = require_admin(&session) {
+        return commit(jar, (code, Json(json!({"error": "forbidden"}))));
+    }
     let revoked = {
         let mut db = st.db.lock().unwrap();
         db.revoke_agent_token(row_id).unwrap_or(false)
@@ -225,7 +233,9 @@ pub async fn delete_agent_token(
         Ok(s) => s,
         Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
     };
-    let _ = session;
+    if let Err(code) = require_admin(&session) {
+        return commit(jar, (code, Json(json!({"error": "forbidden"}))));
+    }
     // The row must exist and already be revoked
     let (exists, revoked) = {
         let db = st.db.lock().unwrap();
