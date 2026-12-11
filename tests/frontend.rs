@@ -91,9 +91,14 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
     assert!(html.contains("last_error"), "board rows surface the last error line");
     assert!(html.contains("code-block"), "startup command renders in a code block");
+    assert!(html.contains("function fmtRel"), "relative time helper present");
+    assert!(html.contains("setTreeSort"), "tree column sorting present");
+    assert!(html.contains("heatSummary"), "dispatch heat summary on the detail card");
+    assert!(html.contains("从未调度"), "never-dispatched models marked in the tree");
     assert!(html.contains("plat-tag"), "model origin tag present in tree and step2 lists");
     assert!(html.contains("modelKey"), "three-part model key with platform in the signature");
     assert!(html.contains("?platform="), "history request separates dual-source models by platform");
+    assert!(html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"), "preview shows the full author/name");
 }
 
 #[tokio::test]
