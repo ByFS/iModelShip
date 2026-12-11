@@ -262,6 +262,9 @@ pub async fn execute_task(
         })
         .collect();
     let verify_flags: Vec<bool> = claimed.models.iter().map(|m| m.verify).collect();
+    // Whole-task byte total: the terminal report stamps it as the final
+    // transferred counter (every model has landed by then)
+    let task_bytes: u64 = models.iter().map(|m| m.size_bytes).sum();
     // Heartbeat spans every phase: connect, install_key, transfer, verify
     // and remove_key can each stall past the lease window (C12: an SSH
     // connect alone can exceed lease_secs on slow networks)
@@ -380,6 +383,7 @@ pub async fn execute_task(
         state: Some(State::Done),
         result: Some(outcome),
         progress: Some(1.0),
+        transferred: Some(task_bytes),
         phase: failed_in,
         logs: vec![format!("finished: {}", outcome.as_str())],
         ..SendForm::default()
@@ -415,6 +419,14 @@ async fn transfer_and_verify(
     verify_flags: &[bool],
 ) -> Result<bool, (&'static str, String)> {
     let total = models.len().max(1) as f32;
+    // Byte totals for the live transferred metric: prefix[i] = bytes of
+    // the models before i, task_bytes = the whole task
+    let mut prefix: Vec<u64> = Vec::with_capacity(models.len());
+    let mut acc: u64 = 0;
+    for m in models {
+        prefix.push(acc);
+        acc = acc.saturating_add(m.size_bytes);
+    }
     for (idx, m) in models.iter().enumerate() {
         tracing::info!(
             "task {}: transfer start {}/{}: {}{}",
@@ -433,6 +445,7 @@ async fn transfer_and_verify(
         let form = SendForm {
             state: Some(State::Transfer),
             progress: Some(idx as f32 / total),
+            transferred: Some(prefix[idx]),
             logs: vec![
                 format!(
                     "transfer {}/{}: {} ({}, {} files) -> {}@{}:{}",
@@ -455,6 +468,8 @@ async fn transfer_and_verify(
         let t_model = std::time::Instant::now();
         let sink_rep = rep.clone();
         let idx_f = idx as f32;
+        let prefix_before = prefix[idx];
+        let model_bytes = m.size_bytes;
         // Throttled report sink: rsync emits progress lines far faster
         // than any display needs (and 525GB transfers would otherwise
         // spawn tens of thousands of report tasks). A line becomes a
@@ -490,6 +505,7 @@ async fn transfer_and_verify(
                     state: Some(State::Transfer),
                     progress: Some(overall),
                     speed: Some(speed),
+                    transferred: Some(transferred_bytes(prefix_before, model_bytes, percent)),
                     ..SendForm::default()
                 };
                 let _ = rep.send(form).await;
@@ -516,6 +532,7 @@ async fn transfer_and_verify(
         let form = SendForm {
             state: Some(State::Transfer),
             progress: Some((idx + 1) as f32 / total),
+            transferred: Some(prefix[idx].saturating_add(m.size_bytes)),
             logs: vec![format!(
                 "transferred {}/{}: {} ({} in {:.1}s, {}/s)",
                 idx + 1,
@@ -644,6 +661,14 @@ fn model_label(m: &ModelInfo) -> String {
     }
 }
 
+/// Absolute transferred bytes at `percent` through one model: the bytes
+/// of every model already completed (`prefix_bytes`) plus this model's
+/// own progress. `percent` is clamped to 0..=1 so a noisy progress line
+/// can never push the task past its total.
+fn transferred_bytes(prefix_bytes: u64, model_bytes: u64, percent: f32) -> u64 {
+    prefix_bytes + (model_bytes as f64 * percent.clamp(0.0, 1.0) as f64) as u64
+}
+
 /// Human-readable byte size for log lines: KB/MB/GB/TB (1024-based),
 /// one decimal; plain bytes below 1KB keep the exact count.
 fn human_bytes(n: u64) -> String {
@@ -711,5 +736,28 @@ mod cap_tests {
         assert_eq!(human_bytes(1024), "1.0 KB");
         assert_eq!(human_bytes(1536), "1.5 KB");
         assert_eq!(human_bytes(80 << 30), "80.0 GB");
+    }
+
+    /// The live transferred metric: bytes of the models before the
+    /// current one plus the current model's own progress — clamped, so
+    /// a noisy progress line cannot exceed the task total.
+    #[test]
+    fn transferred_bytes_single_and_multi_model() {
+        // Single model: percent x size
+        assert_eq!(transferred_bytes(0, 1000, 0.0), 0);
+        assert_eq!(transferred_bytes(0, 1000, 0.5), 500);
+        assert_eq!(transferred_bytes(0, 1000, 1.0), 1000);
+        assert_eq!(transferred_bytes(0, 1000, 1.7), 1000, "clamped above 1");
+        assert_eq!(transferred_bytes(0, 1000, -0.2), 0, "clamped below 0");
+        // Multi model: the completed models count in full
+        assert_eq!(transferred_bytes(1000, 2000, 0.25), 1500);
+        assert_eq!(transferred_bytes(1000, 2000, 1.0), 3000);
+        // Monotonic in percent (the board never sees the counter drop)
+        let mut prev = 0;
+        for p in 0..=100 {
+            let v = transferred_bytes(1000, 2000, p as f32 / 100.0);
+            assert!(v >= prev, "monotonic at {p}%: {v} after {prev}");
+            prev = v;
+        }
     }
 }
