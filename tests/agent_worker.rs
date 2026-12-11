@@ -231,47 +231,67 @@ async fn executes_five_phases_in_order() {
     assert!(seqs.iter().all(|s| *s >= 1), "seq starts at 1");
 
     // Lifecycle log lines ride the phase-boundary reports into
-    // task_logs — the detail panel must not be blank for a successful
-    // task: connect / key install / transfer / terminal
+    // task_logs — every line follows `LEVEL message key=value ...`
     let all_logs: Vec<String> = reports
         .iter()
         .flat_map(|(_, v)| v["logs"].as_array().cloned().unwrap_or_default())
         .map(|l| l.as_str().unwrap_or_default().to_string())
         .collect();
     for want in [
-        "connect: root@192.0.2.161",
-        "connected",
-        "ephemeral key installed",
-        "finished: verified",
+        "INFO connect target=root@192.0.2.161",
+        "INFO connected target=root@192.0.2.161",
+        "INFO key installed target=root@192.0.2.161",
+        "INFO key removed target=root@192.0.2.161",
+        "INFO verify start model=Qwen/Qwen3-VL-2B-Instruct",
     ] {
         assert!(
             all_logs.iter().any(|l| l == want),
             "log line {want:?} present: {all_logs:?}"
         );
     }
-    // Transfer lines carry context: sequence, model, size, file count,
-    // and the exact destination path on the target
+    // transfer start carries model, size, file count and the exact
+    // destination path on the target
     let transfer = all_logs
         .iter()
-        .find(|l| l.starts_with("transfer 1/1: "))
+        .find(|l| l.starts_with("INFO transfer start "))
         .unwrap_or_else(|| panic!("contextual transfer line present: {all_logs:?}"));
-    assert!(transfer.contains("Qwen/Qwen3-VL-2B-Instruct"), "model label: {transfer}");
-    assert!(transfer.contains("(1000 B, 2 files)"), "size and file count: {transfer}");
+    assert!(transfer.contains("model=Qwen/Qwen3-VL-2B-Instruct"), "model: {transfer}");
+    assert!(transfer.contains("size=1000B"), "size: {transfer}");
+    assert!(transfer.contains("files=2"), "file count: {transfer}");
     assert!(
-        transfer.contains("-> root@192.0.2.161:/data/models/Qwen/Qwen3-VL-2B-Instruct"),
+        transfer.contains("dst=/data/models/Qwen/Qwen3-VL-2B-Instruct"),
         "destination path on the target: {transfer}"
     );
     assert!(
-        all_logs.iter().any(|l| l == "rsync running; progress updates once data starts"),
+        all_logs.iter().any(|l| l == "INFO rsync running, progress updates once data starts"),
         "the 0%-idle explanation line is present: {all_logs:?}"
     );
-    // The done line names the sequence and the average speed
+    // transfer done carries model, size, elapsed and the average rate
     let done = all_logs
         .iter()
-        .find(|l| l.starts_with("transferred 1/1: "))
+        .find(|l| l.starts_with("INFO transfer done "))
         .unwrap_or_else(|| panic!("contextual transferred line present: {all_logs:?}"));
-    assert!(done.contains("Qwen3-VL-2B-Instruct"), "model name: {done}");
-    assert!(done.contains("/s"), "speed unit present: {done}");
+    assert!(done.contains("model=Qwen/Qwen3-VL-2B-Instruct"), "model name: {done}");
+    assert!(done.contains("size=1000B"), "size: {done}");
+    assert!(done.contains("elapsed="), "elapsed field: {done}");
+    assert!(done.contains("avg=") && done.contains("B/s"), "rate field: {done}");
+    // Verify verdict and the third-party iCheck output, standardized
+    assert!(
+        all_logs.iter().any(|l| l == "INFO verify pass model=Qwen/Qwen3-VL-2B-Instruct files=2"),
+        "verify pass line: {all_logs:?}"
+    );
+    assert!(
+        all_logs.iter().any(|l| l == "INFO verify detail=\"[PASS] config.json\""),
+        "iCheck output line, quoted value: {all_logs:?}"
+    );
+    // Terminal line: result token, transferred total, elapsed
+    let finished = all_logs
+        .iter()
+        .find(|l| l.starts_with("INFO finished "))
+        .unwrap_or_else(|| panic!("finished line present: {all_logs:?}"));
+    assert!(finished.contains("result=verified"), "result: {finished}");
+    assert!(finished.contains("transferred=1000B"), "transferred: {finished}");
+    assert!(finished.contains("elapsed="), "elapsed: {finished}");
 }
 
 /// A task with no model flagged for verification never runs the verify
@@ -302,18 +322,20 @@ async fn no_verify_flags_skip_verify_state() {
     assert_ne!(terminal["result"], "failed");
 
     // The log stream explains the skip instead of leaving a blank gap,
-    // and carries the terminal marker
+    // and carries the terminal line
     let all_logs: Vec<String> = reports
         .iter()
         .flat_map(|(_, v)| v["logs"].as_array().cloned().unwrap_or_default())
         .map(|l| l.as_str().unwrap_or_default().to_string())
         .collect();
     assert!(
-        all_logs.iter().any(|l| l == "verification not requested"),
+        all_logs.iter().any(|l| l == "INFO verify skipped reason=not-requested"),
         "skip reason logged: {all_logs:?}"
     );
     assert!(
-        all_logs.iter().any(|l| l == "finished: success"),
+        all_logs
+            .iter()
+            .any(|l| l.starts_with("INFO finished ") && l.contains("result=success")),
         "terminal line logged: {all_logs:?}"
     );
 }

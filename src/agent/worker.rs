@@ -290,10 +290,14 @@ pub async fn execute_task(
     // Phase 1: connect (proves the target leg opens). The lifecycle log
     // lines ride these phase-boundary reports into task_logs — the
     // detail panel shows them live. Progress reports stay log-free to
-    // keep the log stream readable.
+    // keep the log stream readable. Every line is standardized as
+    // `LEVEL message key=value ...` (no timestamps: the controller
+    // stamps each row when it lands).
+    let t_task = std::time::Instant::now();
+    let target = format!("{}@{}", ctx.target_user, ctx.target_ip);
     let form = SendForm {
         state: Some(State::Connect),
-        logs: vec![format!("connect: {}@{}", ctx.target_user, ctx.target_ip)],
+        logs: vec![format!("INFO connect target={target}")],
         ..SendForm::default()
     };
     if let Err(e) = rep.send(form).await {
@@ -302,14 +306,14 @@ pub async fn execute_task(
     }
     if let Err(e) = exec.connect(&ctx).await {
         heartbeat.abort();
-        return fail(&rep, &exec, &ctx, "connect", e).await;
+        return fail(&rep, &exec, &ctx, "connect", e, t_task.elapsed().as_secs_f64()).await;
     }
     tracing::info!("task {}: target leg open ({}@{})", ctx.task_id, ctx.target_user, ctx.target_ip);
 
     // Phase 2: install the ephemeral key
     let form = SendForm {
         state: Some(State::Connect),
-        logs: vec!["connected".to_string()],
+        logs: vec![format!("INFO connected target={target}")],
         ..SendForm::default()
     };
     if let Err(e) = rep.send(form).await {
@@ -320,7 +324,7 @@ pub async fn execute_task(
         heartbeat.abort();
         // Key injection happens over the target leg: a failure here is
         // still the connect leg in spirit; the board shows it as connect
-        return fail(&rep, &exec, &ctx, "connect", e).await;
+        return fail(&rep, &exec, &ctx, "connect", e, t_task.elapsed().as_secs_f64()).await;
     }
     tracing::info!("task {}: ephemeral key installed (marker ims-task-{})", ctx.task_id, ctx.task_id);
 
@@ -328,7 +332,7 @@ pub async fn execute_task(
     let form = SendForm {
         state: Some(State::Transfer),
         progress: Some(0.0),
-        logs: vec!["ephemeral key installed".to_string()],
+        logs: vec![format!("INFO key installed target={target}")],
         ..SendForm::default()
     };
     if let Err(e) = rep.send(form).await {
@@ -342,7 +346,7 @@ pub async fn execute_task(
         // reports — see transfer_and_verify for the phase split
         Err((phase, e)) => {
             heartbeat.abort();
-            return fail(&rep, &exec, &ctx, phase, e).await;
+            return fail(&rep, &exec, &ctx, phase, e, t_task.elapsed().as_secs_f64()).await;
         }
         // Terminal outcome: a failed verify is Failed; a task that ran
         // verification is Verified; everything else is Success. The old
@@ -371,21 +375,29 @@ pub async fn execute_task(
 
 
     // Phase 5: remove the ephemeral key, then report the terminal state
-    if let Err(e) = exec.remove_key(&ctx).await {
+    let mut final_logs = Vec::new();
+    match exec.remove_key(&ctx).await {
+        Ok(()) => final_logs.push(format!("INFO key removed target={target}")),
         // Cleanup failure must not lose the task: log it and continue
-        let form = SendForm {
-            logs: vec![format!("remove_key failed: {e}")],
-            ..SendForm::default()
-        };
-        let _ = rep.send(form).await;
+        Err(e) => final_logs.push(format!(
+            "ERROR key remove failed target={} detail={}",
+            target,
+            kv_value(&e)
+        )),
     }
+    final_logs.push(format!(
+        "INFO finished result={} transferred={} elapsed={:.1}s",
+        outcome.as_str(),
+        human_bytes(task_bytes),
+        t_task.elapsed().as_secs_f64()
+    ));
     let form = SendForm {
         state: Some(State::Done),
         result: Some(outcome),
         progress: Some(1.0),
         transferred: Some(task_bytes),
         phase: failed_in,
-        logs: vec![format!("finished: {}", outcome.as_str())],
+        logs: final_logs,
         ..SendForm::default()
     };
     let res = rep.send(form).await;
@@ -448,17 +460,13 @@ async fn transfer_and_verify(
             transferred: Some(prefix[idx]),
             logs: vec![
                 format!(
-                    "transfer {}/{}: {} ({}, {} files) -> {}@{}:{}",
-                    idx + 1,
-                    models.len(),
+                    "INFO transfer start model={} size={} files={} dst={}",
                     model_label(m),
                     human_bytes(m.size_bytes),
                     m.files,
-                    ctx.target_user,
-                    ctx.target_ip,
-                    dst
+                    kv_value(&dst)
                 ),
-                "rsync running; progress updates once data starts".to_string(),
+                "INFO rsync running, progress updates once data starts".to_string(),
             ],
             ..SendForm::default()
         };
@@ -534,10 +542,8 @@ async fn transfer_and_verify(
             progress: Some((idx + 1) as f32 / total),
             transferred: Some(prefix[idx].saturating_add(m.size_bytes)),
             logs: vec![format!(
-                "transferred {}/{}: {} ({} in {:.1}s, {}/s)",
-                idx + 1,
-                models.len(),
-                m.name,
+                "INFO transfer done model={} size={} elapsed={:.1}s avg={}/s",
+                model_label(m),
                 human_bytes(m.size_bytes),
                 elapsed,
                 human_bytes(avg)
@@ -565,7 +571,7 @@ async fn transfer_and_verify(
         // Log-only report (no state change): the detail panel explains
         // why there are no verify lines instead of showing a blank gap
         let form = SendForm {
-            logs: vec!["verification not requested".to_string()],
+            logs: vec!["INFO verify skipped reason=not-requested".to_string()],
             ..SendForm::default()
         };
         rep.send(form)
@@ -577,14 +583,42 @@ async fn transfer_and_verify(
         if !*want {
             continue;
         }
+        let form = SendForm {
+            state: Some(State::Verify),
+            progress: Some(1.0),
+            logs: vec![format!("INFO verify start model={}", model_label(m))],
+            ..SendForm::default()
+        };
+        rep.send(form)
+            .await
+            .map_err(|e| ("verify", e.to_string()))?;
         let report = exec
             .verify(ctx, m)
             .await
             .map_err(|e| ("verify", e))?;
+        // One standardized line for the verdict, then the third-party
+        // iCheck output, one detail line each
+        let mut logs = vec![if report.result == VerifyResult::Fail {
+            format!(
+                "ERROR verify failed model={} passed={} failed={}",
+                model_label(m),
+                report.passed,
+                report.failed
+            )
+        } else {
+            format!(
+                "INFO verify pass model={} files={}",
+                model_label(m),
+                report.files
+            )
+        }];
+        for line in &report.lines {
+            logs.push(format!("INFO verify detail={}", kv_value(line)));
+        }
         let form = SendForm {
             state: Some(State::Verify),
             progress: Some(1.0),
-            logs: report.lines.clone(),
+            logs,
             ..SendForm::default()
         };
         rep.send(form)
@@ -636,15 +670,19 @@ async fn fail(
     ctx: &ExecContext,
     phase: &str,
     error: String,
+    elapsed_secs: f64,
 ) -> Result<(), ClientError> {
     let _ = exec.remove_key(ctx).await;
     let form = SendForm {
         state: Some(State::Done),
         result: Some(Outcome::Failed),
         phase: Some(phase),
-        // The raw error first (the badge shows it), then the outcome
-        // marker that every terminal report carries
-        logs: vec![error, "finished: fail".to_string()],
+        // The raw error keeps its full text (quoted when it has
+        // spaces); the finished line closes the standard stream
+        logs: vec![
+            format!("ERROR phase={phase} detail={}", kv_value(&error)),
+            format!("INFO finished result=failed elapsed={elapsed_secs:.1}s"),
+        ],
         ..SendForm::default()
     };
     rep.send(form).await
@@ -670,7 +708,8 @@ fn transferred_bytes(prefix_bytes: u64, model_bytes: u64, percent: f32) -> u64 {
 }
 
 /// Human-readable byte size for log lines: KB/MB/GB/TB (1024-based),
-/// one decimal; plain bytes below 1KB keep the exact count.
+/// one decimal, no space before the unit ("17.6GB"); plain bytes below
+/// 1KB keep the exact count ("1000B")
 fn human_bytes(n: u64) -> String {
     const KB: u64 = 1 << 10;
     for (unit, scale) in [
@@ -680,10 +719,20 @@ fn human_bytes(n: u64) -> String {
         ("KB", KB),
     ] {
         if n >= scale {
-            return format!("{:.1} {}", n as f64 / scale as f64, unit);
+            return format!("{:.1}{}", n as f64 / scale as f64, unit);
         }
     }
-    format!("{n} B")
+    format!("{n}B")
+}
+
+/// Format one log value: bare when it has no whitespace, double-quoted
+/// (embedded quotes escaped) otherwise — `detail="rsync exit 11: ..."`
+fn kv_value(v: &str) -> String {
+    if v.is_empty() || v.chars().any(char::is_whitespace) {
+        format!("\"{}\"", v.replace('"', "\\\""))
+    } else {
+        v.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -728,14 +777,15 @@ mod cap_tests {
     }
 
     /// Size formatting: exact bytes below 1KB, one-decimal 1024-based
-    /// units above (the transfer log lines read like "80.6 GB")
+    /// units above, no space before the unit (log values like
+    /// "size=17.6GB")
     #[test]
     fn human_bytes_formats_units() {
-        assert_eq!(human_bytes(0), "0 B");
-        assert_eq!(human_bytes(1000), "1000 B");
-        assert_eq!(human_bytes(1024), "1.0 KB");
-        assert_eq!(human_bytes(1536), "1.5 KB");
-        assert_eq!(human_bytes(80 << 30), "80.0 GB");
+        assert_eq!(human_bytes(0), "0B");
+        assert_eq!(human_bytes(1000), "1000B");
+        assert_eq!(human_bytes(1024), "1.0KB");
+        assert_eq!(human_bytes(1536), "1.5KB");
+        assert_eq!(human_bytes(80 << 30), "80.0GB");
     }
 
     /// The live transferred metric: bytes of the models before the
