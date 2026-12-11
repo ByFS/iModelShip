@@ -378,3 +378,67 @@ fn delete_agent_removes_only_the_named_row() {
     // Unknown agent: no-op false, not an error
     assert!(!db.delete_agent("net-zzz").expect("delete unknown"));
 }
+
+/// Dispatch stats are fully derived (attempt-based): the identity
+/// Σ dispatch_count == total task_models rows holds, a cancelled task
+/// counts, and last_dispatch_at is the max creation time.
+#[test]
+fn dispatch_stats_identity_and_attempt_semantics() {
+    let mut db = Sqlite::open(":memory:").expect("open db");
+
+    // Task 1 (older): two models; Task 2 (newer): one overlapping model;
+    // Task 3: cancelled but still counts (attempt semantics)
+    let t1 = db.insert_task("10.0.0.1", "root", None, None).unwrap();
+    db.insert_models(
+        t1,
+        &[
+            model("Qwen", "A"),
+            model("Qwen", "B"),
+        ],
+    )
+    .unwrap();
+    db.set_state(t1, State::Done, Some(Outcome::Pass), 1.0, 1, 1).unwrap();
+    let t2 = db.insert_task("10.0.0.2", "root", None, None).unwrap();
+    db.insert_models(t2, &[model("Qwen", "A")]).unwrap();
+    db.set_state(t2, State::Done, Some(Outcome::Fail), 1.0, 1, 1).unwrap();
+    let t3 = db.insert_task("10.0.0.3", "root", None, None).unwrap();
+    db.insert_models(t3, &[model("OpenBMB", "C")]).unwrap();
+    db.set_state(t3, State::Done, Some(Outcome::Skip), 1.0, 1, 1).unwrap(); // cancelled-style terminal
+
+    let stats = db.dispatch_stats();
+    // Σ dispatch_count == total task_models rows
+    let total_rows: i64 = [t1, t2, t3]
+        .iter()
+        .map(|&t| db.task_models(t).len() as i64)
+        .sum();
+    let sum: i64 = stats.values().map(|(c, _)| c).sum();
+    assert_eq!(sum, total_rows, "identity: sum of counts == ledger rows");
+
+    // Per-model numbers
+    let (qa, qa_last) = *stats.get(&("Qwen".into(), "A".into())).expect("Qwen/A");
+    assert_eq!(qa, 2, "Qwen/A dispatched twice");
+    let qb = stats.get(&("Qwen".into(), "B".into())).unwrap().0;
+    assert_eq!(qb, 1);
+    let (oc, oc_last) = *stats.get(&("OpenBMB".into(), "C".into())).expect("OpenBMB/C");
+    assert_eq!(oc, 1, "cancelled/terminal task still counts (attempt semantics)");
+    // last_dispatch_at: the newest task that included the model
+    let t1_created = db.get_task(t1).unwrap().created_at;
+    let t2_created = db.get_task(t2).unwrap().created_at;
+    let t3_created = db.get_task(t3).unwrap().created_at;
+    assert_eq!(qa_last, Some(t2_created.max(t1_created)));
+    assert_eq!(oc_last, Some(t3_created));
+    // A model never dispatched is simply absent
+    assert!(!stats.contains_key(&("Nobody".into(), "Never".into())));
+}
+
+fn model(author: &str, name: &str) -> TaskModel {
+    TaskModel {
+        author: author.into(),
+        name: name.into(),
+        size_bytes: 1,
+        files: 1,
+        anchored: true,
+        verify: false,
+        platform: String::new(),
+    }
+}
