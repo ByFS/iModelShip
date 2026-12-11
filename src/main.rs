@@ -42,8 +42,13 @@ pub async fn run() -> anyhow::Result<()> {
         // Business data (tasks, logs, users) is never touched.
         db.purge_traces()
             .map_err(|e| anyhow::anyhow!("purge traces: {e}"))?;
-        db.seed_admin()
-            .map_err(|e| anyhow::anyhow!("seed admin: {e}"))?;
+        if let Some(password) = db
+            .seed_admin()
+            .map_err(|e| anyhow::anyhow!("seed admin: {e}"))?
+        {
+            eprintln!("ims: generated initial admin password: {password}");
+            eprintln!("ims: this is shown only once; set IMS_ADMIN_PASSWORD or change it after login");
+        }
     }
     let runner = Runner::new(db.clone(), cfg.clone());
     let runner_for_sweep = runner.clone();
