@@ -28,7 +28,7 @@ IMS_AGENT_TOKEN=<从节点管理页生成> ims-agent
   - `ims-agent --validate-config`: 校验环境变量后退出 (systemd `ExecStartPre` 用), 缺必填项 exit 1 并在 stderr 指出缺哪个
   - `ims-agent --probe-ssh HOST USER [旗标]`: 诊断模式, 用与生产完全相同的 russh 代码路径对单台目标机分步执行并打印每步结果; 用于手动 `ssh` 正常但分发任务失败时定位差异
 - 启动即开始两个循环: 任务领取轮询 (默认 2s) 与模型目录采集上报 (默认 30s)
-- 启动必填三项: `IMS_AGENT_TOKEN` (推荐从控制器 Web "节点管理" 页生成凭据, 明文只显示一次), `IMS_DISPATCHER_URL` (控制器地址, 如 `http://192.168.201.23:8080`), `IMS_MODEL_ROOT` (本机模型仓库目录, 如 `/data/models`); 缺任一项启动直接报错, 不带默认值静默跑错
+- 启动必填三项: `IMS_AGENT_TOKEN` (推荐从控制器 Web "节点管理" 页生成凭据, 明文只显示一次), `IMS_DISPATCHER_URL` (控制器地址, 如 `http://192.0.2.10:8080`), `IMS_MODEL_ROOT` (本机模型仓库目录, 如 `/data/models`); 缺任一项启动直接报错, 不带默认值静默跑错
 - 兼容模式: 控制器从未生成过凭据时, 全局 `IMS_AGENT_TOKEN` 也可作 Bearer 启动 (须与控制器侧一致); 生成过任何凭据后立即失效
 - `IMS_AGENT_ID` 为该 agent 的身份标识(默认 `default`), 以 `x-ims-agent-id` 头随每个请求上报, 控制器首次接触时自动注册; 多网络部署时各 agent 必须唯一
 - 模型目录采集双路径: 不配 `IMS_SOURCE_HOST` = 模型仓库就在调度器本机, 直接读 `IMS_MODEL_ROOT` (零 SSH, 零凭据); 仅当仓库目录在另一台机器上时才配 `IMS_SOURCE_HOST` (+ 按需 `IMS_SOURCE_USER` `IMS_SOURCE_PASS`), 走 SSH 扫描; 模型判据为 "目录直接含至少一个文件", 平台层目录 (如 HuggingFace/ModelScope) 不当作模型, 三层 root/平台/作者/模型 布局可完整扫出
@@ -38,13 +38,15 @@ IMS_AGENT_TOKEN=<从节点管理页生成> ims-agent
 
 ### SSH 探针 (诊断)
 
+示例中的主机与用户均为模拟数据 (RFC 5737 文档保留网段):
+
 ```sh
 # 密码路径 (密码从环境变量读, 不进 shell 历史):
-IMS_PW='目标机密码' ./ims-agent --probe-ssh 10.10.11.2 ictrek --pass IMS_PW
+IMS_PW='目标机密码' ./ims-agent --probe-ssh 192.0.2.20 root --pass IMS_PW
 # 私钥路径 (keyless 场景):
-./ims-agent --probe-ssh 10.10.11.2 ictrek --key /path/to/id_ed25519
+./ims-agent --probe-ssh 192.0.2.20 root --key /path/to/id_ed25519
 # 加 --full: 在纯探针之外再走一遍生产临时钥注入+清理 (ims-task-0 标记, 目标机 authorized_keys 零残留):
-IMS_PW='目标机密码' ./ims-agent --probe-ssh 10.10.11.2 ictrek --pass IMS_PW --full
+IMS_PW='目标机密码' ./ims-agent --probe-ssh 192.0.2.20 root --pass IMS_PW --full
 ```
 
 - 探针走生产的 russh 路径, 分三步打印: [1/3] 连接+认证 (带耗时) / [2/3] 开通道执行 `uname -m` (或 `--cmd` 指定命令) + 退出码 / [3/3] stdout/stderr
