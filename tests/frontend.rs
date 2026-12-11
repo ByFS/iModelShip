@@ -126,6 +126,17 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("modelKey"), "three-part model key with platform in the signature");
     assert!(html.contains("?platform="), "history request separates dual-source models by platform");
     assert!(html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"), "preview shows the full author/name");
+    // Stored-XSS regression: model identity travels in data-* attributes,
+    // never inside an inline event-handler JS string that HTML decoding
+    // could break out of.
+    assert!(html.contains("data-platform=\""), "model row carries a data platform");
+    assert!(html.contains("data-author=\""), "model row carries a data author");
+    assert!(html.contains("data-name=\""), "model row carries a data name");
+    assert!(html.contains("data-sort=\""), "tree headers carry a data sort key");
+    assert!(!html.contains("onclick=\"showModelDetail"), "no inline model click handler");
+    assert!(!html.contains("onchange=\"toggleModel"), "no inline model change handler");
+    assert!(!html.contains("onclick=\"setAuthor"), "no inline author chip handler");
+    assert!(!html.contains("onclick=\"setTreeSort"), "no inline sort handler");
 }
 
 #[tokio::test]

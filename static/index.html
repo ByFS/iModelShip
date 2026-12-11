@@ -1059,7 +1059,7 @@
     models.forEach(function(m){ counts[m.author] = (counts[m.author]||0)+1; });
     var authors = ['全部'].concat(Object.keys(counts).sort());
     $('chips').innerHTML = authors.map(function(a){
-      return '<button class="chip'+(authorFilter===a?' active':'')+'" onclick="setAuthor(\''+esc(a)+'\')">'+esc(a)
+      return '<button class="chip'+(authorFilter===a?' active':'')+'" data-author="'+esc(a)+'">'+esc(a)
         + (a==='全部' ? '<span class="cnt">'+models.length+'</span>' : '<span class="cnt">'+counts[a]+'</span>')
         + '</button>';
     }).join('');
@@ -1071,9 +1071,9 @@
     // 可点列头: 排序状态指示, 点击切换 (组内排序, 分组结构稳定)
     var arrow = function(k){ return treeSort.key === k ? (treeSort.dir === 'asc' ? ' ↑' : ' ↓') : ''; };
     var html = '<div class="tree-head">'
-      + '<span class="th-sort" onclick="setTreeSort(\'name\')">模型'+arrow('name')+'</span>'
-      + '<span class="th-sort" onclick="setTreeSort(\'size\')">大小'+arrow('size')+'</span>'
-      + '<span class="th-sort" onclick="setTreeSort(\'last\')">上次调度'+arrow('last')+'</span>'
+      + '<span class="th-sort" data-sort="name">模型'+arrow('name')+'</span>'
+      + '<span class="th-sort" data-sort="size">大小'+arrow('size')+'</span>'
+      + '<span class="th-sort" data-sort="last">上次调度'+arrow('last')+'</span>'
       + '</div>';
     Object.keys(groups).sort().forEach(function(author){
       var g = sortGroup(groups[author]);
@@ -1083,8 +1083,8 @@
         // 点击行 = 查看详情 (焦点态独立于勾选); 勾选框 stopPropagation 保持独立
         var isFocus = modelFocus && modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === k;
         var rel = fmtRel(m.last_dispatch_at);
-        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
-          + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" data-platform="'+esc(m.platform||'')+'" data-author="'+esc(m.author)+'" data-name="'+esc(m.name)+'">'
+          + '<input type="checkbox" '+(isSel?'checked':'')+'>'
           + '<div class="mbody"><div class="model-name">'+esc(m.name)+'</div>'
           + '<div class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' files</span>'
           + '<span class="plat-tag">'+(rel || '从未调度')+'</span>'
@@ -1649,6 +1649,25 @@
     $('accountSave').addEventListener('click', saveAccount);
     $('accountModal').addEventListener('click', function(e){ if(e.target === $('accountModal')) closeAccount(); });
     $('addUserBtn').addEventListener('click', addUser);
+    // 模型树用事件委托: 数据只进 data-* 属性, 不再拼内联 onclick JS 字符串
+    $('chips').addEventListener('click', function(e){
+      var chip = e.target.closest('.chip');
+      if(chip && chip.dataset.author != null){ setAuthor(chip.dataset.author); }
+    });
+    $('tree').addEventListener('click', function(e){
+      // 勾选框交给 change 事件, 点击本身不切换详情
+      if(e.target.closest('input[type="checkbox"]')){ return; }
+      var th = e.target.closest('.th-sort');
+      if(th){ setTreeSort(th.dataset.sort); return; }
+      var row = e.target.closest('.model-row');
+      if(row){ showModelDetail(row.dataset.platform, row.dataset.author, row.dataset.name); }
+    });
+    $('tree').addEventListener('change', function(e){
+      var box = e.target.closest('input[type="checkbox"]');
+      if(!box){ return; }
+      var row = box.closest('.model-row');
+      if(row){ toggleModel(row.dataset.platform, row.dataset.author, row.dataset.name); }
+    });
     document.addEventListener('click', closeDrops);
     $('search').addEventListener('input', function(e){ searchVal = e.target.value; renderTree(); renderChips(); });
     $('ip').addEventListener('input', validate);
