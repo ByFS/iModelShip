@@ -45,6 +45,28 @@ async fn login_with_default_admin_succeeds() {
 }
 
 #[tokio::test]
+async fn login_cookie_is_httponly_and_samesite_lax() {
+    let app = app::router(test_state());
+    let resp = app
+        .oneshot(json_request(
+            "POST",
+            "/api/login",
+            r#"{"name":"admin","pass":"admin"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie = resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .expect("session cookie");
+    assert!(cookie.contains("HttpOnly"), "session cookie must be HttpOnly: {cookie}");
+    assert!(cookie.contains("SameSite=Lax"), "session cookie must be SameSite=Lax: {cookie}");
+    assert!(cookie.contains("Path=/"), "session cookie scoped to the site: {cookie}");
+}
+
+#[tokio::test]
 async fn login_with_wrong_password_fails() {
     let app = app::router(test_state());
     let resp = app
