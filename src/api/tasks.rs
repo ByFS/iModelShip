@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::state::AppState;
-use crate::store::db::TaskModel;
+use crate::store::db::{State as TaskState, TaskModel};
 
 /// Request body for `POST /api/tasks`.
 #[derive(Debug, Deserialize)]
@@ -217,4 +217,54 @@ pub async fn cancel_task(
     } else {
         Err(StatusCode::NOT_FOUND)
     }
+}
+
+/// Delete one terminal task and every row attached to it (models, logs).
+/// Only `done` tasks may be deleted: an in-flight task still has a live
+/// agent reporting to it — cancel it first, wait for Done, then delete.
+pub async fn delete_task(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, StatusCode> {
+    {
+        let mut db = st.db.lock().unwrap();
+        match db.get_task(id) {
+            None => return Err(StatusCode::NOT_FOUND),
+            Some(t) if t.state != TaskState::Done => return Err(StatusCode::CONFLICT),
+            Some(_) => {
+                db.delete_task(id)
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            }
+        }
+    }
+    // Other open panels refresh on the status event
+    st.runner.broadcast_status();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Request body for `POST /api/tasks/prune`.
+#[derive(Debug, Deserialize)]
+pub struct PruneBody {
+    /// Only "done" is a supported scope — an empty or unknown scope must
+    /// never sweep live tasks by accident
+    pub scope: String,
+}
+
+/// Batch-delete finished tasks; returns how many were removed. The
+/// status broadcast makes every other open panel refresh without a
+/// manual reload.
+pub async fn prune_tasks(
+    State(st): State<AppState>,
+    Json(body): Json<PruneBody>,
+) -> Result<Json<Value>, StatusCode> {
+    if body.scope != "done" {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let deleted = {
+        let mut db = st.db.lock().unwrap();
+        db.delete_done_tasks()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    };
+    st.runner.broadcast_status();
+    Ok(Json(json!({"deleted": deleted})))
 }

@@ -257,7 +257,7 @@ impl Runner {
 
     /// Broadcast the current running/pending counts so clients can render the
     /// queue status in real time.
-    fn broadcast_status(&self) {
+    pub fn broadcast_status(&self) {
         let (running, pending) = match self.db.lock() {
             Ok(db) => db.task_counts(),
             Err(_) => (0, 0),
