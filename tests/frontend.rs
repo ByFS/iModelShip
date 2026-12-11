@@ -135,8 +135,8 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("data-sort=\""), "tree headers carry a data sort key");
     assert!(html.contains("badge ok\">成功"), "non-fail terminal tasks badge as 成功");
     assert!(!html.contains("badge warn\">未校验"), "the confusing 未校验 badge is gone");
-    assert!(html.contains("t.result!=='fail'"), "success rate counts every non-fail done task");
-    assert!(html.contains("r==='fail' ? 'err' : 'ok'"), "done rows paint green unless failed");
+    assert!(html.contains("t.result!=='failed'"), "success rate counts every non-fail done task");
+    assert!(html.contains("r==='failed' ? 'err' : (r==='cancelled' ? 'warn' : 'ok')"), "done rows paint green unless failed or cancelled");
     assert!(html.contains("fmtSpeed"), "speed formatter present");
     assert!(html.contains("已运行"), "running tasks show elapsed time");
     assert!(html.contains("总耗时"), "finished tasks show total duration");

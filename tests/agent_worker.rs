@@ -219,7 +219,7 @@ async fn executes_five_phases_in_order() {
     let (_, terminal) = reports.last().expect("terminal report sent");
     assert_eq!(terminal["generation"], 3, "claim generation travels");
     assert_eq!(terminal["state"], "done");
-    assert_eq!(terminal["result"], "pass");
+    assert_eq!(terminal["result"], "verified");
     // seq is monotonically increasing across the reports
     let seqs: Vec<i64> = reports
         .iter()
@@ -242,7 +242,7 @@ async fn executes_five_phases_in_order() {
         "connect: root@192.0.2.161",
         "connected",
         "ephemeral key installed",
-        "finished: pass",
+        "finished: verified",
     ] {
         assert!(
             all_logs.iter().any(|l| l == want),
@@ -299,7 +299,7 @@ async fn no_verify_flags_skip_verify_state() {
     );
     let (_, terminal) = reports.last().expect("terminal report sent");
     assert_eq!(terminal["state"], "done");
-    assert_ne!(terminal["result"], "fail");
+    assert_ne!(terminal["result"], "failed");
 
     // The log stream explains the skip instead of leaving a blank gap,
     // and carries the terminal marker
@@ -313,7 +313,7 @@ async fn no_verify_flags_skip_verify_state() {
         "skip reason logged: {all_logs:?}"
     );
     assert!(
-        all_logs.iter().any(|l| l == "finished: skip"),
+        all_logs.iter().any(|l| l == "finished: success"),
         "terminal line logged: {all_logs:?}"
     );
 }
@@ -355,7 +355,7 @@ async fn error_report_sent_on_failure() {
 
     let reports = st.reports.lock().unwrap().clone();
     let (_, terminal) = reports.last().expect("terminal report after failure");
-    assert_eq!(terminal["result"], "fail", "failure reports result=fail");
+    assert_eq!(terminal["result"], "failed", "failure reports result=failed");
     assert_eq!(terminal["state"], "done");
     assert_eq!(
         terminal["phase"], "transfer",
@@ -455,7 +455,7 @@ async fn verify_phase_execution_error_labels_verify() {
 
     let reports = st.reports.lock().unwrap().clone();
     let (_, terminal) = reports.last().expect("terminal report");
-    assert_eq!(terminal["result"], "fail");
+    assert_eq!(terminal["result"], "failed");
     assert_eq!(
         terminal["phase"], "verify",
         "an execution error inside verify labels the phase verify"
@@ -483,7 +483,7 @@ async fn connect_phase_error_labels_connect() {
 
     let reports = st.reports.lock().unwrap().clone();
     let (_, terminal) = reports.last().expect("terminal report");
-    assert_eq!(terminal["result"], "fail");
+    assert_eq!(terminal["result"], "failed");
     assert_eq!(terminal["phase"], "connect");
 }
 

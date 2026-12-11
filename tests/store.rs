@@ -31,7 +31,7 @@ fn store_roundtrip_task_models_logs() {
     db.append_log(id, "connect ok").expect("append log");
     db.append_log(id, "rsync start").expect("append log");
 
-    db.set_state(id, State::Done, Some(Outcome::Pass), 1.0, 88_000_000, 4_000_000_000)
+    db.set_state(id, State::Done, Some(Outcome::Verified), 1.0, 88_000_000, 4_000_000_000)
         .expect("set state");
 
     let tasks = db.list_tasks();
@@ -39,7 +39,7 @@ fn store_roundtrip_task_models_logs() {
 
     let task = db.get_task(id).expect("get task");
     assert_eq!(task.state, State::Done);
-    assert_eq!(task.result, Some(Outcome::Pass));
+    assert_eq!(task.result, Some(Outcome::Verified));
 
     let models = db.task_models(id);
     assert_eq!(models.len(), 2);
@@ -397,19 +397,19 @@ fn dispatch_stats_identity_and_attempt_semantics() {
         ],
     )
     .unwrap();
-    db.set_state(t1, State::Done, Some(Outcome::Pass), 1.0, 1, 1).unwrap();
+    db.set_state(t1, State::Done, Some(Outcome::Verified), 1.0, 1, 1).unwrap();
     let t2 = db.insert_task("10.0.0.2", "root", None, None).unwrap();
     db.insert_models(t2, &[model("Qwen", "A")]).unwrap();
-    db.set_state(t2, State::Done, Some(Outcome::Fail), 1.0, 1, 1).unwrap();
+    db.set_state(t2, State::Done, Some(Outcome::Failed), 1.0, 1, 1).unwrap();
     let t3 = db.insert_task("10.0.0.3", "root", None, None).unwrap();
     db.insert_models(t3, &[model("OpenBMB", "C")]).unwrap();
-    db.set_state(t3, State::Done, Some(Outcome::Skip), 1.0, 1, 1).unwrap(); // cancelled-style terminal
+    db.set_state(t3, State::Done, Some(Outcome::Success), 1.0, 1, 1).unwrap(); // cancelled-style terminal
 
     // Task 4: same author+name from a different platform is a distinct
     // model row - the stats key must include the platform.
     let t4 = db.insert_task("10.0.0.4", "root", None, None).unwrap();
     db.insert_models(t4, &[model_p("HuggingFace", "Qwen", "A")]).unwrap();
-    db.set_state(t4, State::Done, Some(Outcome::Pass), 1.0, 1, 1).unwrap();
+    db.set_state(t4, State::Done, Some(Outcome::Verified), 1.0, 1, 1).unwrap();
 
     let stats = db.dispatch_stats();
     // Σ dispatch_count == total task_models rows

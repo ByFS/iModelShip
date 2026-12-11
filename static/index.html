@@ -1247,12 +1247,14 @@
     if(s === 'connect') return '<span class="badge run">建立连接</span>';
     if(s === 'transfer') return '<span class="badge run">传输中 '+Math.round(t.progress*100)+'%</span>';
     if(s === 'verify') return '<span class="badge run">校验中 '+Math.round(t.progress*100)+'%</span>';
-    // 未选校验的任务成功就是成功: pass/noanchor/skip 及其他非 fail 终态一律 "成功"
-    if(r === 'fail'){
+    // 终态: failed 按阶段渲染; verified 标出校验通过; 其余 success 显示成功
+    if(r === 'failed'){
       // 失败按任务死在哪个阶段渲染, fail_phase 为 null 的旧任务回退 "校验失败"
       var phaseText = { connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase];
       return '<span class="badge err">'+(phaseText || '校验失败')+'</span>';
     }
+    if(r === 'cancelled') return '<span class="badge warn">已取消</span>';
+    if(r === 'verified') return '<span class="badge ok">校验通过</span>';
     return '<span class="badge ok">成功</span>';
   }
 
@@ -1276,14 +1278,14 @@
   }
   function dotClass(t){
     var s = t.state, r = t.result;
-    if(s === 'done'){ return r==='fail' ? 'err' : 'ok'; }
+    if(s === 'done'){ return r==='failed' ? 'err' : (r==='cancelled' ? 'warn' : 'ok'); }
     if(s !== 'queued') return 'run';
     return '';
   }
   function renderTasks(){
     var stats = { total: tasks.length, running: 0, queued: 0, done: 0, pass: 0 };
-    // 用户视角: 分发成功即成功 (pass/noanchor/skip 都算), fail 才算失败
-    tasks.forEach(function(t){ if(t.state==='queued') stats.queued++; else if(t.state==='done'){ stats.done++; if(t.result!=='fail') stats.pass++; } else stats.running++; });
+    // 用户视角: 分发成功即成功 (success/verified 都算), failed 才算失败
+    tasks.forEach(function(t){ if(t.state==='queued') stats.queued++; else if(t.state==='done'){ if(t.result==='cancelled') return; stats.done++; if(t.result!=='failed') stats.pass++; } else stats.running++; });
     var rate = stats.done ? Math.round(stats.pass/stats.done*100) : null;
     $('statGrid').innerHTML =
       '<div class="stat"><div class="lbl">总分发</div><div class="num">'+stats.total+'</div></div>'
@@ -1341,7 +1343,7 @@
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m)+'</div></div></div>';
     }).join('');
     $('detailResult').innerHTML = t.result
-      ? '<div class="panel"><h2>结果</h2><div class="result '+((t.result==='fail')?'err':'pass')+'">'+esc(t.result==='fail' ? stateText(t) : '成功')+'</div></div>'
+      ? '<div class="panel"><h2>结果</h2><div class="result '+((t.result==='failed')?'err':(t.result==='cancelled'?'warn':'pass'))+'">'+esc(t.result==='failed' ? stateText(t) : (t.result==='cancelled' ? '已取消' : (t.result==='verified' ? '成功 · 校验通过' : '成功')))+'</div></div>'
       : '';
   }
   function stateText(t){
@@ -1349,8 +1351,10 @@
     if(t.state==='connect') return '建立连接';
     if(t.state==='transfer') return '传输中';
     if(t.state==='verify') return '校验中';
-    if(t.result==='fail') return ({ connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase] || '校验失败');
-    // pass/noanchor/skip 及其他非 fail 终态: 成功即成功
+    if(t.result==='cancelled') return '已取消';
+    if(t.result==='failed') return ({ connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase] || '校验失败');
+    // verified 是带校验的成功, 其余终态成功即成功
+    if(t.result==='verified') return '校验通过';
     return '成功';
   }
   function cancelTask(id){

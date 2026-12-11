@@ -206,7 +206,7 @@ pub async fn cancel_task(
     State(st): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, StatusCode> {
-    // Runner::cancel marks the task Done(Skip), drops it from the pending
+    // Runner::cancel marks the task Done(Cancelled), drops it from the pending
     // queue, and broadcasts Finished. A task that does not exist or is
     // already finished is reported as not found.
     if st.runner.cancel(id) {
