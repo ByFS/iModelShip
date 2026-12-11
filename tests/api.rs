@@ -215,6 +215,60 @@ async fn create_and_get_task_roundtrip() {
 
 // ---- Agent endpoints (token-authed claim/report/catalog) ----
 
+/// Path traversal never enters the queue: unsafe author/name/platform
+/// segments and a target_root with a `..` component are 422.
+#[tokio::test]
+async fn create_task_rejects_path_traversal() {
+    let app = test_app(agent_state());
+
+    let submit = |body: serde_json::Value| {
+        let app = app.clone();
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/tasks")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let base = |author: &str, name: &str, platform: &str, root: &str| {
+        serde_json::json!({
+            "models": [{"author": author, "name": name, "platform": platform}],
+            "ip": "192.0.2.161",
+            "user": "root",
+            "pass": "secret",
+            "target_root": root,
+        })
+    };
+
+    for body in [
+        base("..", "M", "", "/data/models"),
+        base("Qwen", "../M", "", "/data/models"),
+        base("Qwen", "M", "..", "/data/models"),
+        base("Qwen", "M", "HuggingFace/../..", "/data/models"),
+        base("", "M", "", "/data/models"),
+        base("Qwen", "M", "", "/data/../etc"),
+        base("Qwen", "M", "", "relative/root"),
+    ] {
+        let resp = submit(body.clone()).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsafe task must be rejected: {body}"
+        );
+    }
+
+    // The same shape with safe values still enters the queue
+    let resp = submit(base("Qwen", "M", "HuggingFace", "/data/models")).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+}
+
 /// Router with a mock ConnectInfo layer so handlers taking
 /// ConnectInfo<SocketAddr> work under oneshot (no real socket).
 fn base_app(st: AppState) -> axum::Router {
