@@ -37,17 +37,33 @@ fn agent_config(base: &str) -> AgentConfig {
 
 #[test]
 fn catalog_parses_tab_separated_output() {
-    let out = "Qwen\tQwen3-VL-2B-Instruct\t1000000\t42\t1\n\
-               OpenBMB\tMiniCPM5-1B\t2000000\t7\t0\n";
+    // Six columns: platform, author, name, size, files, anchor
+    let out = "HuggingFace\tQwen\tQwen3-VL-2B-Instruct\t1000000\t42\t1\n\
+               ModelScope\tOpenBMB\tMiniCPM5-1B\t2000000\t7\t0\n";
     let models = parse_catalog_output(out);
     assert_eq!(models.len(), 2);
+    assert_eq!(models[0].platform, "HuggingFace");
     assert_eq!(models[0].author, "Qwen");
     assert_eq!(models[0].name, "Qwen3-VL-2B-Instruct");
     assert_eq!(models[0].size_bytes, 1_000_000);
     assert_eq!(models[0].files, 42);
     assert!(models[0].anchored);
+    assert_eq!(models[1].platform, "ModelScope");
     assert_eq!(models[1].author, "OpenBMB");
     assert!(!models[1].anchored);
+}
+
+#[test]
+fn catalog_parses_legacy_five_column_output() {
+    // An older agent's script emits five columns without the platform:
+    // parse must not break, platform degrades to empty
+    let out = "Qwen\tQwen3-VL-2B-Instruct\t1000000\t42\t1\n";
+    let models = parse_catalog_output(out);
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].author, "Qwen");
+    assert_eq!(models[0].name, "Qwen3-VL-2B-Instruct");
+    assert_eq!(models[0].size_bytes, 1_000_000);
+    assert_eq!(models[0].platform, "", "legacy payload keeps an empty platform");
 }
 
 #[test]
@@ -63,8 +79,10 @@ fn catalog_skips_malformed_lines() {
 #[test]
 fn catalog_script_targets_configured_root() {
     let script = catalog_script("/nfs/models");
-    assert!(script.contains("\"/nfs/models\"/*/"), "lists authors under the configured root");
+    assert!(script.contains("walk \"/nfs/models\" \"\""), "walks from the configured root");
     assert!(script.contains("anchor/anchor_hash.json"), "probes the anchor marker");
+    // The new script reports a platform column first
+    assert!(script.contains("printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n'"), "six columns out");
 }
 
 /// A fake dispatcher recording catalog pushes.
@@ -156,6 +174,10 @@ async fn local_scan_finds_three_level_models_and_skips_platform_dirs() {
     // the model and its platform dir is the author
     assert_eq!(by_name["DeepSeek-R1"].author, "HuggingFace");
     assert_eq!(by_name["MiniCPM5-1B"].author, "OpenBMB");
+    // platform = the first-level directory under the root
+    assert_eq!(by_name["Qwen3-VL-2B"].platform, "HuggingFace");
+    assert_eq!(by_name["DeepSeek-R1"].platform, "HuggingFace");
+    assert_eq!(by_name["MiniCPM5-1B"].platform, "ModelScope");
 }
 
 #[tokio::test]
@@ -178,6 +200,8 @@ async fn local_scan_reports_anchor_and_flat_layout() {
     assert_eq!(anchored[0].files, 2, "anchor marker counts as a file");
     let plain: Vec<_> = models.iter().filter(|m| m.name == "Qwen3-VL-2B").collect();
     assert!(!plain[0].anchored);
+    // Flat layout: the platform equals the author-level directory name
+    assert_eq!(plain[0].platform, "Qwen", "two-level layout: platform = author");
 }
 
 #[tokio::test]
