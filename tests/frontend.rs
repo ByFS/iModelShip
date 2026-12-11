@@ -13,16 +13,43 @@ use ims::queue::runner::Runner;
 use ims::state::AppState;
 use ims::store::db::Sqlite;
 
-/// Router with a mock ConnectInfo layer (oneshot has no socket)
+/// A signed admin session cookie for tests that are not about auth.
+fn session_cookie(st: &AppState) -> String {
+    use axum::response::IntoResponse;
+    use axum_extra::extract::cookie::{Cookie, PrivateCookieJar};
+    let payload = serde_json::json!({"id": 1, "name": "test-admin", "role": "admin"}).to_string();
+    let jar = PrivateCookieJar::new(st.cookie_key.clone())
+        .add(Cookie::new("session", payload));
+    let resp = jar.into_response();
+    resp.headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie")
+}
+
+/// Router with a mock ConnectInfo layer (oneshot has no socket) and an
+/// injected admin session so model/management tests stay focused.
 fn test_app(st: AppState) -> axum::Router {
     use axum::extract::Request;
     use axum::middleware::Next;
     let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
-    app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
-        req.extensions_mut()
-            .insert(axum::extract::ConnectInfo(addr));
-        next.run(req).await
-    }))
+    let cookie = session_cookie(&st);
+    app::router(st)
+        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(addr));
+            next.run(req).await
+        }))
+        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
+            let cookie = cookie.clone();
+            async move {
+                req.headers_mut()
+                    .insert("cookie", axum::http::HeaderValue::from_str(&cookie).unwrap());
+                next.run(req).await
+            }
+        }))
 }
 
 fn test_state() -> AppState {
