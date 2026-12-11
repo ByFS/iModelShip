@@ -1322,11 +1322,23 @@
     var pct = Math.round((t.progress||0)*100);
     var running = (t.state==='connect' || t.state==='transfer' || t.state==='verify');
     var bar = running ? '<div class="pbar"><div class="pbar-fill" style="width:'+pct+'%"></div></div>' : '';
-    // 运行态信息: 状态 + 进度 + 速度 (有则显示) + 时长 (运行中=已运行, done=总耗时)
+    // 运行态信息: 状态 + 进度 + 速度 (无数据显 等待数据) + 已传输/剩余约 (需 total_bytes) + 时长
     var stats = '<div class="stats"><span>状态</span><span class="v">'+stateText(t)+'</span>';
-    if(running){ stats += '<span>进度</span><span class="v">'+pct+'%</span>'; }
-    var sp = fmtSpeed(t.speed);
-    if(running && sp){ stats += '<span>速度</span><span class="v">'+sp+'</span>'; }
+    if(running){
+      stats += '<span>进度</span><span class="v">'+pct+'%</span>';
+      var sp = fmtSpeed(t.speed);
+      stats += '<span>速度</span><span class="v">'+(sp || '等待数据')+'</span>';
+      // total_bytes 缺失 (旧控制器) 时隐藏 已传输/剩余约, 不显示 NaN
+      if(t.total_bytes != null){
+        var done_bytes = t.transferred || 0;
+        stats += '<span>已传输</span><span class="v">'+fmtBytes(done_bytes)+' / '+fmtBytes(t.total_bytes)+'</span>';
+        var eta = '--';
+        if(t.speed > 0 && t.total_bytes > done_bytes){
+          eta = fmtDur(Math.ceil((t.total_bytes - done_bytes) / t.speed));
+        }
+        stats += '<span>剩余约</span><span class="v">'+eta+'</span>';
+      }
+    }
     if(t.state==='done' && t.started_at && t.finished_at){
       stats += '<span>总耗时</span><span class="v">'+fmtDur(t.finished_at - t.started_at)+'</span>';
     } else if(t.started_at && t.state!=='done'){
