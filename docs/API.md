@@ -22,7 +22,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | POST | `/api/users` | 建用户 | admin |
 | DELETE | `/api/users/{id}` | 删用户 | admin |
 | POST | `/api/users/{id}/role` | 改角色 | admin |
-| GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图) | session |
+| GET | `/api/models` | 模型目录 (全部 agent catalog 的合并视图), 每行含派生的 `dispatch_count` + `last_dispatch_at` (调度热度画像, 尝试口径) | session |
 | GET | `/api/models/{author}/{name}/history` | 该模型的全部历史任务, 按 `created_at` 倒序; 空结果返回 `[]` | session |
 | GET | `/api/status` | 队列状态 | session |
 | GET | `/api/tasks` | 任务列表, 每行含 `last_error` (失败原因摘要: 最新一条含 fail/error 的日志行, 无则取最新日志, 无日志为 null) | session |
@@ -144,7 +144,7 @@ catalog 报文 (agent 侧枚举的模型行; `platform` = 仓库根下第一层�
 }
 ```
 
-每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图 (同名模型取最新上报, 排序稳定; `platform` 仅作显示信息, 模型树保持 作者/模型 两层)
+每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图 (同名模型取最新上报, 排序稳定; `platform` 仅作显示信息, 模型树保持 作者/模型 两层)。每行另附派生调度画像 `dispatch_count` 与 `last_dispatch_at`: 尝试口径 = 任务创建即算 (所有终态/在跑/取消都计), 从 `task_models` JOIN `tasks` GROUP BY 实时派生, 不落任何存储; 账本从未见过的模型报 0/null
 
 ## 错误约定
 
