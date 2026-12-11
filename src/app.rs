@@ -54,8 +54,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/agent-tokens/{id}", delete(agents::delete_agent_token))
         .route("/api/status", get(status::status))
         .route("/api/tasks", get(tasks::list_tasks).post(tasks::create_task))
-        .route("/api/tasks/{id}", get(tasks::get_task))
+        .route("/api/tasks/{id}", get(tasks::get_task).delete(tasks::delete_task))
         .route("/api/tasks/{id}/cancel", post(tasks::cancel_task))
+        .route("/api/tasks/prune", post(tasks::prune_tasks))
         .route("/api/events", get(events::events))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

@@ -29,6 +29,8 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | POST | `/api/tasks` | 创建任务, 见下 | session |
 | GET | `/api/tasks/{id}` | 任务详情, 含模型与日志, 行内 `total_bytes` 为任务模型大小总和 (进度行另有 `transferred` 与 `speed`) | session |
 | POST | `/api/tasks/{id}/cancel` | 取消任务 | session |
+| DELETE | `/api/tasks/{id}` | 删除终态任务 (仅 `state=done`; 非终态 409, 不存在 404), 物理删除任务行与其模型/日志行; 成功 204 | session |
+| POST | `/api/tasks/prune` | 请求 `{"scope":"done"}` 批量删除全部终态任务, 返回 200 `{"deleted": N}`; 未知 scope 422; 删除后广播 status 事件让其他面板刷新 | session |
 
 创建任务请求体 (成功返回 201 `{"id": ...}`):
 

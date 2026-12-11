@@ -42,6 +42,8 @@ async fn management_endpoints_require_session() {
         ("POST", "/api/tasks", Some(payload)),
         ("GET", "/api/tasks/1", None),
         ("POST", "/api/tasks/1/cancel", None),
+        ("DELETE", "/api/tasks/1", None),
+        ("POST", "/api/tasks/prune", Some(r#"{"scope":"done"}"#)),
         ("GET", "/api/models", None),
         ("GET", "/api/models/Qwen/AuthProbe/history", None),
         ("GET", "/api/agents", None),
@@ -269,6 +271,180 @@ async fn task_detail_reports_total_bytes() {
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let d: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(d["total_bytes"], 3500, "sum of the task's model sizes: {d}");
+}
+
+/// Create a probe task through the API and return its id
+async fn create_probe_task(app: &axum::Router) -> i64 {
+    let payload = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Probe"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "verify_map": {}
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    v["id"].as_i64().unwrap()
+}
+
+/// Delete removes the task row AND its child rows in one go; the detail
+/// endpoint 404s afterwards.
+#[tokio::test]
+async fn delete_done_task_removes_children() {
+    use ims::store::db::{Outcome, State};
+    let st = test_state();
+    let app = test_app(st.clone());
+    let id = create_probe_task(&app).await;
+    {
+        let mut db = st.db.lock().unwrap();
+        db.set_state(id, State::Done, Some(Outcome::Success), 1.0, 0, 0).unwrap();
+        db.append_log(id, "INFO test line").unwrap();
+    }
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/tasks/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let db = st.db.lock().unwrap();
+    assert!(db.get_task(id).is_none(), "task row gone");
+    assert!(db.task_logs(id).is_empty(), "log rows gone");
+    assert!(db.task_models(id).is_empty(), "model rows gone");
+    drop(db);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/tasks/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND, "detail 404s after delete");
+}
+
+/// A non-terminal task is not deletable: cancel it first.
+#[tokio::test]
+async fn delete_non_terminal_task_conflicts() {
+    let st = test_state();
+    let app = test_app(st.clone());
+    let id = create_probe_task(&app).await;
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/tasks/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(st.db.lock().unwrap().get_task(id).is_some(), "queued task survives");
+}
+
+/// Unknown id: 404, and the message matches the read path.
+#[tokio::test]
+async fn delete_missing_task_not_found() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/tasks/999")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// Prune sweeps exactly the done tasks, reports the count, and leaves
+/// queued work untouched; the pruned tasks' child rows go with them.
+#[tokio::test]
+async fn prune_removes_only_done_tasks() {
+    use ims::store::db::{Outcome, State};
+    let st = test_state();
+    let app = test_app(st.clone());
+    let a = create_probe_task(&app).await;
+    let b = create_probe_task(&app).await;
+    let c = create_probe_task(&app).await;
+    {
+        let mut db = st.db.lock().unwrap();
+        db.set_state(a, State::Done, Some(Outcome::Success), 1.0, 0, 0).unwrap();
+        db.set_state(b, State::Done, Some(Outcome::Failed), 1.0, 0, 0).unwrap();
+        db.append_log(a, "INFO a").unwrap();
+        db.append_log(b, "ERROR b").unwrap();
+        // c stays queued
+    }
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks/prune")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"scope":"done"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["deleted"], 2, "two done tasks removed: {v}");
+
+    let db = st.db.lock().unwrap();
+    assert!(db.get_task(a).is_none() && db.get_task(b).is_none(), "done tasks gone");
+    assert!(db.get_task(c).is_some(), "queued task survives");
+    assert!(db.task_logs(a).is_empty(), "pruned log rows gone");
+    assert!(db.task_models(a).is_empty(), "pruned model rows gone");
+}
+
+/// An unknown or empty scope is rejected: a typo must never sweep.
+#[tokio::test]
+async fn prune_rejects_unknown_scope() {
+    let app = test_app(test_state());
+    for body in [r#"{"scope":"all"}"#, r#"{"scope":""}"#] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/tasks/prune")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "body {body}");
+    }
 }
 
 // ---- Agent endpoints (token-authed claim/report/catalog) ----
