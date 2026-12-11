@@ -68,9 +68,14 @@ tests/        集成测试
 需要 Rust(stable, rustup 安装)
 
 ```sh
-# 构建两个二进制
+# 构建两个二进制(动态链接, 与构建机 glibc 绑定, 适合构建机与目标机同发行版)
 cargo build --release
 # 产出 target/release/ims 与 target/release/ims-agent
+
+# 分发到任意 Linux 推荐 musl 静态构建(零 libc 依赖, 交叉拷贝即用)
+# 需要 rustup target add x86_64-unknown-linux-musl 与 musl-gcc
+cargo build --release --target x86_64-unknown-linux-musl
+# 产出 target/x86_64-unknown-linux-musl/release/{ims,ims-agent}
 
 # 运行控制器(默认监听 :8080)
 # 普通用户前台试跑时默认数据库路径 /var/lib/ims 不可写, 会直接报错;
