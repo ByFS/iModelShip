@@ -17,7 +17,7 @@ use tokio::sync::Semaphore;
 
 use crate::agent::client::{Claimed, Client, ClientError};
 use crate::agent::config::AgentConfig;
-use crate::agent::exec::{ExecContext, ProgressSink, TaskExecutor};
+use crate::agent::exec::{path_for_model, ExecContext, ProgressSink, TaskExecutor};
 use crate::icheck::verify::VerifyResult;
 use crate::queue::dispatch::Report;
 use crate::state::ModelInfo;
@@ -425,13 +425,29 @@ async fn transfer_and_verify(
             if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
             m.name
         );
-        // Per-model phase boundary: one log line at the start and one
-        // after the transfer; the throttled progress reports in between
-        // stay log-free
+        // Per-model phase boundary: the start line carries what, how
+        // big, and where — an idle-looking "0%" is understandable when
+        // the size is visible; the follow-up line explains that rsync
+        // reports progress only once data starts moving
+        let dst = path_for_model(&ctx.target_root, m)
+            .unwrap_or_else(|e| format!("<invalid target path: {e}>"));
         let form = SendForm {
             state: Some(State::Transfer),
             progress: Some(idx as f32 / total),
-            logs: vec![format!("transfer: {}", model_label(m))],
+            logs: vec![
+                format!(
+                    "transfer {}/{}: {} ({}, {} files) -> {}@{}:{}",
+                    idx + 1,
+                    models.len(),
+                    model_label(m),
+                    human_bytes(m.size_bytes),
+                    m.files,
+                    ctx.target_user,
+                    ctx.target_ip,
+                    dst
+                ),
+                "rsync running; progress updates once data starts".to_string(),
+            ],
             ..SendForm::default()
         };
         rep.send(form)
@@ -492,10 +508,24 @@ async fn transfer_and_verify(
             t_model.elapsed().as_secs_f64(),
             m.size_bytes as f64 / 1_048_576.0 / t_model.elapsed().as_secs_f64().max(0.001)
         );
+        let elapsed = t_model.elapsed().as_secs_f64();
+        let avg = if elapsed > 0.0 {
+            (m.size_bytes as f64 / elapsed) as u64
+        } else {
+            0
+        };
         let form = SendForm {
             state: Some(State::Transfer),
             progress: Some((idx + 1) as f32 / total),
-            logs: vec![format!("transferred: {}", m.name)],
+            logs: vec![format!(
+                "transferred {}/{}: {} ({} in {:.1}s, {}/s)",
+                idx + 1,
+                models.len(),
+                m.name,
+                human_bytes(m.size_bytes),
+                elapsed,
+                human_bytes(avg)
+            )],
             ..SendForm::default()
         };
         rep.send(form)
@@ -615,6 +645,23 @@ fn model_label(m: &ModelInfo) -> String {
     }
 }
 
+/// Human-readable byte size for log lines: KB/MB/GB/TB (1024-based),
+/// one decimal; plain bytes below 1KB keep the exact count.
+fn human_bytes(n: u64) -> String {
+    const KB: u64 = 1 << 10;
+    for (unit, scale) in [
+        ("TB", 1u64 << 40),
+        ("GB", 1u64 << 30),
+        ("MB", 1u64 << 20),
+        ("KB", KB),
+    ] {
+        if n >= scale {
+            return format!("{:.1} {}", n as f64 / scale as f64, unit);
+        }
+    }
+    format!("{n} B")
+}
+
 #[cfg(test)]
 mod cap_tests {
     use super::*;
@@ -654,5 +701,16 @@ mod cap_tests {
             !out.iter().any(|l| l.len() == 600 * 1024),
             "the giant line never survives in full"
         );
+    }
+
+    /// Size formatting: exact bytes below 1KB, one-decimal 1024-based
+    /// units above (the transfer log lines read like "80.6 GB")
+    #[test]
+    fn human_bytes_formats_units() {
+        assert_eq!(human_bytes(0), "0 B");
+        assert_eq!(human_bytes(1000), "1000 B");
+        assert_eq!(human_bytes(1024), "1.0 KB");
+        assert_eq!(human_bytes(1536), "1.5 KB");
+        assert_eq!(human_bytes(80 << 30), "80.0 GB");
     }
 }
