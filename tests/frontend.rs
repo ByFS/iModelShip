@@ -128,6 +128,8 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("afterAuth(u)"), "login goes through the bootstrap");
     assert!(html.contains("if(es && es.readyState !== EventSource.CLOSED)"), "SSE connect is idempotent");
     assert!(html.contains("closeSSE()"), "logout closes the event stream");
+    // issue #48: 状态格 dot+徽章同容器, 窄列不拆行
+    assert!(html.contains("class=\"status-cell\""), "status cell keeps dot and badge together");
     assert!(html.contains("function fmtClock"), "board clock formatter present");
     assert!(html.contains("function logLineHTML"), "log lines render level and clock");
     assert!(html.contains("log-warn"), "warn log level styling present");
