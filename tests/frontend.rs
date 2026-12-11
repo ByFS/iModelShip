@@ -76,7 +76,7 @@ async fn root_serves_index_with_title() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
-    assert!(html.contains("<title>模型分发台</title>"), "title missing");
+    assert!(html.contains("<title>权重分发台</title>"), "title missing");
     assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
     assert!(!html.contains("id=\"agentList\""), "transport card folded into the unified table");
     assert!(html.contains("id=\"tokenList\""), "unified node table present in node admin");

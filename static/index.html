@@ -1,8 +1,8 @@
-<title>模型分发台</title>
+<title>权重分发台</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
   /* ============================================================
-     设计 token: 内网模型分发运维工具
+     设计 token: 内网权重分发运维工具
      - 主色 teal, 冷灰中性色带蓝绿倾向, 语义色与主色分离
      - 左侧功能栏随明暗主题切换(亮色白色 / 深色深海军蓝)
      - 字体: 系统字体栈(中文 PingFang SC / Microsoft YaHei / Noto Sans CJK)
@@ -602,8 +602,8 @@
     <div class="login-brand">
       <div class="mono-mark">im</div>
       <div>
-        <div class="b-name">模型分发台</div>
-        <div class="b-sub">内网模型分发 · rsync 直达 + iCheck 校验</div>
+        <div class="b-name">权重分发台</div>
+        <div class="b-sub">内网权重分发 · rsync 直达 + iCheck 校验</div>
       </div>
     </div>
     <h1>登录</h1>
@@ -632,8 +632,8 @@
     <div class="side-brand">
       <div class="mono-mark">im</div>
       <div>
-        <div class="b-name">模型分发台</div>
-        <div class="b-sub">内网模型分发</div>
+        <div class="b-name">权重分发台</div>
+        <div class="b-sub">内网权重分发</div>
       </div>
     </div>
     <nav class="side-nav" id="sideNav">
@@ -643,7 +643,7 @@
       </a>
       <a class="nav-item" data-view="dispatch">
         <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span>
-        模型分发
+        权重分发
       </a>
       <a class="nav-item" data-view="agents" id="nav-agents">
         <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><path d="M6 21v-4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4"/><path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9"/><path d="M12 13v8"/></svg></span>
@@ -703,7 +703,7 @@
         <div id="taskList"></div>
       </section>
 
-      <!-- 模型分发 -->
+      <!-- 权重分发 -->
       <section class="section" id="view-dispatch" hidden>
         <div class="wiz-bar">
           <ul class="stepper" id="wizard">
@@ -1008,7 +1008,7 @@
     $('login').hidden = true;
     $('app').hidden = false;
     $('pageTitle').textContent = view === 'dashboard' ? '仪表盘'
-      : (view === 'dispatch' ? '模型分发'
+      : (view === 'dispatch' ? '权重分发'
       : (view === 'agents' ? '节点管理'
       : (view === 'settings' ? '用户管理' : '任务详情')));
     $('view-dashboard').hidden = view !== 'dashboard';
@@ -1289,7 +1289,7 @@
         + '<td class="time">'+esc(t.ip)+'</td>'
         + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+(t.last_error ? ' <span class="err-summ" title="'+esc(t.last_error)+'">'+esc(String(t.last_error).slice(0,60))+(String(t.last_error).length>60?'…':'')+'</span>' : '')+'</td></tr>';
     }).join('');
-    if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"模型分发"发起一次分发</td></tr>';
+    if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"权重分发"发起一次分发</td></tr>';
     html += '</tbody></table></div>';
     $('taskList').innerHTML = html;
   }
