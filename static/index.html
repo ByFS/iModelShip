@@ -762,15 +762,15 @@
                 <label class="field-label">账号</label>
                 <input id="user" type="text" placeholder="root">
               </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                <span class="sw-label" style="font-size:13px;font-weight:600;">免密登录</span>
+                <label class="sw">
+                  <input type="checkbox" id="keyless">
+                  <span class="sw-track"><span class="sw-knob"></span></span>
+                </label>
+              </div>
               <div class="field" id="field-pass">
-                <div style="display:flex;align-items:center;justify-content:space-between;">
-                  <label class="field-label" style="margin-bottom:0;">密码</label>
-                  <label class="sw">
-                    <input type="checkbox" id="keyless">
-                    <span class="sw-track"><span class="sw-knob"></span></span>
-                    <span class="sw-label">免密登录</span>
-                  </label>
-                </div>
+                <label class="field-label">密码</label>
                 <input id="pass" type="password" placeholder="••••••">
               </div>
               <div class="hint-block" id="keyless-hint" style="display:none;">开启后无需输入密码, 若免密登录失败将提示该机器不支持免密登录</div>
@@ -1711,7 +1711,7 @@
     $('keyless').addEventListener('change', function(){
       var k = $('keyless').checked;
       $('keyless-hint').style.display = k ? '' : 'none';
-      // 免密时整个密码 field 隐藏 (不只是禁用), 取消勾选恢复
+      // 免密时只隐藏密码输入 field (开关行独立于 field-pass, 始终可见), 取消勾选恢复
       $('field-pass').style.display = k ? 'none' : '';
       $('pass').value = '';
       validate();
