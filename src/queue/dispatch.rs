@@ -27,6 +27,12 @@ pub struct Report {
     pub progress: Option<f32>,
     pub speed: Option<u64>,
     pub transferred: Option<u64>,
+    /// Which phase the task died in, on a terminal Fail report only:
+    /// "connect" / "transfer" / "verify" / "remove_key". Absent on
+    /// progress reports and on success — the board badge shows it next
+    /// to the Fail result so "校验失败" is no longer the blanket label.
+    #[serde(default)]
+    pub phase: Option<String>,
     #[serde(default)]
     pub logs: Vec<String>,
 }
@@ -82,9 +88,14 @@ pub fn apply_report(
 
     if agent_failed && !terminal {
         // The agent could not finish this attempt: requeue with attempts+1,
-        // or exhaust the retries and mark Done(Fail)
+        // or exhaust the retries and mark Done(Fail). The phase travels
+        // either way — exhausted retries keep the last phase on the row,
+        // a requeue clears it for the next attempt's own verdict.
         if task.attempts + 1 >= retry_limit {
             let _ = db.set_state(id, State::Done, Some(Outcome::Fail), 1.0, 0, 0);
+            if let Some(phase) = rep.phase.as_deref() {
+                let _ = db.set_fail_phase(id, phase);
+            }
             drop(db);
             let _ = tx.send(Event::Finished { id, result: Outcome::Fail });
             return Ack::Applied;
@@ -93,6 +104,7 @@ pub fn apply_report(
             let _ = db.append_log(id, line);
         }
         let _ = db.requeue_task(id);
+        let _ = db.clear_fail_phase(id);
         drop(db);
         for line in &rep.logs {
             let _ = tx.send(Event::Log { id, line: line.clone() });
@@ -110,6 +122,13 @@ pub fn apply_report(
     let transferred = rep.transferred.unwrap_or(task.transferred);
 
     let _ = db.set_state(id, state, result, progress, speed, transferred);
+    // A terminal Fail carries the phase it died in (progress Fail reports
+    // persisted theirs in the requeue branch above)
+    if state == State::Done && result == Some(Outcome::Fail) {
+        if let Some(phase) = rep.phase.as_deref() {
+            let _ = db.set_fail_phase(id, phase);
+        }
+    }
     for line in &rep.logs {
         let _ = db.append_log(id, line);
     }
@@ -126,6 +145,13 @@ pub fn apply_report(
     }
     if state == State::Done {
         let outcome = result.unwrap_or(Outcome::Fail);
+        tracing::info!(
+            "report applied: task {} terminal {} (progress {:.0}%, phase={})",
+            id,
+            outcome.as_str(),
+            progress * 100.0,
+            rep.phase.as_deref().unwrap_or("-")
+        );
         let _ = tx.send(Event::Finished { id, result: outcome });
         // Terminal tasks release their credential from the runner registry;
         // the runner drops creds on Finished via its own sweep when claimed

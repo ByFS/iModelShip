@@ -12,13 +12,13 @@ use ims::store::db::Sqlite;
 
 fn test_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     AppState::new(db, runner, Config::default())
 }
 
 #[tokio::test]
 async fn status_returns_401_without_session() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
 
     let resp = app
         .oneshot(
@@ -35,7 +35,7 @@ async fn status_returns_401_without_session() {
 
 #[tokio::test]
 async fn list_tasks_empty_returns_200_and_empty_array() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
 
     let resp = app
         .oneshot(
@@ -54,7 +54,7 @@ async fn list_tasks_empty_returns_200_and_empty_array() {
 
 #[tokio::test]
 async fn create_and_get_task_roundtrip() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
 
     let payload = serde_json::json!({
         "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct"}],
@@ -76,7 +76,7 @@ async fn create_and_get_task_roundtrip() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["id"], 1);
@@ -121,10 +121,23 @@ async fn create_and_get_task_roundtrip() {
 
 // ---- Agent endpoints (token-authed claim/report/catalog) ----
 
+/// Router with a mock ConnectInfo layer so handlers taking
+/// ConnectInfo<SocketAddr> work under oneshot (no real socket).
+fn test_app(st: AppState) -> axum::Router {
+    use axum::middleware::Next;
+    use axum::extract::Request;
+    let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
+    app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(addr));
+        next.run(req).await
+    }))
+}
+
 fn agent_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     db.lock().unwrap().seed_admin().expect("seed admin");
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let cfg = Config {
         agent_token: Some("t0".into()),
         ..Config::default()
@@ -145,7 +158,7 @@ fn agent_req(method: &str, uri: &str, token: Option<&str>, body: Option<String>)
 
 #[tokio::test]
 async fn agent_endpoints_reject_wrong_token() {
-    let app = app::router(agent_state());
+    let app = test_app(agent_state());
 
     // no token -> 401
     let resp = app
@@ -190,7 +203,7 @@ async fn agent_endpoints_reject_wrong_token() {
 
 #[tokio::test]
 async fn claim_returns_204_without_tasks() {
-    let app = app::router(agent_state());
+    let app = test_app(agent_state());
 
     let resp = app
         .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
@@ -202,7 +215,7 @@ async fn claim_returns_204_without_tasks() {
 #[tokio::test]
 async fn claim_returns_payload_with_generation() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Seed a task through the public API surface
     let payload = serde_json::json!({
@@ -224,7 +237,7 @@ async fn claim_returns_payload_with_generation() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED, "create now answers 201");
 
     // Agent claims it
     let resp = app
@@ -244,8 +257,14 @@ async fn claim_returns_payload_with_generation() {
     assert_eq!(v["models"].as_array().unwrap().len(), 1);
     assert_eq!(v["models"][0]["author"], "Qwen");
     assert_eq!(v["models"][0]["verify"], false);
-    assert!(v.get("model_root").is_some(), "config travels with the claim");
-    assert!(v.get("target_root").is_some());
+    // The claim carries no repository or identity configuration: the
+    // model repo root and keyless identity are the agent's own
+    // environment. target_root is the ONE task-level field the claim
+    // may carry: null here because this submitter did not pin one.
+    for key in ["identity", "source_host", "source_user", "source_pass", "model_root"] {
+        assert!(v.get(key).is_none(), "claim must not carry {key}");
+    }
+    assert!(v["target_root"].is_null(), "unpinned task -> null target_root");
 
     // Nothing left for a second agent
     let resp = app
@@ -260,7 +279,7 @@ async fn claim_returns_payload_with_generation() {
 #[tokio::test]
 async fn report_conflicts_after_cancel() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Seed + claim a task
     let payload = serde_json::json!({
@@ -282,7 +301,7 @@ async fn report_conflicts_after_cancel() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
     let resp = app
         .clone()
         .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
@@ -316,7 +335,7 @@ async fn report_conflicts_after_cancel() {
 #[tokio::test]
 async fn models_empty_before_agent_report() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Before any agent reports a catalog, /api/models is an empty list (C13)
     let resp = app
@@ -333,10 +352,12 @@ async fn models_empty_before_agent_report() {
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     assert_eq!(&body[..], b"[]");
 
-    // After a catalog report, the models appear
+    // After a catalog report, the models appear — platform included,
+    // exactly as the agent reported it
     let cat = serde_json::json!({
         "models": [{"author": "Qwen", "name": "Qwen3-VL-2B-Instruct",
-                    "size_bytes": 4, "files": 2, "anchored": true}],
+                    "size_bytes": 4, "files": 2, "anchored": true,
+                    "platform": "HuggingFace"}],
         "source_ok": true
     });
     let resp = app
@@ -346,7 +367,7 @@ async fn models_empty_before_agent_report() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let resp = app
+    let resp = app.clone()
         .oneshot(
             Request::builder()
                 .uri("/api/models")
@@ -361,12 +382,41 @@ async fn models_empty_before_agent_report() {
     assert_eq!(v.as_array().unwrap().len(), 1);
     assert_eq!(v[0]["author"], "Qwen");
     assert_eq!(v[0]["anchored"], true);
+    assert_eq!(v[0]["platform"], "HuggingFace", "platform reaches /api/models verbatim");
+
+    // A catalog WITHOUT the platform (older agent) still parses and
+    // reports an empty platform — the field never breaks the payload
+    let cat = serde_json::json!({
+        "models": [{"author": "OpenBMB", "name": "MiniCPM5-1B",
+                    "size_bytes": 2, "files": 1, "anchored": false}],
+        "source_ok": true
+    });
+    let resp = app.clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = app.clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let legacy = v.as_array().unwrap().iter()
+        .find(|m| m["name"] == "MiniCPM5-1B")
+        .expect("legacy-payload model listed");
+    assert_eq!(legacy["platform"], "", "missing platform degrades to empty");
 }
 
 #[tokio::test]
 async fn stale_duplicate_report_is_200_not_cancel() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Submit one task first so the claim has something to hand out
     let payload = serde_json::json!({
@@ -387,7 +437,7 @@ async fn stale_duplicate_report_is_200_not_cancel() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
 
     // Claim it and apply one report so the task is running
     let resp = app
@@ -438,7 +488,7 @@ async fn stale_duplicate_report_is_200_not_cancel() {
 #[tokio::test]
 async fn task_rows_expose_routed_agent() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     let payload = serde_json::json!({
         "ip": "10.0.0.5",
@@ -459,7 +509,7 @@ async fn task_rows_expose_routed_agent() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::CREATED);
 
     let resp = app
         .oneshot(
@@ -478,7 +528,7 @@ async fn task_rows_expose_routed_agent() {
 #[tokio::test]
 async fn agents_endpoint_reports_registration_and_online() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Two claims under one agent id register it (and bump last_seen)
     for _ in 0..2 {
@@ -561,7 +611,7 @@ async fn token_from_registry_authenticates_and_binds_identity() {
         db.insert_agent_token("net-a", &sha256_hex("ims_registrytoken"), 1700000000)
             .expect("insert token");
     }
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // A claim with the registry token passes the gate (204: no tasks)
     let resp = app
@@ -610,7 +660,7 @@ async fn revoked_token_rejected_after_cache_hit() {
         db.insert_agent_token("net-a", &sha256_hex("ims_cachetest"), 1700000000)
             .expect("insert token");
     }
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     let claim = |app: &axum::Router| {
         let mut b = Request::builder()
@@ -647,7 +697,7 @@ async fn global_token_ignored_when_registry_nonempty() {
         db.insert_agent_token("net-a", &sha256_hex("ims_only"), 1700000000)
             .expect("insert token");
     }
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     let resp = app
         .clone()
@@ -673,7 +723,7 @@ async fn global_token_ignored_when_registry_nonempty() {
 #[tokio::test]
 async fn token_create_list_revoke_flow() {
     let st = agent_state();
-    let app = app::router(st.clone());
+    let app = test_app(st.clone());
 
     // Log in as admin
     let resp = app
@@ -813,4 +863,795 @@ async fn token_create_list_revoke_flow() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+// ---- Revoked credential drops the agent from the registry (zombie rows) ----
+
+/// Revoking a credential removes the agent from /api/agents and its
+/// catalog from /api/models — immediately, even after a cache hit
+#[tokio::test]
+async fn revoked_credential_drops_agent_from_registry_and_catalog() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // Mint credentials: net-a (the one to revoke) plus net-b so the
+    // registry stays non-empty afterwards — an empty registry would flip
+    // the dispatcher back to legacy global-token mode and list everyone
+    let token = "ims_zombie";
+    let hash = sha256_hex(token);
+    let row_id = {
+        let mut db = st.db.lock().unwrap();
+        db.insert_agent_token("net-a", &hash, 1700000000).expect("insert net-a");
+        db.insert_agent_token("net-b", &sha256_hex("ims_other"), 1700000000).expect("insert net-b");
+        // net-a's row id: first insert before net-b's; recover by hash lookup
+        let row = db.find_active_token(&hash).expect("row for net-a");
+        row.row_id
+    };
+
+    // The agent claims once (auth cache fills) and reports a catalog
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let cat = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "ZombieModel", "size_bytes": 1, "files": 1, "anchored": true}],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/catalog")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(cat.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Sanity: registry lists net-a before the revoke
+    let v = agents_json(&st).await;
+    assert!(v.iter().any(|a| a["agent"] == "net-a"), "listed before revoke");
+
+    // Revoke via the admin endpoint (also evicts the auth cache entry)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/agent-tokens/{row_id}/revoke"))
+                .header("cookie", admin_cookie(&st).await)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // The agent is gone from the registry even though it claimed seconds
+    // ago — and, no-trace principle, its registry row is PHYSICALLY gone:
+    // re-minting the same agent_id starts from a clean registration
+    {
+        let db = st.db.lock().unwrap();
+        let rows: Vec<String> = db
+            .list_agents()
+            .into_iter()
+            .map(|a| a.agent_id)
+            .collect();
+        assert!(!rows.iter().any(|a| a == "net-a"), "row deleted, not filtered: {rows:?}");
+        assert_eq!(
+            db.count_agent_rows(),
+            0,
+            "physical row gone: net-b has a credential but never registered, so no row remains"
+        );
+    }
+    let v = agents_json(&st).await;
+    assert!(
+        v.iter().all(|a| a["agent"] != "net-a"),
+        "revoked agent must leave the registry: {v:?}"
+    );
+
+    // And its catalog left the merged models view
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let models: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        models.as_array().unwrap().iter().all(|m| m["name"] != "ZombieModel"),
+        "revoked agent's catalog must leave /api/models: {models}"
+    );
+}
+
+/// Compat mode: with an empty credential registry (global token auth),
+/// agents stay listed — the filter must not blank legacy deployments
+#[tokio::test]
+async fn legacy_agents_stay_listed_with_empty_token_registry() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // No agent_tokens rows; the legacy global token (t0 from agent_state) auths
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", "Bearer t0")
+                .header("x-ims-agent-id", "legacy-a")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let v = agents_json(&st).await;
+    assert!(
+        v.iter().any(|a| a["agent"] == "legacy-a"),
+        "empty registry = legacy mode, agents must stay listed: {v:?}"
+    );
+}
+
+/// Helpers for the registry tests
+async fn agents_json(st: &AppState) -> Vec<serde_json::Value> {
+    let app = test_app(st.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agents")
+                .header("cookie", admin_cookie(st).await)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+async fn admin_cookie(st: &AppState) -> String {
+    let app = test_app(st.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"admin","pass":"admin"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    resp.headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie")
+}
+/// DELETE a credential row: revoked rows vanish, live rows refuse (409)
+#[tokio::test]
+async fn token_delete_only_after_revoke() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    // Mint a credential via the admin endpoint
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"agent_id":"net-del"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let row_id = created["row_id"].as_i64().unwrap();
+    let token = created["token"].as_str().unwrap().to_string();
+
+    // Live credential: DELETE refuses with 409 (revoke first)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/agent-tokens/{row_id}"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT, "live credential must be revoked first");
+
+    // Revoke, then DELETE succeeds and the row leaves the list
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/agent-tokens/{row_id}/revoke"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/agent-tokens/{row_id}"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // Gone from the list; the token never authenticates again
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(list.as_array().unwrap().iter().all(|r| r["row_id"].as_i64() != Some(row_id)));
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Deleting an unknown id: 404
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/agent-tokens/9999")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// The token list rows carry the bound agent's last known IP (registry join)
+#[tokio::test]
+async fn token_list_rows_carry_last_ip() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    // Mint a credential for net-a and let "it" claim once from the mock
+    // socket so the registry records a last_ip
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"agent_id":"net-a"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let token = created["token"].as_str().unwrap().to_string();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent-tokens")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["agent_id"] == "net-a")
+        .expect("net-a credential row");
+    // The mock ConnectInfo layer stamps 127.0.0.1
+    assert_eq!(row["last_ip"], "127.0.0.1", "token row carries the agent's source IP");
+    // No secret ever rides along
+    assert!(row.get("token").is_none() && row.get("token_hash").is_none());
+}
+
+/// GET /api/models/{author}/{name}/history: every task that ever
+/// included this exact model, newest first; other models' tasks and
+/// other models in the same task do not leak in. Session-guarded.
+#[tokio::test]
+async fn model_history_lists_matching_tasks_newest_first() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    use ims::store::db::{Outcome, State, TaskModel};
+
+    fn model(author: &str, name: &str) -> TaskModel {
+        TaskModel {
+            author: author.into(),
+            name: name.into(),
+            size_bytes: 1,
+            files: 1,
+            anchored: true,
+            verify: false,
+            platform: String::new(),
+        }
+    }
+
+    // task-1 (older): Qwen3-VL + an unrelated model
+    // task-2 (newer): Qwen3-VL again; task-3: another model only
+    let (t1, t2, t3) = {
+        let mut db = st.db.lock().unwrap();
+        let t1 = db.insert_task("10.0.0.1", "root", None, None).expect("t1");
+        db.insert_models(t1, &[model("Qwen", "Qwen3-VL-2B-Instruct"), model("OpenBMB", "MiniCPM5-1B")])
+            .expect("models t1");
+        db.set_state(t1, State::Done, Some(Outcome::Pass), 1.0, 1, 1).expect("state t1");
+        let t2 = db.insert_task("10.0.0.2", "root", None, None).expect("t2");
+        db.insert_models(t2, &[model("Qwen", "Qwen3-VL-2B-Instruct")]).expect("models t2");
+        db.set_state(t2, State::Done, Some(Outcome::Fail), 1.0, 1, 1).expect("state t2");
+        let t3 = db.insert_task("10.0.0.3", "root", None, None).expect("t3");
+        db.insert_models(t3, &[model("Qwen", "Other-Model")]).expect("models t3");
+        (t1, t2, t3)
+    };
+
+    // No session -> 401
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Qwen3-VL-2B-Instruct/history")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "history is session-guarded");
+
+    // With a session: exactly the two Qwen3-VL tasks, newest first
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Qwen3-VL-2B-Instruct/history")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let hist: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = hist.as_array().expect("array");
+    assert_eq!(arr.len(), 2, "only the two Qwen3-VL tasks: {hist}");
+    assert_eq!(arr[0]["id"], t2 as i64, "newest first");
+    assert_eq!(arr[0]["ip"], "10.0.0.2");
+    assert_eq!(arr[0]["state"], "done");
+    assert_eq!(arr[0]["result"], "fail");
+    assert!(arr[0]["finished_at"].is_number(), "done task has a finish date");
+    assert_eq!(arr[1]["id"], t1 as i64, "older second");
+    assert_eq!(arr[1]["result"], "pass");
+    assert_ne!(arr[0]["id"].as_i64().unwrap(), t3 as i64, "other model's task must not leak");
+
+    // Unknown model: empty array, not an error and not 404
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Nobody/Never-Shipped/history")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let hist: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(hist.as_array().unwrap().len(), 0, "never shipped -> empty array");
+}
+
+/// Task-level target_root: submit with a pinned absolute root -> stored,
+/// carried in the claim; relative path -> 422; unset -> null in claim.
+#[tokio::test]
+async fn task_target_root_pinned_carried_rejected_when_relative() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // Relative path rejected with 422 and a Chinese hint
+    let bad = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Rel"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "target_root": "relative/path"
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(bad.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let e: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(e["error"].as_str().unwrap().contains("绝对路径"), "hint names the rule: {e}");
+
+    // Pinned absolute root accepted and persisted
+    let good = serde_json::json!({
+        "models": [{"author": "Qwen", "name": "Pinned"}],
+        "ip": "192.0.2.161",
+        "user": "root",
+        "pass": "secret",
+        "target_root": "/data/weights"
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(good.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    // The claim carries the pinned root verbatim
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["target_root"], "/data/weights", "pinned root travels to the claiming agent");
+
+    // And it is the row's own value in the store
+    let row_root = st.db.lock().unwrap().get_task(1).unwrap().target_root;
+    assert_eq!(row_root.as_deref(), Some("/data/weights"));
+}
+
+/// The board's last_error: the failure badge explains itself. The list
+/// carries the newest error-looking log line per task (batched, not
+/// N+1); a task without any error line falls back to its newest line,
+/// a task without logs reports null.
+#[tokio::test]
+async fn list_tasks_carries_last_error_reason() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // Task 1: fails, then logs a trivial line — the ERROR line must win
+    // over the newer plain line
+    // Task 2: only plain lines — newest line as-is
+    // Task 3: no logs at all — null
+    {
+        let mut db = st.db.lock().unwrap();
+        let t1 = db.insert_task("10.0.0.1", "root", None, None).unwrap();
+        db.append_log(t1, "connect ok").unwrap();
+        db.append_log(t1, "connect failed: password auth failed for root@10.0.0.9").unwrap();
+        db.append_log(t1, "attempt ended").unwrap();
+        let t2 = db.insert_task("10.0.0.2", "root", None, None).unwrap();
+        db.append_log(t2, "phase transfer").unwrap();
+        db.append_log(t2, "rsync done").unwrap();
+        let _t3 = db.insert_task("10.0.0.3", "root", None, None).unwrap();
+    }
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let arr: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = arr.as_array().unwrap();
+    assert_eq!(arr.len(), 3);
+
+    let by_id = |id: i64| arr.iter().find(|v| v["id"] == id).unwrap().clone();
+    let t1 = by_id(1);
+    assert_eq!(
+        t1["last_error"].as_str().unwrap(),
+        "connect failed: password auth failed for root@10.0.0.9",
+        "newest error-looking line beats the newer plain line"
+    );
+    let t2 = by_id(2);
+    assert_eq!(t2["last_error"].as_str().unwrap(), "rsync done", "no error line -> newest plain line");
+    let t3 = by_id(3);
+    assert!(t3["last_error"].is_null(), "no logs -> null");
+}
+
+/// Platform is part of the model identity: same author+name from two
+/// platforms merge into TWO catalog rows, a task selecting both keeps
+/// two task_models rows (never overwriting), the claim carries both,
+/// and history separates by platform.
+#[tokio::test]
+async fn same_name_two_platforms_are_two_models_end_to_end() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let cookie = admin_cookie(&st).await;
+
+    // Catalog with the same author+name on two platforms
+    let cat = serde_json::json!({
+        "models": [
+            {"author": "Qwen", "name": "Twin", "size_bytes": 1, "files": 1, "anchored": false, "platform": "HuggingFace"},
+            {"author": "Qwen", "name": "Twin", "size_bytes": 2, "files": 2, "anchored": false, "platform": "ModelScope"}
+        ],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // /api/models keeps both rows
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder().uri("/api/models").body(Body::empty()).unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let twins: Vec<_> = v.as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
+    assert_eq!(twins.len(), 2, "same name on two platforms = two rows: {v}");
+    let platforms: Vec<&str> = twins.iter().map(|m| m["platform"].as_str().unwrap()).collect();
+    assert!(platforms.contains(&"HuggingFace") && platforms.contains(&"ModelScope"));
+
+    // A task selecting BOTH twins: two rows in task_models
+    let payload = serde_json::json!({
+        "ip": "10.0.0.5", "user": "root", "pass": "x",
+        "models": [
+            {"author": "Qwen", "name": "Twin", "platform": "HuggingFace"},
+            {"author": "Qwen", "name": "Twin", "platform": "ModelScope"}
+        ],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let id: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let id = id["id"].as_i64().unwrap();
+    {
+        let db = st.db.lock().unwrap();
+        let rows = db.task_models(id);
+        assert_eq!(rows.len(), 2, "both twins stored, no overwrite");
+        let platforms: Vec<&str> = rows.iter().map(|m| m.platform.as_str()).collect();
+        assert!(platforms.contains(&"HuggingFace") && platforms.contains(&"ModelScope"));
+    }
+
+    // The claim carries both models with their platforms (the agent
+    // addresses root/platform/author/name per twin)
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let claimed: Vec<_> = v["models"].as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
+    assert_eq!(claimed.len(), 2, "claim carries both twins");
+    assert!(claimed.iter().any(|m| m["platform"] == "HuggingFace"));
+    assert!(claimed.iter().any(|m| m["platform"] == "ModelScope"));
+
+    // History separates by platform (query parameter)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Twin/history?platform=HuggingFace")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1, "HuggingFace twin's history");
+    // The other platform: the same task row is NOT its history
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Twin/history?platform=ModelScope")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(
+        v.as_array().unwrap().len(),
+        1,
+        "ModelScope twin's history has its own task row"
+    );
+    // Legacy URL (no platform) = the two-level twin: none here
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/models/Qwen/Twin/history")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 0, "no two-level twin was dispatched");
+}
+
+/// /api/models rows carry derived dispatch statistics: dispatched
+/// models show count + last date; catalog models the ledger never saw
+/// report 0/null. Attempt-based counting includes terminal tasks.
+#[tokio::test]
+async fn models_list_carries_dispatch_stats() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+
+    // Two catalog models; only Qwen/A was ever dispatched
+    let cat = serde_json::json!({
+        "models": [
+            {"author": "Qwen", "name": "A", "size_bytes": 1, "files": 1, "anchored": false},
+            {"author": "OpenBMB", "name": "Never", "size_bytes": 1, "files": 1, "anchored": false}
+        ],
+        "source_ok": true
+    });
+    let resp = app
+        .clone()
+        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // One task containing Qwen/A, driven to a terminal state
+    let payload = serde_json::json!({
+        "ip": "10.0.0.5", "user": "root", "pass": "x",
+        "models": [{"author": "Qwen", "name": "A"}],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let id: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = id["id"].as_i64().unwrap();
+    {
+        let mut db = st.db.lock().unwrap();
+        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Skip), 1.0, 1, 1)
+            .unwrap();
+    }
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let arr = v.as_array().unwrap();
+    let qa = arr.iter().find(|m| m["name"] == "A").expect("Qwen/A listed");
+    let never = arr.iter().find(|m| m["name"] == "Never").expect("Never listed");
+    assert_eq!(qa["dispatch_count"], 1, "dispatched once");
+    assert!(qa["last_dispatch_at"].is_number(), "last date is the task's creation time");
+    assert_eq!(never["dispatch_count"], 0, "never dispatched -> 0");
+    assert!(never["last_dispatch_at"].is_null(), "never dispatched -> null");
 }

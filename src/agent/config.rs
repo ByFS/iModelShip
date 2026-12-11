@@ -31,9 +31,16 @@ pub struct AgentConfig {
     /// How often a failing task is requeued before Done(Fail)
     /// (`IMS_RETRY_LIMIT`, default 3)
     pub retry_limit: u64,
-    /// Source node the agent SSHes from (the machine running it)
-    pub source_host: String,
+    /// Source node the agent SSHes to for catalog scans
+    /// (`IMS_SOURCE_HOST`). `None` = the agent runs on (or beside) the
+    /// source node and scans the local filesystem — no SSH leg, no
+    /// credentials. Set only for a genuinely remote source node
+    pub source_host: Option<String>,
+    /// Source node SSH user (`IMS_SOURCE_USER`, default root) — only
+    /// used when `source_host` is set
     pub source_user: String,
+    /// Source node SSH password (`IMS_SOURCE_PASS`) — only used when
+    /// `source_host` is set
     pub source_pass: Option<String>,
     /// Optional SSH private key path for the source leg
     pub identity: Option<String>,
@@ -46,13 +53,11 @@ pub struct AgentConfig {
 /// Defaults for every env-tunable field, so tests and the help text agree
 /// on one set of values.
 mod defaults {
-    pub const DISPATCHER_URL: &str = "http://127.0.0.1:8080";
     pub const POLL_INTERVAL_SECS: u64 = 2;
     pub const LEASE_SECS: u64 = 60;
     pub const HEARTBEAT_SECS: u64 = 20;
     pub const MAX_RUNNING: usize = 2;
     pub const RETRY_LIMIT: u64 = 3;
-    pub const MODEL_ROOT: &str = "/mnt/models";
     pub const TARGET_ROOT: &str = "/data/models";
 }
 
@@ -64,9 +69,30 @@ impl AgentConfig {
         let token = env_nonempty("IMS_AGENT_TOKEN")
             .ok_or_else(|| "IMS_AGENT_TOKEN is required (the dispatcher rejects agents without it)".to_string())?;
 
-        let dispatcher_url = env_or("IMS_DISPATCHER_URL", defaults::DISPATCHER_URL);
-        // Trailing slashes are tolerated: the client joins paths onto the base
-        let dispatcher_url = dispatcher_url.trim_end_matches('/').to_string();
+        // The dispatcher address is required: a wrong default would
+        // silently point the agent at another HTTP server on its own
+        // host (symptom: claim 404) or at itself. Fail fast instead.
+        let dispatcher_url = env_nonempty("IMS_DISPATCHER_URL")
+            .ok_or_else(|| {
+                "IMS_DISPATCHER_URL 为必填项 (调度器地址, 如 http://192.168.201.23:8080; \
+                 不要猜测 127.0.0.1: agent 与调度器不在同一台机器)"
+                    .to_string()
+            })?
+            .trim_end_matches('/')
+            .to_string();
+
+        // The model root is required: it points at the source node's
+        // weight directory the catalog scan enumerates and rsync reads.
+        // A silent /mnt/models default just reports "source unreachable"
+        // from a wrong path on a misconfigured box, so fail fast.
+        let model_root = env_nonempty("IMS_MODEL_ROOT")
+            .ok_or_else(|| {
+                "IMS_MODEL_ROOT 为必填项 (源节点的模型权重目录, 如 /data/models; \
+                 catalog 枚举与 rsync 传输都从这里读取)"
+                    .to_string()
+            })?
+            .trim_end_matches('/')
+            .to_string();
 
         let poll_interval = Duration::from_secs(env_secs("IMS_POLL_INTERVAL", defaults::POLL_INTERVAL_SECS)?);
         let lease_secs = env_secs("IMS_LEASE_SECS", defaults::LEASE_SECS)?;
@@ -91,11 +117,11 @@ impl AgentConfig {
             heartbeat_secs,
             max_running,
             retry_limit,
-            source_host: env_or("IMS_SOURCE_HOST", "127.0.0.1"),
+            source_host: env_nonempty("IMS_SOURCE_HOST"),
             source_user: env_or("IMS_SOURCE_USER", "root"),
             source_pass: env_nonempty("IMS_SOURCE_PASS"),
             identity: env_nonempty("IMS_IDENTITY"),
-            model_root: env_or("IMS_MODEL_ROOT", defaults::MODEL_ROOT),
+            model_root,
             target_root: env_or("IMS_TARGET_ROOT", defaults::TARGET_ROOT),
         })
     }

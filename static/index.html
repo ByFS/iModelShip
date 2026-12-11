@@ -1,8 +1,8 @@
-<title>模型分发台</title>
+<title>权重分发台</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
   /* ============================================================
-     设计 token: 内网模型分发运维工具
+     设计 token: 内网权重分发运维工具
      - 主色 teal, 冷灰中性色带蓝绿倾向, 语义色与主色分离
      - 左侧功能栏随明暗主题切换(亮色白色 / 深色深海军蓝)
      - 字体: 系统字体栈(中文 PingFang SC / Microsoft YaHei / Noto Sans CJK)
@@ -344,6 +344,7 @@
   .tbl td.num{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
   .tbl td.model-cell{font-weight:600;min-width:0;}
   .tbl td.time{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .tbl .err-summ{color:var(--err);font-size:12px;margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;display:inline-block;vertical-align:middle;}
   .tbl .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--border-strong);margin-right:7px;vertical-align:middle;}
   .tbl .dot.run{background:var(--run);animation:pulse 1.6s infinite;}
   .tbl .dot.ok{background:var(--ok);}
@@ -401,6 +402,18 @@
     overflow-x:auto;white-space:pre-wrap;word-break:break-all;color:var(--fg-muted);
     max-height:260px;overflow-y:auto;
   }
+  /* 凭据启动命令代码块: 博客风格, 右上角内嵌复制按钮 */
+  .code-block-wrap{position:relative;margin:6px 0;}
+  .code-block{
+    font-family:var(--mono);font-size:12px;line-height:1.7;
+    background:var(--surface-2);border:1px solid var(--border);
+    border-radius:var(--radius-sm);padding:11px 42px 11px 13px;margin:0;
+    overflow-x:auto;white-space:pre-wrap;word-break:break-all;color:var(--fg);
+  }
+  .code-block-wrap .copy-btn{
+    position:absolute;top:6px;right:6px;opacity:.65;transition:opacity .15s;
+  }
+  .code-block-wrap:hover .copy-btn{opacity:1;}
   .log:empty{display:none;}
   .log .pass{color:var(--ok);}
   .log .fail{color:var(--err);}
@@ -428,6 +441,8 @@
   .mini-badge.warn{color:var(--warn);background:var(--warn-soft);}
   .mini-badge.run{color:var(--run);background:var(--run-soft);}
   .mini-badge.err{color:var(--err);background:var(--err-soft);}
+  .plat-tag{font-size:11px;color:var(--fg-muted);white-space:nowrap;}
+  .mini-badge:not(.ok):not(.warn):not(.err):not(.run){color:var(--fg-muted);background:var(--surface-2);border:1px solid var(--border);}
 
   /* ============================================================
      分发向导
@@ -454,6 +469,9 @@
   .picker-search .icon svg{width:15px;height:15px;}
   .chips{display:flex;gap:6px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--border);background:var(--surface-2);}
   .tree{max-height:calc(100vh - 320px);min-height:360px;overflow:auto;}
+  .tree-head{display:flex;gap:14px;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:11.5px;color:var(--fg-muted);position:sticky;top:0;z-index:2;}
+  .tree-head .th-sort{cursor:pointer;user-select:none;white-space:nowrap;}
+  .tree-head .th-sort:hover{color:var(--accent);}
   .sec-head{
     position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:10px;
     padding:8px 12px;background:var(--surface-2);border-bottom:1px solid var(--border);
@@ -494,8 +512,6 @@
   .sw input:checked + .sw-track{background:var(--accent);}
   .sw input:checked + .sw-track .sw-knob{left:18px;}
   .sw-label{font-size:12px;color:var(--fg);white-space:nowrap;}
-  .keyless-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;}
-  .keyless-row .sw-label{font-size:13px;font-weight:600;}
   .field.disabled{opacity:.5;pointer-events:none;}
   .field.disabled input{background:var(--surface-2);}
 
@@ -527,7 +543,7 @@
   .link-btn{background:none;border:none;color:var(--accent);font-size:12.5px;cursor:pointer;padding:0;}
 
   /* ============================================================
-     设置页
+     用户管理页
      ============================================================ */
   .admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start;}
   @media (max-width:960px){.admin-grid{grid-template-columns:1fr;}}
@@ -586,8 +602,8 @@
     <div class="login-brand">
       <div class="mono-mark">im</div>
       <div>
-        <div class="b-name">模型分发台</div>
-        <div class="b-sub">内网模型分发 · rsync 直达 + iCheck 校验</div>
+        <div class="b-name">权重分发台</div>
+        <div class="b-sub">内网权重分发 · rsync 直达 + iCheck 校验</div>
       </div>
     </div>
     <h1>登录</h1>
@@ -616,8 +632,8 @@
     <div class="side-brand">
       <div class="mono-mark">im</div>
       <div>
-        <div class="b-name">模型分发台</div>
-        <div class="b-sub">内网模型分发</div>
+        <div class="b-name">权重分发台</div>
+        <div class="b-sub">内网权重分发</div>
       </div>
     </div>
     <nav class="side-nav" id="sideNav">
@@ -627,11 +643,15 @@
       </a>
       <a class="nav-item" data-view="dispatch">
         <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span>
-        模型分发
+        权重分发
+      </a>
+      <a class="nav-item" data-view="agents" id="nav-agents">
+        <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><path d="M6 21v-4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4"/><path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9"/><path d="M12 13v8"/></svg></span>
+        节点管理
       </a>
       <a class="nav-item" data-view="settings" id="nav-settings">
-        <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
-        设置
+        <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0"/><circle cx="17.5" cy="9" r="2.5"/><path d="M14.5 15.5a4 4 0 0 1 6 3"/></svg></span>
+        用户管理
       </a>
     </nav>
     <div class="side-foot">
@@ -683,11 +703,21 @@
         <div id="taskList"></div>
       </section>
 
-      <!-- 模型分发 -->
+      <!-- 权重分发 -->
       <section class="section" id="view-dispatch" hidden>
         <div class="wiz-bar">
-          <div id="wizard"></div>
-          <div class="wiz-actions" id="wizActions"></div>
+          <ul class="stepper" id="wizard">
+            <li id="wstep-1"><span class="s-dot">1</span>选择模型</li>
+            <li id="wstep-2"><span class="s-dot">2</span>确定模型</li>
+            <li id="wstep-3"><span class="s-dot">3</span>发起分发</li>
+          </ul>
+          <div class="wiz-actions" id="wizActions">
+            <button class="btn" id="backStep1" onclick="backStep1()" hidden>上一步</button>
+            <button class="btn" id="backStep2" onclick="backStep2()" hidden>上一步</button>
+            <button class="btn-primary" id="toStep2" onclick="toStep2()" disabled>下一步: 确定模型</button>
+            <button class="btn-primary" id="toStep3" onclick="toStep3()" disabled>下一步: 填目标机</button>
+            <button class="btn-primary" id="launchBtn" onclick="launch()" hidden>发起分发</button>
+          </div>
         </div>
 
         <div id="dstep-1">
@@ -725,25 +755,29 @@
                 <input id="ip" type="text" placeholder="192.0.2.161">
               </div>
               <div class="field">
-                <label class="field-label">执行代理 (agent)</label>
+                <label class="field-label">调度器 (agent)</label>
                 <select id="agentSel"><option value="">任意 (自动分配)</option></select>
-              </div>
-              <div class="keyless-row">
-                <span class="sw-label">免密登录</span>
-                <label class="sw">
-                  <input type="checkbox" id="keyless">
-                  <span class="sw-track"><span class="sw-knob"></span></span>
-                </label>
               </div>
               <div class="field" id="field-user">
                 <label class="field-label">账号</label>
                 <input id="user" type="text" placeholder="root">
               </div>
               <div class="field" id="field-pass">
-                <label class="field-label">密码</label>
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <label class="field-label" style="margin-bottom:0;">密码</label>
+                  <label class="sw">
+                    <input type="checkbox" id="keyless">
+                    <span class="sw-track"><span class="sw-knob"></span></span>
+                    <span class="sw-label">免密登录</span>
+                  </label>
+                </div>
                 <input id="pass" type="password" placeholder="••••••">
               </div>
-              <div class="hint-block" id="keyless-hint" style="display:none;">开启后无需输入账号密码, 若免密登录失败将提示该机器不支持免密登录</div>
+              <div class="hint-block" id="keyless-hint" style="display:none;">开启后无需输入密码, 若免密登录失败将提示该机器不支持免密登录</div>
+              <div class="field">
+                <label class="field-label">存放目录 (留空用默认 /data/models)</label>
+                <input id="target-root" type="text" placeholder="/data/models">
+              </div>
             </div>
           </div>
         </div>
@@ -761,10 +795,6 @@
               </div>
               <div class="card" style="margin-bottom:0;">
                 <h2>合计</h2>
-                <div class="field">
-                  <label class="field-label">并发上限</label>
-                  <select id="concurrency"></select>
-                </div>
                 <div id="step3-total"></div>
               </div>
             </div>
@@ -772,29 +802,9 @@
         </div>
       </section>
 
-      <!-- 设置 -->
+      <!-- 用户管理 -->
       <section class="section" id="view-settings" hidden>
         <div class="admin-grid">
-          <div class="card" style="margin-bottom:0;">
-            <h2>源连接设置</h2>
-            <div class="field">
-              <label class="field-label">源主机</label>
-              <input id="src-host" type="text" placeholder="192.0.2.210">
-            </div>
-            <div class="field">
-              <label class="field-label">账号</label>
-              <input id="src-user" type="text" placeholder="root">
-            </div>
-            <div class="field">
-              <label class="field-label">密码</label>
-              <input id="src-pass" type="password" placeholder="••••••">
-            </div>
-            <div style="display:flex;gap:8px;">
-              <button class="btn" id="testSrcBtn">测试连接</button>
-              <button class="btn-primary" id="saveSrcBtn">保存</button>
-            </div>
-            <div class="hint-block" id="srcStatus">尚未配置源连接, 填好账号密码后保存</div>
-          </div>
           <div class="card" style="margin-bottom:0;">
             <h2>用户管理</h2>
             <div id="userList"></div>
@@ -811,22 +821,23 @@
               <button class="btn-primary btn-sm" id="addUserBtn">添加</button>
             </div>
           </div>
-          <div class="card" style="margin-bottom:0;">
-            <h2>Agent 凭据</h2>
-            <div style="display:flex;gap:8px;align-items:flex-end;">
-              <div class="field" style="flex:1;margin:0;">
-                <label class="field-label">Agent ID</label>
-                <input id="genTokenAgent" type="text" placeholder="net-a">
-              </div>
-              <button class="btn-primary btn-sm" id="genTokenBtn" onclick="generateToken()">生成凭据</button>
+        </div>
+      </section>
+
+      <!-- 节点管理 -->
+      <section class="section" id="view-agents" hidden>
+        <div class="card" style="margin-bottom:0;">
+          <h2>节点管理</h2>
+          <div style="display:flex;gap:8px;align-items:flex-end;">
+            <div class="field" style="flex:1;margin:0;">
+              <label class="field-label">Agent ID</label>
+              <input id="genTokenAgent" type="text" placeholder="net-a">
             </div>
-            <div class="hint-block" id="tokenReveal" style="display:none;"></div>
-            <div id="tokenList"></div>
+            <button class="btn-primary btn-sm" id="genTokenBtn" onclick="generateToken()">生成凭据</button>
           </div>
-          <div class="card" style="margin-bottom:0;">
-            <h2>传输代理</h2>
-            <div id="agentList"></div>
-          </div>
+          <div class="hint-block" id="tokenReveal" style="display:none;"></div>
+          <div id="tokenList"></div>
+        </div>
       </section>
 
       <!-- 任务详情 -->
@@ -893,6 +904,7 @@
   var view = 'dashboard';
   var detailId = null;
   var dispatchStep = 1;
+  var modelFocus = null;   // 详情焦点: {platform, author, name}, 点击行设置, 独立于勾选
   var authorFilter = '全部';
   var searchVal = '';
   var taskFilter = 'all';
@@ -906,7 +918,43 @@
     if(n >= 1e6) return (n/1e6).toFixed(1)+' MB';
     return n+' B';
   }
-  function mkey(m){ return m.author+'/'+m.name; }
+  // 模型唯一键: (platform, author, name) 三元组; 无 platform 的旧报文走二层 'author/name' 兼容
+  function mkey(m){ return m.platform ? m.platform + '/' + m.author + '/' + m.name : m.author + '/' + m.name; }
+  // 树行 onclick 传参到 key 的对齐版 (散点拼法统一走 mkey 语义)
+  function modelKey(platform, author, name){ return platform ? platform + '/' + author + '/' + name : author + '/' + name; }
+  // 相对时间: null=从未(调用方判), 负值/未来时间(时钟漂移)兜底 "刚刚"
+  function fmtRel(ts){
+    if(ts == null){ return null; }
+    var now = Math.floor(Date.now()/1000);
+    var d = now - ts;
+    if(d < 0){ return '刚刚'; }
+    if(d < 60){ return '刚刚'; }
+    if(d < 3600){ return Math.floor(d/60) + ' 分钟前'; }
+    if(d < 86400){ return Math.floor(d/3600) + ' 小时前'; }
+    if(d < 86400*30){ return Math.floor(d/86400) + ' 天前'; }
+    return Math.floor(d/(86400*30)) + ' 个月前';
+  }
+  // 树排序: 组内排序, sortKey=last/name/size, 再点切换方向
+  var treeSort = { key: 'default', dir: 'asc' };
+  function setTreeSort(key){
+    if(treeSort.key === key){ treeSort.dir = treeSort.dir === 'asc' ? 'desc' : 'asc'; }
+    else { treeSort.key = key; treeSort.dir = 'asc'; }
+    renderTree();
+  }
+  function sortGroup(g){
+    if(treeSort.key === 'default'){ return g; }
+    var dir = treeSort.dir === 'asc' ? 1 : -1;
+    return g.slice().sort(function(a, b){
+      if(treeSort.key === 'last'){
+        // 从未调度视作最陈旧: null 映射 -1, 升序时永远置顶
+        var av = (a.last_dispatch_at == null) ? -1 : a.last_dispatch_at;
+        var bv = (b.last_dispatch_at == null) ? -1 : b.last_dispatch_at;
+        return (av - bv) * dir;
+      }
+      if(treeSort.key === 'size'){ return (a.size_bytes - b.size_bytes) * dir; }
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -dir : (a.name.toLowerCase() > b.name.toLowerCase() ? dir : 0);
+    });
+  }
   function toast(msg){
     var el = $('toast'); el.textContent = msg; el.classList.add('show');
     clearTimeout(el._t); el._t = setTimeout(function(){ el.classList.remove('show'); }, 2200);
@@ -922,13 +970,22 @@
       return r.json();
     });
   }
+  // models 空且没有 in-flight 加载时主动补拉, 防 init 时序窗口造成的空树;
+  // 幂等: 迟到的重复渲染无害
+  var modelsLoading = false;
   function loadModels(){
+    modelsLoading = true;
     return api('/api/models').then(function(list){
       models = list || [];
+      modelsLoading = false;
       renderDispatch();
     }).catch(function(e){
+      modelsLoading = false;
       toast('加载模型目录失败: '+e.message);
     });
+  }
+  function ensureModelsLoaded(){
+    if(!models.length && !modelsLoading){ loadModels(); }
   }
   function loadTasks(){
     return api('/api/tasks').then(function(list){
@@ -943,30 +1000,47 @@
   /* ================= 导航 ================= */
   function goTo(v){
     if(v === 'detail' && detailId == null) return;
-    if(v === 'settings' && (!currentUser || currentUser.role !== 'admin')) return;
+    if((v === 'settings' || v === 'agents') && (!currentUser || currentUser.role !== 'admin')) return;
     view = v;
     renderView();
   }
   function renderView(){
     $('login').hidden = true;
     $('app').hidden = false;
-    $('pageTitle').textContent = view === 'dashboard' ? '仪表盘' : (view === 'dispatch' ? '模型分发' : (view === 'settings' ? '设置' : '任务详情'));
+    $('pageTitle').textContent = view === 'dashboard' ? '仪表盘'
+      : (view === 'dispatch' ? '权重分发'
+      : (view === 'agents' ? '节点管理'
+      : (view === 'settings' ? '用户管理' : '任务详情')));
     $('view-dashboard').hidden = view !== 'dashboard';
     $('view-dispatch').hidden = view !== 'dispatch';
+    $('view-agents').hidden = view !== 'agents';
     $('view-settings').hidden = view !== 'settings';
     $('view-detail').hidden = view !== 'detail';
     document.querySelectorAll('.nav-item').forEach(function(n){ n.classList.toggle('active', n.dataset.view === view); });
     if(view === 'dashboard') loadTasks();
     if(view === 'dispatch') renderDispatch();
+    if(view === 'agents') { renderTokens(); }
     if(view === 'settings') renderAdmin();
     if(view === 'detail' && detailId != null) loadDetail(detailId);
   }
 
   /* ================= 分发向导 ================= */
   function renderDispatch(){
+    ensureModelsLoaded();
     $('dstep-1').hidden = dispatchStep !== 1;
     $('dstep-2').hidden = dispatchStep !== 2;
     $('dstep-3').hidden = dispatchStep !== 3;
+    // 顶部导航条: 按当前步显隐对应按钮 (hidden), disabled 由 renderStep1Count/validate 驱动
+    $('backStep1').hidden = dispatchStep !== 2;
+    $('backStep2').hidden = dispatchStep !== 3;
+    $('toStep2').hidden  = dispatchStep !== 1;
+    $('toStep3').hidden  = dispatchStep !== 2;
+    $('launchBtn').hidden = dispatchStep !== 3;
+    // 步骤条状态: done = 已过, current = 所在
+    for(var i = 1; i <= 3; i++){
+      var li = $('wstep-' + i);
+      li.className = i < dispatchStep ? 'done' : (i === dispatchStep ? 'current' : '');
+    }
     renderChips(); renderTree();
     if(dispatchStep === 1){ renderPreview(); renderStep1Count(); }
     if(dispatchStep === 2){ renderStep2List(); validate(); }
@@ -994,35 +1068,86 @@
     var list = visibleModels();
     var groups = {};
     list.forEach(function(m){ (groups[m.author] = groups[m.author]||[]).push(m); });
-    var html = '';
+    // 可点列头: 排序状态指示, 点击切换 (组内排序, 分组结构稳定)
+    var arrow = function(k){ return treeSort.key === k ? (treeSort.dir === 'asc' ? ' ↑' : ' ↓') : ''; };
+    var html = '<div class="tree-head">'
+      + '<span class="th-sort" onclick="setTreeSort(\'name\')">模型'+arrow('name')+'</span>'
+      + '<span class="th-sort" onclick="setTreeSort(\'size\')">大小'+arrow('size')+'</span>'
+      + '<span class="th-sort" onclick="setTreeSort(\'last\')">上次调度'+arrow('last')+'</span>'
+      + '</div>';
     Object.keys(groups).sort().forEach(function(author){
-      var g = groups[author];
+      var g = sortGroup(groups[author]);
       html += '<div class="sec-head"><span class="auth">'+esc(author)+'</span><span class="cnt">'+g.length+'</span></div>';
       g.forEach(function(m){
         var k = mkey(m), isSel = !!selected[k];
-        html += '<div class="model-row'+(isSel?' sel':'')+'">'
-          + '<input type="checkbox" '+(isSel?'checked':'')+' onchange="toggleModel(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        // 点击行 = 查看详情 (焦点态独立于勾选); 勾选框 stopPropagation 保持独立
+        var isFocus = modelFocus && modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === k;
+        var rel = fmtRel(m.last_dispatch_at);
+        html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" onclick="showModelDetail(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+          + '<input type="checkbox" '+(isSel?'checked':'')+' onclick="event.stopPropagation()" onchange="toggleModel(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<div class="mbody"><div class="model-name">'+esc(m.name)+'</div>'
           + '<div class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' files</span>'
+          + '<span class="plat-tag">'+(rel || '从未调度')+'</span>'
+          + (m.platform ? '<span class="plat-tag">'+esc(m.platform)+'</span>' : '')
           + '<span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div></div></div>';
       });
     });
     $('tree').innerHTML = html || '<div class="empty">没有匹配的模型</div>';
   }
+  // 详情焦点驱动渲染: modelFocus 指向哪行就显示哪个模型, 与勾选无关
   function renderPreview(){
     var el = $('preview');
-    var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
-    if(!sel.length){ el.innerHTML = '<div class="empty">点击左侧模型查看详情</div>'; return; }
-    el.innerHTML = sel.map(function(m){
-      return '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'</div>'
-        + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span></div>'
-        + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
-        + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>';
-    }).join('');
+    if(!modelFocus){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
+    var m = models.find(function(x){ return modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === mkey(x); });
+    if(!m){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
+    el.innerHTML = '<div class="preview-name">'+esc(m.name)+'</div><div class="preview-author">'+esc(m.author)+'/'+esc(m.name)+'</div>'
+      + '<div class="preview-badges"><span class="mini-badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span>'
+      + (m.platform ? '<span class="mini-badge">来源: '+esc(m.platform)+'</span>' : '')+'</div>'
+      + '<div class="kv"><span class="k">大小</span><span class="val">'+fmtBytes(m.size_bytes)+'</span></div>'
+      + '<div class="kv"><span class="k">文件数</span><span class="val">'+m.files+' files</span></div>'
+      + '<div id="modelHistory" class="hint-block" style="margin-top:12px;">' + heatSummary(m) + '</div>';
+    loadModelHistory(m.platform, m.author, m.name);
+  }
+  // 调度热度摘要: 详情卡历史面板的初始态与空态, 数据来自 /api/models 行
+  function heatSummary(m){
+    var n = m.dispatch_count || 0;
+    var rel = fmtRel(m.last_dispatch_at);
+    if(!n || !rel){ return '从未被调度过'; }
+    return '调度 ' + n + ' 次 · 上次 ' + rel;
+  }
+  // 历史分发记录: 该模型出现在哪些任务里, 倒序; 双源模型按平台分离 (?platform=)
+  function loadModelHistory(platform, author, name){
+    var host = $('modelHistory');
+    if(!host){ return; }
+    var url = '/api/models/'+encodeURIComponent(author)+'/'+encodeURIComponent(name)+'/history'
+      + (platform ? '?platform='+encodeURIComponent(platform) : '');
+    var focused = function(){ return modelFocus && modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === modelKey(platform, author, name); };
+    api(url).then(function(rows){
+      if(!focused()){ return; }
+      if(!(rows || []).length){ return; }   // 空历史保留热度摘要 (调度 N 次 · 上次 X 前)
+      host.textContent = '';
+      host.style.background = 'none';
+      host.style.border = 'none';
+      host.style.padding = '0';
+      var list = document.createElement('div');
+      (rows || []).forEach(function(t){
+        var row = document.createElement('div');
+        row.className = 'kv';
+        row.style.marginBottom = '6px';
+        row.innerHTML = '<span class="k">#'+String(t.id).padStart(3,'0')+' → '+esc(t.ip||'-')+'</span><span class="val">'+stateBadge(t)+'</span>';
+        list.appendChild(row);
+      });
+      host.appendChild(list);
+    }).catch(function(){
+      if(!focused()){ return; }
+      return;   // 失败保留热度摘要
+    });
   }
   function renderStep1Count(){
     var n = Object.keys(selected).length;
     $('step1-count').textContent = n ? ('已选 '+n+' 个模型') : '尚未选择模型';
+    // step1 的下一步按钮: 与 setDispatchStep(2) 的守卫同判 (已选模型数 > 0)
+    var b = $('toStep2'); if(b) b.disabled = n === 0;
   }
   function renderStep2List(){
     var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
@@ -1031,11 +1156,12 @@
     el.innerHTML = sel.map(function(m){
       var k = mkey(m);
       var v = m.anchored
-        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+' onchange="toggleVerify(\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
+        ? '<label class="sw"><input type="checkbox" '+(verifyMap[k]?'checked':'')+' onchange="toggleVerify(\''+esc(m.platform||'')+'\',\''+esc(m.author)+'\',\''+esc(m.name)+'\')">'
           + '<span class="sw-track"><span class="sw-knob"></span></span><span class="sw-label">校验</span></label>'
         : '<span class="v-na">不支持自动校验</span>';
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
-        + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files</div></div>'+v+'</div>';
+        + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files'
+        + (m.platform ? ' · <span class="plat-tag">'+esc(m.platform)+'</span>' : '')+'</div></div>'+v+'</div>';
     }).join('');
   }
   function renderStep3(){
@@ -1046,9 +1172,11 @@
       return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
         + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' files</div></div>'+badge+'</div>';
     }).join('');
+    var tr = $('target-root') ? $('target-root').value.trim() : '';
     $('step3-target').innerHTML =
       '<div class="kv"><span class="k">目标机 IP</span><span class="val">'+esc($('ip').value.trim())+'</span></div>'
-      + '<div class="kv"><span class="k">账号</span><span class="val">'+esc($('user').value.trim())+'</span></div>';
+      + '<div class="kv"><span class="k">账号</span><span class="val">'+esc($('user').value.trim())+'</span></div>'
+      + '<div class="kv"><span class="k">存放目录</span><span class="val">'+(tr ? esc(tr) : '默认 (/data/models)')+'</span></div>';
   }
   function validate(){
     var ip = $('ip').value.trim();
@@ -1072,18 +1200,23 @@
     var sel = Object.keys(selected).map(function(k){ return models.find(function(m){ return mkey(m)===k; }); }).filter(Boolean);
     var agentVal = $('agentSel') ? ($('agentSel').value || '') : '';
     var payload = {
-      models: sel.map(function(m){ return {author: m.author, name: m.name}; }),
+      models: sel.map(function(m){ return {platform: m.platform || '', author: m.author, name: m.name}; }),
       ip: $('ip').value.trim(),
       user: $('user').value.trim(),
       pass: $('pass').value,
       keyless: !!$('keyless').checked,
-      verify_map: verifyMap
+      verify_map: verifyMap,
+      target_root: $('target-root') ? $('target-root').value.trim() : ''
     };
     if(agentVal){ payload.agent = agentVal; }
     api('/api/tasks', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(payload) })
       .then(function(r){
         selected = {}; verifyMap = {};
         $('pass').value = '';
+        // 发起成功是会话边界: 表单回干净初态 (免密开关关闭, 密码框恢复显示)
+        $('keyless').checked = false;
+        $('field-pass').style.display = '';
+        $('keyless-hint').style.display = 'none';
         dispatchStep = 1;
         detailId = r.id;
         goTo('detail');
@@ -1099,7 +1232,11 @@
     if(s === 'transfer') return '<span class="badge run">传输中 '+Math.round(t.progress*100)+'%</span>';
     if(s === 'verify') return '<span class="badge run">校验中 '+Math.round(t.progress*100)+'%</span>';
     if(r === 'pass') return '<span class="badge ok">校验通过</span>';
-    if(r === 'fail') return '<span class="badge err">校验失败</span>';
+    if(r === 'fail'){
+      // 失败按任务死在哪个阶段渲染, fail_phase 为 null 的旧任务回退 "校验失败"
+      var phaseText = { connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase];
+      return '<span class="badge err">'+(phaseText || '校验失败')+'</span>';
+    }
     if(r === 'noanchor') return '<span class="badge warn">未校验</span>';
     return '<span class="badge warn">未校验</span>';
   }
@@ -1150,9 +1287,9 @@
       return '<tr onclick="openDetail('+t.id+')"><td class="num">#'+String(t.id).padStart(3,'0')+'</td>'
         + '<td class="model-cell">'+esc(label)+'</td>'
         + '<td class="time">'+esc(t.ip)+'</td>'
-        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</td></tr>';
+        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+(t.last_error ? ' <span class="err-summ" title="'+esc(t.last_error)+'">'+esc(String(t.last_error).slice(0,60))+(String(t.last_error).length>60?'…':'')+'</span>' : '')+'</td></tr>';
     }).join('');
-    if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"模型分发"发起一次分发</td></tr>';
+    if(!list.length) html += '<tr><td colspan="4" class="tbl-empty">暂无任务, 前往"权重分发"发起一次分发</td></tr>';
     html += '</tbody></table></div>';
     $('taskList').innerHTML = html;
   }
@@ -1184,7 +1321,7 @@
     if(t.state==='transfer') return '传输中';
     if(t.state==='verify') return '校验中';
     if(t.result==='pass') return '校验通过';
-    if(t.result==='fail') return '校验失败';
+    if(t.result==='fail') return ({ connect: '连接失败', transfer: '传输失败', verify: '校验失败', remove_key: '清理失败' }[t.fail_phase] || '校验失败');
     if(t.result==='noanchor') return '未校验(无锚点)';
     return '完成';
   }
@@ -1223,6 +1360,7 @@
     $('login').hidden = true;
     $('app').hidden = false;
     $('nav-settings').style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
+    $('nav-agents').style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
     $('uName').textContent = currentUser ? currentUser.name : '-';
     $('uRole').textContent = currentUser ? (currentUser.role === 'admin' ? '管理员' : '普通用户') : '-';
     $('avatar').textContent = currentUser ? currentUser.name[0].toUpperCase() : '-';
@@ -1251,100 +1389,117 @@
     });
   }
 
-  /* ================= 设置(管理员) ================= */
+  /* ================= 用户管理(管理员) ================= */
   function renderAdmin(){
     renderUserList();
-    renderAgentList();
-    renderTokens();
-    // 源连接: 从后端读取已保存的 host/user, 密码不回显
-    api('/api/source-credential').then(function(sc){
-      $('src-host').value = sc.host || '';
-      $('src-user').value = sc.user || '';
-      $('src-pass').value = '';
-      $('srcStatus').textContent = '已配置源连接(' + (sc.host||'-') + '), 填新密码可更新';
-    }).catch(function(){
-      $('src-host').value = ''; $('src-user').value = ''; $('src-pass').value = '';
-      $('srcStatus').textContent = '尚未配置源连接, 填好账号密码后保存';
-    });
   }
-  // Agent 注册表: 每个 agent 一行, 在线状态 + 模型数 + 源可达
-  function renderAgentList(){
-    var el = $('agentList');
-    if(!el){ return; }
-    api('/api/agents').then(function(list){
-      el.textContent = '';
-      if(!(list || []).length){
-        var p = document.createElement('div');
-        p.className = 'hint-block';
-        p.textContent = '暂无 agent 接入, 在源节点侧启动 ims-agent 后自动注册';
-        el.appendChild(p);
-        return;
-      }
-      list.forEach(function(a){
-        var row = document.createElement('div');
-        row.className = 'st-row';
-        var dot = document.createElement('span');
-        dot.className = 'dot ' + (a.online ? 'ok' : 'err');
-        var label = document.createElement('span');
-        label.className = 'st-label';
-        label.textContent = a.agent;
-        var val = document.createElement('span');
-        val.className = 'st-val';
-        val.textContent = (a.online ? '在线' : '离线') + ' · ' + (a.models||0) + ' 模型'
-          + (a.source_ok ? ' · 源可达' : ' · 源不可达');
-        row.appendChild(dot); row.appendChild(label); row.appendChild(val);
-        el.appendChild(row);
-      });
-    }).catch(function(){
-      el.textContent = '';
-      var p = document.createElement('div');
-      p.className = 'hint-block';
-      p.textContent = 'Agent 列表加载失败';
-      el.appendChild(p);
-    });
-  }
-  // Agent 凭据: 列表/生成/吊销; 明文只在生成响应里出现一次
+  // 统一节点表: 凭据表为主 (每凭据一行), agents 注册表左连接提供设备/IP/模型/仓库;
+  // agents 里存在但无任何凭据的 agent (legacy 注册痕迹) 追加为行, 凭据状态列显示 "—"
   function renderTokens(){
     var el = $('tokenList');
     if(!el){ return; }
-    api('/api/agent-tokens').then(function(list){
+    var agentsReq = api('/api/agents').then(function(a){ return a; }, function(){ return []; });
+    Promise.all([api('/api/agent-tokens'), agentsReq]).then(function(rs){
+      var list = rs[0] || [];
+      var infoByAgent = {};
+      (rs[1] || []).forEach(function(a){
+        infoByAgent[a.agent] = a;
+      });
       el.textContent = '';
-      if(!(list || []).length){
+      if(!list.length && !(rs[1] || []).length){
         var p = document.createElement('div');
         p.className = 'hint-block';
         p.textContent = '尚未生成任何凭据; 为每个 agent 生成一个后, 调度器只认这些凭据';
         el.appendChild(p);
         return;
       }
-      list.forEach(function(t){
-        var row = document.createElement('div');
-        row.className = 'st-row';
-        var dot = document.createElement('span');
-        dot.className = 'dot ' + (t.revoked_at ? 'err' : 'ok');
-        var label = document.createElement('span');
-        label.className = 'st-label';
-        label.textContent = t.agent_id;
-        var val = document.createElement('span');
-        val.className = 'st-val';
-        val.textContent = t.revoked_at ? '已吊销' : '有效';
-        row.appendChild(dot); row.appendChild(label); row.appendChild(val);
-        if(!t.revoked_at){
+      var wrap = document.createElement('div');
+      wrap.className = 'tbl-wrap';
+      var tbl = document.createElement('table');
+      tbl.className = 'tbl';
+      tbl.innerHTML = '<thead><tr>'
+        + '<th>Agent ID</th><th>来源 IP</th><th>凭据状态</th><th>设备状态</th><th>模型与仓库</th><th style="text-align:right;">操作</th>'
+        + '</tr></thead><tbody></tbody>';
+      var tb = tbl.querySelector('tbody');
+      // 行模型: 每条凭据一行, 同一 agent 多条凭据各占一行, 设备列重复
+      var rows = list.map(function(t){
+        return { id: t.agent_id, info: infoByAgent[t.agent_id], cred: t };
+      });
+      // legacy 追加: agents 表有但没有任何凭据行的 agent, 凭据状态 "—", 无操作
+      (rs[1] || []).forEach(function(a){
+        var hasCred = list.some(function(t){ return t.agent_id === a.agent; });
+        if(!hasCred){ rows.push({ id: a.agent, info: a, cred: null }); }
+      });
+      rows.sort(function(x, y){ return x.id < y.id ? -1 : (x.id > y.id ? 1 : 0); });
+      // 前端同层守约: 只有已吊销的行才渲染删除按钮, 有效凭据只可吊销
+      rows.forEach(function(r){
+        var tr = document.createElement('tr');
+        var idTd = document.createElement('td');
+        idTd.className = 'num';
+        idTd.textContent = r.id;
+        var ipTd = document.createElement('td');
+        ipTd.className = 'num';
+        ipTd.textContent = (r.info && r.info.last_ip) || '-';
+        var stTd = document.createElement('td');
+        stTd.innerHTML = r.cred
+          ? '<span class="dot ' + (r.cred.revoked_at ? 'err' : 'ok') + '"></span> ' + (r.cred.revoked_at ? '已吊销' : '有效')
+          : '—';
+        var devTd = document.createElement('td');
+        var online = r.info && r.info.online;
+        devTd.innerHTML = '<span class="dot ' + (online ? 'ok' : 'err') + '"></span> ' + (online ? '在线' : '离线');
+        var repoTd = document.createElement('td');
+        if(r.info){
+          repoTd.textContent = (r.info.models||0) + ' 模型 · ' + (r.info.source_ok ? '仓库可达' : '仓库不可达');
+        } else {
+          repoTd.textContent = '—';
+        }
+        var opTd = document.createElement('td');
+        opTd.style.textAlign = 'right';
+        if(r.cred && !r.cred.revoked_at){
           var btn = document.createElement('button');
           btn.className = 'btn btn-sm';
-          btn.style.marginLeft = '8px';
           btn.textContent = '吊销';
-          btn.onclick = function(){ revokeToken(t.row_id, t.agent_id); };
-          row.appendChild(btn);
+          btn.onclick = function(){ revokeToken(r.cred.row_id, r.id); };
+          opTd.appendChild(btn);
+        } else if(r.cred && r.cred.revoked_at){
+          var del = document.createElement('button');
+          del.className = 'btn btn-sm btn-danger';
+          del.textContent = '删除';
+          del.onclick = function(){ deleteToken(r.cred.row_id, r.id); };
+          opTd.appendChild(del);
         }
-        el.appendChild(row);
+        tr.appendChild(idTd); tr.appendChild(ipTd); tr.appendChild(stTd); tr.appendChild(devTd); tr.appendChild(repoTd); tr.appendChild(opTd);
+        tb.appendChild(tr);
       });
+      wrap.appendChild(tbl);
+      el.appendChild(wrap);
     }).catch(function(){
       el.textContent = '';
       var p = document.createElement('div');
       p.className = 'hint-block';
-      p.textContent = '凭据列表加载失败';
+      p.textContent = '节点列表加载失败';
       el.appendChild(p);
     });
+  }
+  /* 复制文本到剪贴板, 优先 navigator.clipboard, 失败时回退到隐藏 textarea + execCommand */
+  function copyText(text, okMsg){
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch(e){}
+      document.body.removeChild(ta);
+      if(ok){ toast(okMsg); } else { toast('复制失败, 请手动选中复制'); }
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){ toast(okMsg); }, fallback);
+    } else {
+      fallback();
+    }
   }
   function generateToken(){
     var agentId = $('genTokenAgent') ? $('genTokenAgent').value.trim() : '';
@@ -1363,9 +1518,26 @@
         code.style.wordBreak = 'break-all';
         code.style.margin = '6px 0';
         var hint = document.createElement('div');
-        hint.textContent = '在 agent 机器上: IMS_AGENT_TOKEN=' + r.token + ' IMS_AGENT_ID=' + r.agent_id + ' ./ims-agent';
+        var base = 'http://' + (r.dispatcher || window.location.host);
+        // 一变量一行 + 续行符: 视觉一行一变量, 整段粘贴到 shell 直接可执行
+        var cmdline = 'IMS_AGENT_TOKEN=' + r.token + ' \\\n'
+          + 'IMS_AGENT_ID=' + r.agent_id + ' \\\n'
+          + 'IMS_DISPATCHER_URL=' + base + ' \\\n'
+          + './ims-agent';
+        // 说明与命令分离: 命令进代码块, 右上角内嵌复制按钮, 复制纯命令文本
+        hint.textContent = '在 agent 机器上执行 (IMS_MODEL_ROOT 在 agent 机器上按实际路径填写):';
         hint.style.opacity = '.8';
-        rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint);
+        var wrap = document.createElement('div');
+        wrap.className = 'code-block-wrap';
+        var pre = document.createElement('pre');
+        pre.className = 'code-block';
+        pre.textContent = cmdline;
+        var copyBtn = document.createElement('button');
+        copyBtn.className = 'btn btn-sm copy-btn';
+        copyBtn.textContent = '复制';
+        copyBtn.onclick = function(){ copyText(cmdline, '已复制启动命令'); };
+        wrap.appendChild(pre); wrap.appendChild(copyBtn);
+        rv.appendChild(strong); rv.appendChild(code); rv.appendChild(hint); rv.appendChild(wrap);
         renderTokens();
       })
       .catch(function(e){ toast('生成凭据失败: ' + e.message); });
@@ -1373,27 +1545,15 @@
   function revokeToken(rowId, agentId){
     if(!confirm('吊销 ' + agentId + ' 的凭据? 该 agent 将立即失去接入权限')){ return; }
     api('/api/agent-tokens/' + rowId + '/revoke', { method:'POST' })
-      .then(function(){ toast('已吊销'); renderTokens(); renderAgentList(); })
+      .then(function(){ toast('已吊销'); renderTokens(); })
       .catch(function(e){ toast('吊销失败: ' + e.message); });
   }
-  function saveSource(){
-    var host = $('src-host').value.trim();
-    var user = $('src-user').value.trim();
-    var pass = $('src-pass').value;
-    if(!host || !user || !pass){ $('srcStatus').textContent = '请填写源主机、账号和密码'; return; }
-    api('/api/source-credential', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({host:host, user:user, pass:pass}) })
-      .then(function(){ $('src-pass').value=''; $('srcStatus').textContent='已保存源连接设置'; toast('源连接设置已保存'); })
-      .catch(function(e){ $('srcStatus').textContent='保存失败: '+e.message; });
-  }
-  function testSource(){
-    var host = $('src-host').value.trim();
-    var user = $('src-user').value.trim();
-    var pass = $('src-pass').value;
-    if(!host || !user || !pass){ $('srcStatus').textContent = '请填写源主机、账号和密码后再测试'; return; }
-    $('srcStatus').textContent = '正在测试连接...';
-    api('/api/source-credential/test', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({host:host, user:user, pass:pass}) })
-      .then(function(r){ $('srcStatus').textContent = r.ok ? '连接成功' : '连接失败: ' + (r.error||''); })
-      .catch(function(e){ $('srcStatus').textContent = '测试失败: '+e.message; });
+  // 物理删除已吊销的凭据行; 后端只放行已吊销行, 有效凭据 409
+  function deleteToken(rowId, agentId){
+    if(!confirm('删除 ' + agentId + ' 的凭据记录? 此操作不可恢复')){ return; }
+    api('/api/agent-tokens/' + rowId, { method:'DELETE' })
+      .then(function(){ toast('已删除'); renderTokens(); })
+      .catch(function(e){ toast('删除失败: ' + e.message); });
   }
   function renderUserList(){
     api('/api/users').then(function(users){
@@ -1442,17 +1602,23 @@
 
   /* ================= 暴露 ================= */
   window.setAuthor = function(a){ authorFilter = a; renderDispatch(); };
-  window.toggleModel = function(author, name){
-    var k = author+'/'+name;
+  window.setTreeSort = setTreeSort;
+  window.toggleModel = function(platform, author, name){
+    var k = modelKey(platform, author, name);
     if(selected[k]){ delete selected[k]; delete verifyMap[k]; } else selected[k] = true;
     renderDispatch();
   };
-  window.toggleVerify = function(author, name){
-    var k = author+'/'+name;
+  window.showModelDetail = function(platform, author, name){
+    modelFocus = { platform: platform, author: author, name: name };
+    if(dispatchStep === 1){ renderTree(); renderPreview(); }
+  };
+  window.toggleVerify = function(platform, author, name){
+    var k = modelKey(platform, author, name);
     if(verifyMap[k]) delete verifyMap[k]; else verifyMap[k] = true;
     renderStep2List(); renderStep3();
   };
   window.setTaskFilter = setTaskFilter;
+  window.toStep3 = function(){ setDispatchStep(3); };
   window.openDetail = openDetail;
   window.toStep2 = function(){ setDispatchStep(2); };
   window.generateToken = generateToken;
@@ -1483,8 +1649,6 @@
     $('accountSave').addEventListener('click', saveAccount);
     $('accountModal').addEventListener('click', function(e){ if(e.target === $('accountModal')) closeAccount(); });
     $('addUserBtn').addEventListener('click', addUser);
-    $('testSrcBtn').addEventListener('click', testSource);
-    $('saveSrcBtn').addEventListener('click', saveSource);
     document.addEventListener('click', closeDrops);
     $('search').addEventListener('input', function(e){ searchVal = e.target.value; renderTree(); renderChips(); });
     $('ip').addEventListener('input', validate);
@@ -1493,8 +1657,9 @@
     $('keyless').addEventListener('change', function(){
       var k = $('keyless').checked;
       $('keyless-hint').style.display = k ? '' : 'none';
-      $('pass').disabled = k;
-      if(k) $('pass').value = '';
+      // 免密时整个密码 field 隐藏 (不只是禁用), 取消勾选恢复
+      $('field-pass').style.display = k ? 'none' : '';
+      $('pass').value = '';
       validate();
     });
     var THEME_PATHS = {

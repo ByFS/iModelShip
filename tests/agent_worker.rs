@@ -170,17 +170,13 @@ fn claimed() -> ims::agent::client::Claimed {
             files: 2,
             anchored: true,
             verify: true,
+            platform: String::new(),
         }],
         ip: "192.0.2.161".into(),
         user: "root".into(),
         pass: Some("secret".into()),
         keyless: false,
-        identity: None,
-        source_host: "src.internal".into(),
-        source_user: "svc".into(),
-        source_pass: Some("pw".into()),
-        model_root: "/nfs/models".into(),
-        target_root: "/data/models".into(),
+        target_root: None,
     }
 }
 
@@ -194,7 +190,7 @@ fn agent_config(base: &str) -> Arc<AgentConfig> {
         heartbeat_secs: Duration::from_millis(10),
         max_running: 2,
         retry_limit: 3,
-        source_host: "src.internal".into(),
+        source_host: Some("src.internal".into()),
         source_user: "svc".into(),
         source_pass: Some("pw".into()),
         identity: None,
@@ -233,6 +229,34 @@ async fn executes_five_phases_in_order() {
     sorted.sort();
     assert_eq!(seqs, sorted, "seq increases monotonically");
     assert!(seqs.iter().all(|s| *s >= 1), "seq starts at 1");
+}
+
+/// A task with no model flagged for verification never runs the verify
+/// phase and never sends the Verify state — the board must not flash
+/// "校验中" on a plain transfer.
+#[tokio::test]
+async fn no_verify_flags_skip_verify_state() {
+    let (base, st) = fake_dispatcher(None).await;
+    let exec = FakeExec::new();
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    let mut c = claimed();
+    c.models[0].verify = false;
+    execute_task(agent_config(&base), exec.clone(), client, c).await.unwrap();
+
+    let calls = exec.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        vec!["connect", "install_key", "transfer", "remove_key"],
+        "no verify phase without verify flags"
+    );
+    let reports = st.reports.lock().unwrap().clone();
+    assert!(
+        !reports.iter().any(|(_, v)| v["state"] == "verify"),
+        "no Verify state in any report: {reports:?}"
+    );
+    let (_, terminal) = reports.last().expect("terminal report sent");
+    assert_eq!(terminal["state"], "done");
+    assert_ne!(terminal["result"], "fail");
 }
 
 #[tokio::test]
@@ -274,6 +298,10 @@ async fn error_report_sent_on_failure() {
     let (_, terminal) = reports.last().expect("terminal report after failure");
     assert_eq!(terminal["result"], "fail", "failure reports result=fail");
     assert_eq!(terminal["state"], "done");
+    assert_eq!(
+        terminal["phase"], "transfer",
+        "the terminal report carries the phase the task died in"
+    );
     // The error message rides the logs of the terminal report
     let logs = terminal["logs"].as_array().unwrap();
     assert!(
@@ -310,5 +338,126 @@ async fn heartbeat_sent_during_long_verify() {
     assert!(
         reports.iter().all(|(_, v)| v["generation"] == 3),
         "heartbeat carries the claim generation"
+    );
+}
+
+/// The target_root override chain: a task-pinned root wins; without one
+/// the agent's own `IMS_TARGET_ROOT` default applies. Checked on
+/// ExecContext directly — it is the artifact every phase consumes.
+#[test]
+fn exec_context_target_root_task_override_beats_local_default() {
+    use ims::agent::client::ClaimedModel;
+
+    let cfg = agent_config("http://unused");
+
+    // Pinned task root: the claim's root lands in the context
+    let pinned = ims::agent::client::Claimed {
+        id: 1,
+        generation: 1,
+        models: vec![ClaimedModel {
+            author: "Qwen".into(),
+            name: "Pinned".into(),
+            size_bytes: 1,
+            files: 1,
+            anchored: false,
+            verify: false,
+            platform: String::new(),
+        }],
+        ip: "192.0.2.1".into(),
+        user: "root".into(),
+        pass: Some("x".into()),
+        keyless: false,
+        target_root: Some("/data/weights".into()),
+    };
+    let ctx = ExecContext::from_claim(&pinned, &cfg);
+    assert_eq!(ctx.target_root, "/data/weights", "task-level root overrides the local default");
+
+    // Unpinned task: falls back to the agent's own IMS_TARGET_ROOT
+    let mut unpinned = pinned.clone();
+    unpinned.target_root = None;
+    let ctx = ExecContext::from_claim(&unpinned, &cfg);
+    assert_eq!(ctx.target_root, "/data/models", "empty pin falls back to the local default");
+}
+
+/// An SSH/execution error inside the verify phase reports phase="verify"
+/// — the badge labels the stage, the logs carry the raw error ("no exit
+/// status" in the production case that started this fix).
+#[tokio::test]
+async fn verify_phase_execution_error_labels_verify() {
+    let (base, st) = fake_dispatcher(None).await;
+    let exec = Arc::new(FakeExec {
+        calls: Mutex::new(Vec::new()),
+        fail_at: Some(("verify", "no exit status".into())),
+        verify_stall: None,
+    });
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    let res = execute_task(agent_config(&base), exec, client, claimed()).await;
+    assert!(res.is_ok(), "verify execution error fails the attempt cleanly");
+
+    let reports = st.reports.lock().unwrap().clone();
+    let (_, terminal) = reports.last().expect("terminal report");
+    assert_eq!(terminal["result"], "fail");
+    assert_eq!(
+        terminal["phase"], "verify",
+        "an execution error inside verify labels the phase verify"
+    );
+    let logs = terminal["logs"].as_array().unwrap();
+    assert!(
+        logs.iter().any(|l| l.as_str().unwrap().contains("no exit status")),
+        "the raw SSH error reaches the logs"
+    );
+}
+
+/// A connect-phase failure labels phase="connect" — the badge tells
+/// "连不上" from "传不动" from "校验不过".
+#[tokio::test]
+async fn connect_phase_error_labels_connect() {
+    let (base, st) = fake_dispatcher(None).await;
+    let exec = Arc::new(FakeExec {
+        calls: Mutex::new(Vec::new()),
+        fail_at: Some(("connect", "target refused".into())),
+        verify_stall: None,
+    });
+    let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
+    let res = execute_task(agent_config(&base), exec, client, claimed()).await;
+    assert!(res.is_ok());
+
+    let reports = st.reports.lock().unwrap().clone();
+    let (_, terminal) = reports.last().expect("terminal report");
+    assert_eq!(terminal["result"], "fail");
+    assert_eq!(terminal["phase"], "connect");
+}
+
+/// path_for_model is the single source of the on-disk model path: three
+/// layouts route through it (platform inserted), two-level layout keeps
+/// the legacy three-segment path.
+#[test]
+fn path_for_model_routes_both_layouts() {
+    use ims::state::ModelInfo;
+
+    let m = |platform: &str| ModelInfo {
+        author: "Qwen".into(),
+        name: "Qwen3-VL-2B-Instruct".into(),
+        size_bytes: 1,
+        files: 1,
+        anchored: false,
+        platform: platform.into(),
+    };
+
+    // Three-level: root/platform/author/name — what rsync reads and
+    // verify walks
+    assert_eq!(
+        ims::agent::exec::path_for_model("/data/models", &m("HuggingFace")),
+        "/data/models/HuggingFace/Qwen/Qwen3-VL-2B-Instruct"
+    );
+    // Two-level fallback: platform empty -> the legacy path exactly
+    assert_eq!(
+        ims::agent::exec::path_for_model("/data/models", &m("")),
+        "/data/models/Qwen/Qwen3-VL-2B-Instruct"
+    );
+    // Trailing slash in root is trimmed
+    assert_eq!(
+        ims::agent::exec::path_for_model("/data/models/", &m("ModelScope")),
+        "/data/models/ModelScope/Qwen/Qwen3-VL-2B-Instruct"
     );
 }

@@ -19,21 +19,26 @@ use crate::state::AppState;
 pub async fn claim(
     State(st): State<AppState>,
     axum::Extension(identity): axum::Extension<crate::state::AgentIdentity>,
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<std::net::SocketAddr>,
 ) -> Response {
     let agent_id = identity.0;
-    touch_agent(&st.db, &agent_id);
+    touch_agent(&st.db, &agent_id, Some(remote));
     let Some((task, models)) = st.runner.claim(&agent_id) else {
         return StatusCode::NO_CONTENT.into_response();
     };
     let (pass, keyless) = st.runner.creds_for(task.id).unwrap_or((None, false));
 
-    let cfg = &st.cfg;
+    // The claim carries only what the dispatcher alone knows: the task,
+    // its target credentials, its routing and — when the submitter asked
+    // for a task-level landing root — that override. The model repo root
+    // and keyless identity stay in the agent's own environment.
     Json(json!({
         "id": task.id,
         "generation": task.generation,
         "models": models.iter().map(|m| json!({
             "author": m.author,
             "name": m.name,
+            "platform": m.platform,
             "size_bytes": m.size_bytes,
             "files": m.files,
             "anchored": m.anchored,
@@ -43,13 +48,8 @@ pub async fn claim(
         "user": task.user,
         "pass": pass,
         "keyless": keyless,
-        "identity": cfg.identity,
-        "source_host": cfg.source_host,
-        "source_user": cfg.source_user,
-        "source_pass": cfg.source_pass,
-        "model_root": cfg.model_root,
-        "target_root": cfg.target_root,
         "agent": task.requested_agent,
+        "target_root": task.target_root,
     }))
     .into_response()
 }
@@ -64,10 +64,11 @@ pub async fn report(
     State(st): State<AppState>,
     Path(id): Path<i64>,
     axum::Extension(identity): axum::Extension<crate::state::AgentIdentity>,
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<std::net::SocketAddr>,
     Json(rep): Json<Report>,
 ) -> StatusCode {
     let agent_id = identity.0;
-    touch_agent(&st.db, &agent_id);
+    touch_agent(&st.db, &agent_id, Some(remote));
     let tx = st.runner.event_sender();
     let ack = apply_report(&st.db, &tx, id, rep, st.cfg.lease_secs, st.cfg.retry_limit);
     match ack {
@@ -102,6 +103,7 @@ pub struct CatalogIn {
 pub async fn catalog(
     State(st): State<AppState>,
     axum::Extension(identity): axum::Extension<crate::state::AgentIdentity>,
+    axum::extract::ConnectInfo(remote): axum::extract::ConnectInfo<std::net::SocketAddr>,
     Json(body): Json<CatalogIn>,
 ) -> StatusCode {
     let now = std::time::SystemTime::now()
@@ -109,7 +111,7 @@ pub async fn catalog(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let agent_id = identity.0;
-    touch_agent(&st.db, &agent_id);
+    touch_agent(&st.db, &agent_id, Some(remote));
     let mut cache = st.catalog.lock().unwrap();
     let insert_seq = cache.next_insert_seq();
     cache.entries.insert(
@@ -125,13 +127,17 @@ pub async fn catalog(
 }
 /// Register/refresh the calling agent's row. First contact inserts
 /// (registered_at = now); later contacts only bump last_seen.
-fn touch_agent(db: &std::sync::Arc<std::sync::Mutex<crate::store::db::Sqlite>>, agent_id: &str) {
+fn touch_agent(
+    db: &std::sync::Arc<std::sync::Mutex<crate::store::db::Sqlite>>,
+    agent_id: &str,
+    remote: Option<std::net::SocketAddr>,
+) {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     if let Ok(mut db) = db.lock() {
-        let _ = db.touch_agent(agent_id, ts);
+        let _ = db.touch_agent(agent_id, ts, remote.map(|a| a.ip().to_string()).as_deref());
     }
 }
 

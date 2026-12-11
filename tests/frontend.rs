@@ -13,9 +13,21 @@ use ims::queue::runner::Runner;
 use ims::state::AppState;
 use ims::store::db::Sqlite;
 
+/// Router with a mock ConnectInfo layer (oneshot has no socket)
+fn test_app(st: AppState) -> axum::Router {
+    use axum::extract::Request;
+    use axum::middleware::Next;
+    let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
+    app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(addr));
+        next.run(req).await
+    }))
+}
+
 fn test_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    let runner = Runner::new(db.clone(), 2, Config::default());
+    let runner = Runner::new(db.clone(), Config::default());
     let cfg = Config {
         agent_token: Some("t0".into()),
         ..Config::default()
@@ -51,7 +63,7 @@ async fn report_catalog(app: &axum::Router) {
 
 #[tokio::test]
 async fn root_serves_index_with_title() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
     let resp = app
         .oneshot(
             Request::builder()
@@ -64,17 +76,34 @@ async fn root_serves_index_with_title() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
-    assert!(html.contains("<title>模型分发台</title>"), "title missing");
+    assert!(html.contains("<title>权重分发台</title>"), "title missing");
     assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
-    assert!(html.contains("id=\"agentList\""), "agent registry present in settings");
-    assert!(html.contains("id=\"tokenList\""), "credential list present in settings");
+    assert!(!html.contains("id=\"agentList\""), "transport card folded into the unified table");
+    assert!(html.contains("id=\"tokenList\""), "unified node table present in node admin");
     assert!(html.contains("id=\"genTokenBtn\""), "credential generate button present");
-    assert!(html.contains("id=\"tokenReveal\""), "one-time token reveal block present");
+    assert!(html.contains("function copyText("), "one-click copy helper present");
+    assert!(html.contains("showModelDetail"), "model row click opens detail preview");
+    assert!(html.contains("id=\"toStep2\""), "wizard step1 next button present");
+    assert!(html.contains("id=\"toStep3\""), "wizard step2 next button present");
+    // 表单校验接线: ip/user/pass oninput + keyless onchange 都要触发 validate
+    let validate_bindings = html.matches("validate").count();
+    assert!(validate_bindings >= 8, "target form revalidates on every input");
+    assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
+    assert!(html.contains("last_error"), "board rows surface the last error line");
+    assert!(html.contains("code-block"), "startup command renders in a code block");
+    assert!(html.contains("function fmtRel"), "relative time helper present");
+    assert!(html.contains("setTreeSort"), "tree column sorting present");
+    assert!(html.contains("heatSummary"), "dispatch heat summary on the detail card");
+    assert!(html.contains("从未调度"), "never-dispatched models marked in the tree");
+    assert!(html.contains("plat-tag"), "model origin tag present in tree and step2 lists");
+    assert!(html.contains("modelKey"), "three-part model key with platform in the signature");
+    assert!(html.contains("?platform="), "history request separates dual-source models by platform");
+    assert!(html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"), "preview shows the full author/name");
 }
 
 #[tokio::test]
 async fn list_models_returns_shape() {
-    let app = app::router(test_state());
+    let app = test_app(test_state());
     report_catalog(&app).await;
 
     let resp = app

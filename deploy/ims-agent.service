@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+ExecStartPre=/usr/local/bin/ims-agent --validate-config
 ExecStart=/usr/local/bin/ims-agent
 User=ims
 Group=ims
