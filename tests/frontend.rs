@@ -133,6 +133,10 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("data-author=\""), "model row carries a data author");
     assert!(html.contains("data-name=\""), "model row carries a data name");
     assert!(html.contains("data-sort=\""), "tree headers carry a data sort key");
+    assert!(html.contains("badge ok\">成功"), "non-fail terminal tasks badge as 成功");
+    assert!(!html.contains("badge warn\">未校验"), "the confusing 未校验 badge is gone");
+    assert!(html.contains("t.result!=='fail'"), "success rate counts every non-fail done task");
+    assert!(html.contains("r==='fail' ? 'err' : 'ok'"), "done rows paint green unless failed");
     assert!(!html.contains("onclick=\"showModelDetail"), "no inline model click handler");
     assert!(!html.contains("onchange=\"toggleModel"), "no inline model change handler");
     assert!(!html.contains("onchange=\"toggleVerify"), "no inline verify handler");
