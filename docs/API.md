@@ -144,7 +144,7 @@ catalog 报文 (agent 侧枚举的模型行; `platform` = 仓库根下第一层�
 }
 ```
 
-每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图, 合并键 = (platform, author, name) 三元组 — 同名不同源两行并存; `platform` 是路径实体: agent 传输/校验路径为 `仓库根/platform/author/name` (空 platform 回退 `仓库根/author/name` 旧三段); 提交任务的 `models[]` 可带 `platform`, `verify_map` 键有 platform 时为 `platform/author/name`; history 寻址 `?platform=P` 按三元组分离。每行另附派生调度画像 `dispatch_count` 与 `last_dispatch_at`: 尝试口径 = 任务创建即算 (所有终态/在跑/取消都计), 从 `task_models` JOIN `tasks` GROUP BY 实时派生, 不落任何存储; 账本从未见过的模型报 0/null
+每个 agent 的报文按 `x-ims-agent-id` 分行存储, 互不覆盖; `/api/models` 返回全部 agent 的合并视图, 合并键 = (platform, author, name) 三元组 — 同名不同源两行并存; `platform` 是路径实体: agent 传输/校验路径为 `仓库根/platform/author/name` (空 platform 回退 `仓库根/author/name` 旧三段); 提交任务的 `models[]` 可带 `platform`, `verify_map` 键有 platform 时为 `platform/author/name`; history 寻址 `?platform=P` 按三元组分离。每行另附派生调度画像 `dispatch_count` 与 `last_dispatch_at`: 尝试口径 = 任务创建即算 (所有终态/在跑/取消都计), 从 `task_models` JOIN `tasks` 按 (platform, author, name) 三元组 GROUP BY 实时派生 (同名双源各自成行), 不落任何存储; 账本从未见过的模型报 0/null
 
 ## 错误约定
 

@@ -405,21 +405,36 @@ fn dispatch_stats_identity_and_attempt_semantics() {
     db.insert_models(t3, &[model("OpenBMB", "C")]).unwrap();
     db.set_state(t3, State::Done, Some(Outcome::Skip), 1.0, 1, 1).unwrap(); // cancelled-style terminal
 
+    // Task 4: same author+name from a different platform is a distinct
+    // model row - the stats key must include the platform.
+    let t4 = db.insert_task("10.0.0.4", "root", None, None).unwrap();
+    db.insert_models(t4, &[model_p("HuggingFace", "Qwen", "A")]).unwrap();
+    db.set_state(t4, State::Done, Some(Outcome::Pass), 1.0, 1, 1).unwrap();
+
     let stats = db.dispatch_stats();
     // Σ dispatch_count == total task_models rows
-    let total_rows: i64 = [t1, t2, t3]
+    let total_rows: i64 = [t1, t2, t3, t4]
         .iter()
         .map(|&t| db.task_models(t).len() as i64)
         .sum();
     let sum: i64 = stats.values().map(|(c, _)| c).sum();
     assert_eq!(sum, total_rows, "identity: sum of counts == ledger rows");
 
-    // Per-model numbers
-    let (qa, qa_last) = *stats.get(&("Qwen".into(), "A".into())).expect("Qwen/A");
+    // Per-model numbers (empty platform = the two-level layout)
+    let (qa, qa_last) = *stats
+        .get(&(String::new(), "Qwen".into(), "A".into()))
+        .expect("Qwen/A");
     assert_eq!(qa, 2, "Qwen/A dispatched twice");
-    let qb = stats.get(&("Qwen".into(), "B".into())).unwrap().0;
+    let qb = stats.get(&(String::new(), "Qwen".into(), "B".into())).unwrap().0;
     assert_eq!(qb, 1);
-    let (oc, oc_last) = *stats.get(&("OpenBMB".into(), "C".into())).expect("OpenBMB/C");
+    // Same author+name on another platform stays its own row
+    let hf = stats
+        .get(&("HuggingFace".into(), "Qwen".into(), "A".into()))
+        .expect("HuggingFace/Qwen/A");
+    assert_eq!(hf.0, 1, "dual-source twin not merged into the two-level row");
+    let (oc, oc_last) = *stats
+        .get(&(String::new(), "OpenBMB".into(), "C".into()))
+        .expect("OpenBMB/C");
     assert_eq!(oc, 1, "cancelled/terminal task still counts (attempt semantics)");
     // last_dispatch_at: the newest task that included the model
     let t1_created = db.get_task(t1).unwrap().created_at;
@@ -428,7 +443,7 @@ fn dispatch_stats_identity_and_attempt_semantics() {
     assert_eq!(qa_last, Some(t2_created.max(t1_created)));
     assert_eq!(oc_last, Some(t3_created));
     // A model never dispatched is simply absent
-    assert!(!stats.contains_key(&("Nobody".into(), "Never".into())));
+    assert!(!stats.contains_key(&(String::new(), "Nobody".into(), "Never".into())));
 }
 
 fn model(author: &str, name: &str) -> TaskModel {
@@ -441,4 +456,10 @@ fn model(author: &str, name: &str) -> TaskModel {
         verify: false,
         platform: String::new(),
     }
+}
+
+fn model_p(platform: &str, author: &str, name: &str) -> TaskModel {
+    let mut m = model(author, name);
+    m.platform = platform.into();
+    m
 }

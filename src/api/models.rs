@@ -31,7 +31,7 @@ pub async fn list_models(State(st): State<AppState>) -> Json<Vec<Value>> {
         .iter()
         .map(|m| {
             let mut v = m.to_json();
-            let key = (m.author.clone(), m.name.clone());
+            let key = (m.platform.clone(), m.author.clone(), m.name.clone());
             match stats.get(&key) {
                 Some((count, last)) => {
                     v["dispatch_count"] = json!(count);
