@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart LR
-    UI[浏览器 UI] <-->|REST + SSE| IMS[ims 调度器<br>任务队列 + SQLite]
+    UI[浏览器 UI] <-->|REST + SSE| IMS[控制器 ims<br>任务队列 + SQLite]
     subgraph N1[网络 A]
         AG1[调度器 ims-agent 1] -->|读仓库| SRC1[模型仓库 A]
         AG1 -->|SSH 管理面<br>临时钥 + icheck| T1[目标机器 X]
@@ -52,14 +52,14 @@ src/
   exec/       SSH 连接, 临时钥注入(russh)
   transfer/   rsync 执行与进度解析
   icheck/     校验二进制内嵌与报告解析
-  queue/      调度器侧 claim/report 状态机 (dispatch) 与队列前端 (runner)
+  queue/      控制器侧 claim/report 状态机 (dispatch) 与队列前端 (runner)
   store/      SQLite schema 与 CRUD
   state.rs    AppState / catalog 缓存
   auth.rs     Argon2id 口令散列
   embedded.rs rust-embed 内嵌前端与 icheck 二进制
 static/       Web 前端(index.html)
 deploy/       systemd 单元(ims.service / ims-agent.service)
-docs/         产品/设计/计划文档(docs/superpowers/)
+docs/         设计/接口/CLI/工作流文档
 tests/        集成测试
 ```
 
@@ -167,15 +167,15 @@ CLI 诊断: `ims-agent --probe-ssh HOST USER --pass IMS_PW [--full]` 用生产 r
 
 见 `deploy/ims.service` 与 `deploy/ims-agent.service`:
 
-- 调度器二进制 `/usr/local/bin/ims`, 环境文件 `/etc/ims/ims.env`
+- 控制器二进制 `/usr/local/bin/ims`, 环境文件 `/etc/ims/ims.env`
 - 调度器二进制 `/usr/local/bin/ims-agent`(部署在模型仓库所在机器), 环境文件 `/etc/ims/ims-agent.env`
 - 环境文件样例入库: `deploy/ims.env.example` 与 `deploy/ims-agent.env.example`, 拷去改值即可; 文件含凭据, 属主 `root:ims`, 权限 `0640`
-- 代理启动预检: unit 的 `ExecStartPre` 先跑 `ims-agent --validate-config`, 环境文件缺必填项(令牌/调度器地址/模型目录)时服务拒绝启动而不是进入重启循环
-- 数据目录 `/var/lib/ims`(`StateDirectory=ims` 自动创建, 仅调度器写)
+- 代理启动预检: unit 的 `ExecStartPre` 先跑 `ims-agent --validate-config`, 环境文件缺必填项(令牌/控制器地址/模型目录)时服务拒绝启动而不是进入重启循环
+- 数据目录 `/var/lib/ims`(`StateDirectory=ims` 自动创建, 仅控制器写)
 - 以非 root 用户 `ims` 运行, 带 systemd 加固
 
 ```sh
-# 调度器
+# 控制器
 sudo useradd -r ims 2>/dev/null
 sudo install -m 0755 target/x86_64-unknown-linux-musl/release/ims /usr/local/bin/ims
 sudo install -m 0644 deploy/ims.service /etc/systemd/system/ims.service
@@ -188,7 +188,7 @@ sudo useradd -r ims 2>/dev/null
 sudo install -m 0755 target/x86_64-unknown-linux-musl/release/ims-agent /usr/local/bin/ims-agent
 sudo install -m 0644 deploy/ims-agent.service /etc/systemd/system/ims-agent.service
 sudo mkdir -p /etc/ims && sudo install -o root -g ims -m 0640 deploy/ims-agent.env.example /etc/ims/ims-agent.env
-# 在调度器 Web "节点管理" 页生成凭据, 把值填进 /etc/ims/ims-agent.env 的
+# 在控制器 Web "节点管理" 页生成凭据, 把值填进 /etc/ims/ims-agent.env 的
 # IMS_AGENT_TOKEN, 并按机器改 IMS_DISPATCHER_URL / IMS_MODEL_ROOT / IMS_AGENT_ID, 然后:
 sudo systemctl daemon-reload && sudo systemctl enable --now ims-agent
 # 配置缺漏时启动会被 ExecStartPre 拦下, journalctl -u ims-agent -e 看缺哪项
@@ -214,13 +214,14 @@ cp target/x86_64-unknown-linux-musl/release/icheck /data/iModelShip/embedded/ich
 cargo test
 ```
 
-当前 133 个测试全绿(config / store / runner / dispatch / key_inject / progress / api / auth / frontend / verify_report / agent_client / agent_worker / agent_e2e / agent_catalog / catalog / probe, 含 claim/report 状态机, worker 分段执行/心跳/409 清理/失败阶段标注/全链路 e2e 与 SSH 探针参数解析)
+当前 171 个测试全绿 (config / store / runner / dispatch / key_inject / progress / progress_stream / api / auth / frontend / verify_report / agent_client / agent_worker / agent_e2e / agent_catalog / agent_unauthorized / catalog, 含 claim/report 状态机, worker 分段执行/心跳/409 清理/失败阶段标注/全链路 e2e 与 SSH 探针参数解析)
 
 ## 文档
 
 - 使用方式: [docs/cli.md](docs/cli.md)
 - 设计: [docs/DESIGN.md](docs/DESIGN.md)
 - 接口: [docs/API.md](docs/API.md)
+- 规范与工作流: [docs/WORKFLOW.md](docs/WORKFLOW.md)
 
 
 ## License
