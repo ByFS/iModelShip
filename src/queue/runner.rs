@@ -173,7 +173,13 @@ impl Runner {
             let _ = self.tx.send(Event::Log { id: task.id, line: note });
             return None;
         }
-
+        tracing::info!(
+            "dispatch: task {} -> agent {} (attempt {}, generation {})",
+            task.id,
+            agent_id,
+            task.attempts,
+            task.generation
+        );
         Some((task, models))
     }
 

@@ -73,7 +73,14 @@ pub async fn run() -> anyhow::Result<()> {
         .merge(api);
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", cfg.port)).await?;
-    tracing::info!("ims listening on :{}", cfg.port);
+    tracing::info!(
+        "ims controller starting: port={} db={} lease={}s retry_limit={} agent_token={}",
+        cfg.port,
+        cfg.db_path,
+        cfg.lease_secs,
+        cfg.retry_limit,
+        if cfg.agent_token.is_some() { "present" } else { "absent" }
+    );
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
