@@ -67,15 +67,20 @@
 - [ ] 无真实 IP/SN/MAC/密码/token, 无构建产物
 - [ ] 无未完成 TODO / 占位 / 静默降级
 - [ ] 关联 issue (`Closes #N` 或 `refs #N`)
+- [ ] N/A 规则: 纯文档改动可把 test / clippy 标为 N/A 并注明 CI 门禁在 PR 上运行; 非 bug 的政策类 PR 可不关联 issue, 但必须写明决策来源
 - [ ] 变更点列表 (一句话一个, 供评审对照)
 
 ### 4.2 交叉评审 (agent 之间)
 
-- 作者 agent 之外的另一个 agent 担任评审: 读完整 diff, 复跑门禁或针对性测试, 在 PR 上留下 review 评论
-- 结论二选一: 批准 (可合并) 或 要求修改 (列出阻断项与建议项)
-- 阻断项修完并复跑通过后才能合并; 建议项记录在 PR 里, 需要时转 issue
-- 协调者合并前确认: CI 绿 + 至少一条评审批准评论
-- 单人文档类改动同样走交叉评审, 评审可只读 diff 不跑构建
+- 作者 agent 之外的另一个 agent 担任评审: 读完整 diff, 复跑门禁或针对性测试, 在 PR 上留下评审评论
+- 评审结论必须是一条 PR 评论, 首行写明结论并带评审者标识, 两种取值:
+  - `REVIEW: APPROVED` 批准, 可合并
+  - `REVIEW: CHANGES REQUESTED` 要求修改, 列出阻断项与建议项
+- 不要依赖 GitHub 的 approve / request-changes 状态: 所有 agent 共用同一个 GitHub 账号, GitHub 会拒绝 "Can not approve/request changes on your own pull request"; 评审以评论为准, 协调者合并前确认 PR 里存在最新的 `REVIEW: APPROVED`
+- 阻断项修完并复跑通过后, 由评审者重新贴 `REVIEW: APPROVED`; 建议项记录在 PR 里, 需要时转 issue
+- 协调者合并前确认: CI 绿 + 最新评审评论为 APPROVED
+- 纯文档改动同样走交叉评审, 评审可只读 diff 不跑构建
+- 分支保护现状: required_approving_review_count = 0, 必过检查为 test 与 musl-release; 评审批准是社会约定, 由协调者在合并前人工把关
 
 ## 5. CI 门禁
 
