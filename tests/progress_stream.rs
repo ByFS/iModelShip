@@ -164,7 +164,9 @@ async fn live_real_rsync_streams_progress() {
         .unwrap();
     assert!(out.success());
     let pub_line = std::fs::read_to_string(format!("{keydir}/k.pub")).unwrap();
-    let ak = std::env::var("HOME").unwrap().to_string() + "/.ssh/authorized_keys";
+    let ssh_dir = std::env::var("HOME").unwrap() + "/.ssh";
+    std::fs::create_dir_all(&ssh_dir).unwrap();
+    let ak = ssh_dir + "/authorized_keys";
     let existing = std::fs::read_to_string(&ak).unwrap_or_default();
     let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&ak).unwrap();
     writeln!(f, "{pub_line}").unwrap();
@@ -239,7 +241,9 @@ async fn real_executor_transfer_creates_missing_parents() {
         .unwrap();
     // Install the key for the local sshd, remove it at the end
     let pub_line = std::fs::read_to_string(format!("{keydir}/k.pub")).unwrap();
-    let ak = std::env::var("HOME").unwrap() + "/.ssh/authorized_keys";
+    let ssh_dir = std::env::var("HOME").unwrap() + "/.ssh";
+    std::fs::create_dir_all(&ssh_dir).unwrap();
+    let ak = ssh_dir + "/authorized_keys";
     let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&ak).unwrap();
     use std::io::Write;
     writeln!(f, "{pub_line}").unwrap();
