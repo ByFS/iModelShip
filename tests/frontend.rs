@@ -137,6 +137,9 @@ async fn root_serves_index_with_title() {
     assert!(html.contains("/api/tasks/prune"), "prune endpoint wired");
     assert!(html.contains("window.deleteTask"), "delete handler reaches inline onclick scope");
     assert!(html.contains("window.pruneDone"), "prune handler reaches inline onclick scope");
+    // issue #50: cancel/返回 按钮曾被内联 onclick 引用但未暴露
+    assert!(html.contains("window.cancelTask"), "cancel handler reaches inline onclick scope");
+    assert!(html.contains("window.goTo"), "goTo reaches inline onclick scope");
     assert!(html.contains("function logLineHTML"), "log lines render level and clock");
     assert!(html.contains("log-warn"), "warn log level styling present");
     assert!(html.contains("log-err"), "error log level styling present");
