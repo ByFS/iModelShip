@@ -4,7 +4,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use axum_extra::extract::cookie::{Cookie, PrivateCookieJar};
+use axum_extra::extract::cookie::{Cookie, PrivateCookieJar, SameSite};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -41,6 +41,26 @@ pub(crate) fn require_admin(s: &Session) -> Result<(), StatusCode> {
 /// to the response. Handlers return `(PrivateCookieJar, Response)`.
 pub fn commit(jar: PrivateCookieJar, resp: impl IntoResponse) -> Response {
     (jar, resp).into_response()
+}
+
+/// Session gate for the management plane: every route mounted with this
+/// middleware rejects requests without a valid `session` cookie before
+/// the handler runs. Handlers keep their own role checks (admin-only
+/// endpoints); this layer only answers "is anyone logged in?".
+///
+/// The public routes (static frontend, `POST /api/login`) and the
+/// token-gated `/api/agent/*` data plane are mounted outside it.
+pub async fn require_session(
+    State(st): State<AppState>,
+    headers: axum::http::HeaderMap,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let jar = PrivateCookieJar::from_headers(&headers, st.cookie_key.clone());
+    match session_from(&jar) {
+        Ok(_) => next.run(req).await,
+        Err(code) => (code, Json(json!({"error": "unauthorized"}))).into_response(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,7 +110,17 @@ pub async fn login(
         return commit(jar, (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad credentials"}))));
     }
     let payload = json!({"id": id, "name": body.name, "role": role});
-    let jar = jar.add(Cookie::new("session", payload.to_string()));
+    // HttpOnly keeps the signed session out of document.cookie (XSS
+    // cannot exfiltrate it); SameSite=Lax still sends it on the
+    // top-level navigation to the UI but not on cross-site POSTs.
+    // Secure is intentionally omitted: the documented deployment is
+    // plain HTTP; add it once the dispatcher is served over TLS.
+    let cookie = Cookie::build(("session", payload.to_string()))
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .build();
+    let jar = jar.add(cookie);
     commit(jar, Json(json!({"name": payload["name"], "role": payload["role"]})))
 }
 

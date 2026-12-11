@@ -74,7 +74,7 @@ impl AgentConfig {
         // host (symptom: claim 404) or at itself. Fail fast instead.
         let dispatcher_url = env_nonempty("IMS_DISPATCHER_URL")
             .ok_or_else(|| {
-                "IMS_DISPATCHER_URL 为必填项 (调度器地址, 如 http://192.168.201.23:8080; \
+                "IMS_DISPATCHER_URL 为必填项 (调度器地址, 如 http://192.0.2.10:8080; \
                  不要猜测 127.0.0.1: agent 与调度器不在同一台机器)"
                     .to_string()
             })?

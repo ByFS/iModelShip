@@ -5,9 +5,6 @@
 //! directly, never through the dispatcher. Progress lines are parsed
 //! from the rsync stdout and forwarded through `on_progress`.
 
-use crate::exec::ssh::shell_escape;
-
-
 /// One parsed `--info=progress2` update.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Progress {
@@ -76,8 +73,10 @@ pub fn parse_progress2(line: &str) -> Option<Progress> {
 /// `None`, the default SSH identity is used.
 ///
 /// Local arguments go as separate argv entries — no shell runs on this
-/// side, so the source path never needs escaping; the destination is
-/// assembled for rsync's own remote syntax.
+/// side, so the source path never needs escaping. The destination is
+/// passed raw inside rsync's own `host:path` syntax: rsync quotes the
+/// remote-side argument itself, so pre-quoting it would become part of
+/// the path (and relative, because it no longer starts with `/`).
 pub async fn run_rsync(
     src: &str,
     target: &str,
@@ -89,7 +88,7 @@ pub async fn run_rsync(
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    let remote = format!("{ssh_user}@{target}:{}", shell_escape(dst));
+    let remote = format!("{ssh_user}@{target}:{dst}");
     let mut cmd = tokio::process::Command::new("rsync");
     cmd.arg("-aP")
         .arg("--info=progress2")
