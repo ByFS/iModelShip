@@ -108,6 +108,29 @@ pub async fn create_task(
     State(st): State<AppState>,
     Json(body): Json<CreateTask>,
 ) -> Response {
+    // Every model field becomes a path segment on both machines. Reject
+    // traversal and separator tricks before the task enters the queue;
+    // author/name must be one safe segment, platform may be empty
+    // (two-level layout) but otherwise follows the same rule.
+    for m in &body.models {
+        if !crate::agent::exec::is_safe_relative(&m.author)
+            || !crate::agent::exec::is_safe_relative(&m.name)
+        {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"error": "模型 author/name 必须是安全的单路径段 (非空, 不含 / \\ .. 或控制字符)"})),
+            )
+                .into_response();
+        }
+        if !m.platform.is_empty() && !crate::agent::exec::is_safe_relative(&m.platform) {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"error": "模型 platform 必须是安全的单路径段 (不含 / \\ .. 或控制字符)"})),
+            )
+                .into_response();
+        }
+    }
+
     // Resolve each selected model's size/files/anchored/platform from
     // the agent-reported catalog, so the dashboard can show real sizes
     // and the verify flag can be honoured. Resolution key is the
@@ -154,14 +177,15 @@ pub async fn create_task(
 
     let requested = body.agent.as_deref().filter(|a| !a.is_empty());
     // Task-level landing root: optional override, empty == unset. Must be
-    // absolute — a relative path would resolve differently per agent user
-    // and silently scatter the model over the target machine
+    // absolute with no `..` segment — a relative path would resolve
+    // differently per agent user and a parent segment would let the
+    // computed model path climb out of the root the submitter pinned
     let target_root = body.target_root.as_deref().filter(|r| !r.is_empty());
     if let Some(root) = target_root {
-        if !std::path::Path::new(root).is_absolute() {
+        if let Err(reason) = crate::agent::exec::validate_target_root(root) {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "target_root 必须是绝对路径 (以 / 开头), 例如 /data/weights"})),
+                Json(json!({"error": format!("target_root 必须是绝对路径且不能含 .. 路径段: {reason}")})),
             )
                 .into_response();
         }

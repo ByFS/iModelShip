@@ -18,7 +18,7 @@ fn test_state() -> AppState {
 
 #[tokio::test]
 async fn status_returns_401_without_session() {
-    let app = test_app(test_state());
+    let app = test_app_raw(test_state());
 
     let resp = app
         .oneshot(
@@ -31,6 +31,100 @@ async fn status_returns_401_without_session() {
         .unwrap();
 
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn management_endpoints_require_session() {
+    let app = test_app_raw(test_state());
+    let payload = r#"{"models":[{"author":"Qwen","name":"AuthProbe"}],"ip":"192.0.2.1","user":"root","pass":"x"}"#;
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        ("GET", "/api/tasks", None),
+        ("POST", "/api/tasks", Some(payload)),
+        ("GET", "/api/tasks/1", None),
+        ("POST", "/api/tasks/1/cancel", None),
+        ("GET", "/api/models", None),
+        ("GET", "/api/models/Qwen/AuthProbe/history", None),
+        ("GET", "/api/agents", None),
+        ("GET", "/api/agent-tokens", None),
+        ("GET", "/api/status", None),
+        ("GET", "/api/events", None),
+    ];
+    for (method, uri, body) in cases {
+        let mut b = Request::builder().method(*method).uri(*uri);
+        if body.is_some() {
+            b = b.header("content-type", "application/json");
+        }
+        let req = b
+            .body(body.map(Body::from).unwrap_or_else(Body::empty))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri} must reject an unauthenticated caller"
+        );
+    }
+}
+
+#[tokio::test]
+async fn management_endpoints_work_after_login() {
+    let st = agent_state();
+    let app = test_app_raw(st);
+
+    // Real login against the seeded admin, not an injected cookie
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"admin","pass":"admin"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie = resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie");
+
+    for uri in ["/api/tasks", "/api/models", "/api/agents", "/api/status"] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "GET {uri} after login");
+    }
+
+    // The stream itself is session-gated like the rest of the plane
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/events")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get("content-type").and_then(|v| v.to_str().ok()),
+        Some("text/event-stream"),
+        "authenticated SSE stream"
+    );
 }
 
 #[tokio::test]
@@ -121,9 +215,63 @@ async fn create_and_get_task_roundtrip() {
 
 // ---- Agent endpoints (token-authed claim/report/catalog) ----
 
+/// Path traversal never enters the queue: unsafe author/name/platform
+/// segments and a target_root with a `..` component are 422.
+#[tokio::test]
+async fn create_task_rejects_path_traversal() {
+    let app = test_app(agent_state());
+
+    let submit = |body: serde_json::Value| {
+        let app = app.clone();
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/tasks")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let base = |author: &str, name: &str, platform: &str, root: &str| {
+        serde_json::json!({
+            "models": [{"author": author, "name": name, "platform": platform}],
+            "ip": "192.0.2.161",
+            "user": "root",
+            "pass": "secret",
+            "target_root": root,
+        })
+    };
+
+    for body in [
+        base("..", "M", "", "/data/models"),
+        base("Qwen", "../M", "", "/data/models"),
+        base("Qwen", "M", "..", "/data/models"),
+        base("Qwen", "M", "HuggingFace/../..", "/data/models"),
+        base("", "M", "", "/data/models"),
+        base("Qwen", "M", "", "/data/../etc"),
+        base("Qwen", "M", "", "relative/root"),
+    ] {
+        let resp = submit(body.clone()).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsafe task must be rejected: {body}"
+        );
+    }
+
+    // The same shape with safe values still enters the queue
+    let resp = submit(base("Qwen", "M", "HuggingFace", "/data/models")).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+}
+
 /// Router with a mock ConnectInfo layer so handlers taking
 /// ConnectInfo<SocketAddr> work under oneshot (no real socket).
-fn test_app(st: AppState) -> axum::Router {
+fn base_app(st: AppState) -> axum::Router {
     use axum::middleware::Next;
     use axum::extract::Request;
     let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
@@ -134,9 +282,53 @@ fn test_app(st: AppState) -> axum::Router {
     }))
 }
 
+/// A signed session cookie for `role`, built with the app's private key.
+/// Tests that are not about authentication use this instead of logging in.
+fn session_cookie(st: &AppState, role: &str) -> String {
+    use axum::response::IntoResponse;
+    use axum_extra::extract::cookie::{Cookie, PrivateCookieJar};
+    let payload = serde_json::json!({
+        "id": 1,
+        "name": format!("test-{role}"),
+        "role": role,
+    })
+    .to_string();
+    let jar = PrivateCookieJar::new(st.cookie_key.clone())
+        .add(Cookie::new("session", payload));
+    let resp = jar.into_response();
+    resp.headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .map(|c| c.to_string())
+        .expect("session cookie")
+}
+
+/// Router that injects an admin session into every request, so tests
+/// about tasks/models/agents do not repeat the login dance.
+fn test_app(st: AppState) -> axum::Router {
+    use axum::middleware::Next;
+    use axum::extract::Request;
+    let cookie = session_cookie(&st, "admin");
+    base_app(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
+        let cookie = cookie.clone();
+        async move {
+            req.headers_mut()
+                .insert("cookie", axum::http::HeaderValue::from_str(&cookie).unwrap());
+            next.run(req).await
+        }
+    }))
+}
+
+/// Router without the session injection: authentication/authorization
+/// tests drive it with an explicit cookie (or none).
+fn test_app_raw(st: AppState) -> axum::Router {
+    base_app(st)
+}
+
 fn agent_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    db.lock().unwrap().seed_admin().expect("seed admin");
+    db.lock().unwrap().seed_admin_with_password("admin").expect("seed admin");
     let runner = Runner::new(db.clone(), Config::default());
     let cfg = Config {
         agent_token: Some("t0".into()),
@@ -593,6 +785,53 @@ async fn agents_endpoint_reports_registration_and_online() {
     assert!(arr[0]["last_seen"].is_i64());
 }
 
+#[tokio::test]
+async fn agent_admin_endpoints_require_admin() {
+    let st = agent_state();
+    let app = test_app_raw(st.clone());
+    let cookie = session_cookie(&st, "user");
+
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        ("GET", "/api/agents", None),
+        ("GET", "/api/agent-tokens", None),
+        ("POST", "/api/agent-tokens", Some(r#"{"agent_id":"net-x"}"#)),
+        ("POST", "/api/agent-tokens/1/revoke", None),
+        ("DELETE", "/api/agent-tokens/1", None),
+    ];
+    for (method, uri, body) in cases {
+        let mut b = Request::builder()
+            .method(*method)
+            .uri(*uri)
+            .header("cookie", &cookie);
+        if body.is_some() {
+            b = b.header("content-type", "application/json");
+        }
+        let req = b
+            .body(body.map(Body::from).unwrap_or_else(Body::empty))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "{method} {uri} must be admin-only"
+        );
+    }
+
+    // The admin still reaches the same routes
+    let admin = session_cookie(&st, "admin");
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/agents")
+                .header("cookie", admin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
 // ---- Agent token registry auth (Task: per-agent credentials) ----
 
 fn sha256_hex(s: &str) -> String {
@@ -853,7 +1092,8 @@ async fn token_create_list_revoke_flow() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
     // Unauthenticated access to the token admin endpoints is 401
-    let resp = app
+    let raw = test_app_raw(st.clone());
+    let resp = raw
         .oneshot(
             Request::builder()
                 .uri("/api/agent-tokens")
@@ -1269,8 +1509,8 @@ async fn model_history_lists_matching_tasks_newest_first() {
     };
 
     // No session -> 401
-    let resp = app
-        .clone()
+    let raw = test_app_raw(st.clone());
+    let resp = raw
         .oneshot(
             Request::builder()
                 .uri("/api/models/Qwen/Qwen3-VL-2B-Instruct/history")
