@@ -344,19 +344,18 @@ pub async fn execute_task(
             heartbeat.abort();
             return fail(&rep, &exec, &ctx, phase, e).await;
         }
-        // Terminal outcome mirrors the old runner: a failed verify is
-        // Fail, otherwise a verified task is Pass, an all-unanchored
-        // task is NoAnchor, and the rest is Skip
+        // Terminal outcome: a failed verify is Failed; a task that ran
+        // verification is Verified; everything else is Success. The old
+        // noanchor/skip split only explained why verification did not
+        // run, which the "verification not requested" log line covers
         Ok(failed) => {
             if failed {
                 failed_in = Some("verify");
-                Outcome::Fail
+                Outcome::Failed
             } else if verify_flags.iter().any(|f| *f) {
-                Outcome::Pass
-            } else if !claimed.models.is_empty() && claimed.models.iter().all(|m| !m.anchored) {
-                Outcome::NoAnchor
+                Outcome::Verified
             } else {
-                Outcome::Skip
+                Outcome::Success
             }
         }
     };
@@ -641,7 +640,7 @@ async fn fail(
     let _ = exec.remove_key(ctx).await;
     let form = SendForm {
         state: Some(State::Done),
-        result: Some(Outcome::Fail),
+        result: Some(Outcome::Failed),
         phase: Some(phase),
         // The raw error first (the badge shows it), then the outcome
         // marker that every terminal report carries

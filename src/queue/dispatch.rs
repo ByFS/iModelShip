@@ -83,7 +83,7 @@ pub fn apply_report(
     }
 
     // Determine what this report means for the task lifecycle
-    let agent_failed = rep.result == Some(Outcome::Fail);
+    let agent_failed = rep.result == Some(Outcome::Failed);
     let terminal = rep.state == Some(State::Done);
 
     if agent_failed && !terminal {
@@ -92,12 +92,12 @@ pub fn apply_report(
         // either way — exhausted retries keep the last phase on the row,
         // a requeue clears it for the next attempt's own verdict.
         if task.attempts + 1 >= retry_limit {
-            let _ = db.set_state(id, State::Done, Some(Outcome::Fail), 1.0, 0, 0);
+            let _ = db.set_state(id, State::Done, Some(Outcome::Failed), 1.0, 0, 0);
             if let Some(phase) = rep.phase.as_deref() {
                 let _ = db.set_fail_phase(id, phase);
             }
             drop(db);
-            let _ = tx.send(Event::Finished { id, result: Outcome::Fail });
+            let _ = tx.send(Event::Finished { id, result: Outcome::Failed });
             return Ack::Applied;
         }
         for line in &rep.logs {
@@ -124,7 +124,7 @@ pub fn apply_report(
     let _ = db.set_state(id, state, result, progress, speed, transferred);
     // A terminal Fail carries the phase it died in (progress Fail reports
     // persisted theirs in the requeue branch above)
-    if state == State::Done && result == Some(Outcome::Fail) {
+    if state == State::Done && result == Some(Outcome::Failed) {
         if let Some(phase) = rep.phase.as_deref() {
             let _ = db.set_fail_phase(id, phase);
         }
@@ -144,7 +144,7 @@ pub fn apply_report(
         let _ = tx.send(Event::Log { id, line: line.clone() });
     }
     if state == State::Done {
-        let outcome = result.unwrap_or(Outcome::Fail);
+        let outcome = result.unwrap_or(Outcome::Failed);
         tracing::info!(
             "report applied: task {} terminal {} (progress {:.0}%, phase={})",
             id,

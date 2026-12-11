@@ -73,14 +73,14 @@ fn cancel_is_terminal_and_releases_creds() {
 
     let t = db.lock().unwrap().get_task(id).unwrap();
     assert_eq!(t.state, State::Done);
-    assert_eq!(t.result, Some(Outcome::Skip));
+    assert_eq!(t.result, Some(Outcome::Cancelled));
 
     // The broadcast tells SSE watchers the task is finished
     let mut saw_finished = false;
     while let Ok(ev) = rx.try_recv() {
         if let Event::Finished { id: fid, result } = ev {
             assert_eq!(fid, id);
-            assert_eq!(result, Outcome::Skip);
+            assert_eq!(result, Outcome::Cancelled);
             saw_finished = true;
         }
     }

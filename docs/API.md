@@ -4,7 +4,7 @@
 
 agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 凭据从 `POST /api/agent-tokens` 生成, 绑定一个 agent_id, 认证后调度器按**凭据绑定的身份**注册与路由 (自报的 `x-ims-agent-id` 头仅展示用, 不参与鉴权)。兼容: 调度器从未生成过凭据时, 全局 `IMS_AGENT_TOKEN` 仍可作为 Bearer 使用; 生成过任何凭据后立即失效
 
-约定: 时间戳为 Unix 秒; 状态串为 `queued` `connect` `transfer` `verify` `done`; 结果串为 `pass` `fail` `no_anchor` `skip`
+约定: 时间戳为 Unix 秒; 状态串为 `queued` `connect` `transfer` `verify` `done`; 结果串为 `success` (分发成功, 未请求校验) `verified` (分发成功且校验通过) `failed` (失败, 配合 `fail_phase` 标明阶段) `cancelled` (操作员取消)
 
 ## 管理面 REST
 
@@ -27,7 +27,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 | GET | `/api/status` | 队列状态 | session |
 | GET | `/api/tasks` | 任务列表, 每行含 `last_error` (失败原因摘要: 最新一条含 fail/error 的日志行, 无则取最新日志, 无日志为 null) | session |
 | POST | `/api/tasks` | 创建任务, 见下 | session |
-| GET | `/api/tasks/{id}` | 任务详情, 含模型与日志 | session |
+| GET | `/api/tasks/{id}` | 任务详情, 含模型与日志, 行内 `total_bytes` 为任务模型大小总和 (进度行另有 `transferred` 与 `speed`) | session |
 | POST | `/api/tasks/{id}/cancel` | 取消任务 | session |
 
 创建任务请求体 (成功返回 201 `{"id": ...}`):
@@ -73,7 +73,7 @@ agent 认证: 所有 `/api/agent/*` 请求带 `Authorization: Bearer <凭据>`; 
 `GET /api/models/{author}/{name}/history` 响应示例 (该模型出现过的全部任务, 按 `created_at` 倒序; 从未分发过的模型返回 `[]`):
 
 ```json
-[{"id": 12, "ip": "192.0.2.161", "state": "done", "result": "pass",
+[{"id": 12, "ip": "192.0.2.161", "state": "done", "result": "verified",
   "created_at": 1796272409, "finished_at": 1796272479}]
 ```
 
@@ -82,7 +82,7 @@ SSE 流 `GET /api/events`, 事件名与载荷:
 | 事件名 | 载荷 |
 |---|---|
 | `task` | `{"type":"task","id":1,"state":"transfer","progress":0.5,"speed":1024}` |
-| `task` (终态) | `{"type":"task","id":1,"state":"done","result":"pass"}` |
+| `task` (终态) | `{"type":"task","id":1,"state":"done","result":"verified"}` |
 | `log` | `{"type":"log","id":1,"line":"..."}` |
 | `status` | `{"type":"status","running":1,"pending":2}` |
 

@@ -136,7 +136,7 @@ fn conflicts_when_task_done() {
 
     {
         let mut g = db.lock().unwrap();
-        g.set_state(id, State::Done, Some(Outcome::Skip), 1.0, 0, 0).unwrap();
+        g.set_state(id, State::Done, Some(Outcome::Success), 1.0, 0, 0).unwrap();
     }
 
     let ack = apply_report(&db, &tx, id, report(generation, 2), 60, 3);
@@ -150,7 +150,7 @@ fn terminal_report_marks_done_and_broadcasts_finished() {
     let mut rx = tx.subscribe();
     let mut rep = report(generation, 5);
     rep.state = Some(State::Done);
-    rep.result = Some(Outcome::Pass);
+    rep.result = Some(Outcome::Verified);
     rep.progress = Some(1.0);
 
     assert_eq!(apply_report(&db, &tx, id, rep, 60, 3), Ack::Applied);
@@ -158,7 +158,7 @@ fn terminal_report_marks_done_and_broadcasts_finished() {
     let g = db.lock().unwrap();
     let t = g.get_task(id).unwrap();
     assert_eq!(t.state, State::Done);
-    assert_eq!(t.result, Some(Outcome::Pass));
+    assert_eq!(t.result, Some(Outcome::Verified));
     drop(g);
 
     // Drain the broadcast: the Finished event for this task must be there
@@ -166,7 +166,7 @@ fn terminal_report_marks_done_and_broadcasts_finished() {
     while let Ok(ev) = rx.try_recv() {
         if let Event::Finished { id: fid, result } = ev {
             assert_eq!(fid, id);
-            assert_eq!(result, Outcome::Pass);
+            assert_eq!(result, Outcome::Verified);
             saw_finished = true;
         }
     }
@@ -184,7 +184,7 @@ fn requeues_on_error_until_retry_limit() {
         (t.generation, t.attempts)
     };
     let mut err = report(gen, 1);
-    err.result = Some(Outcome::Fail);
+    err.result = Some(Outcome::Failed);
     err.logs = vec!["connect failed: timeout".to_string()];
     assert_eq!(apply_report(&db, &tx, id, err, 60, 3), Ack::Applied);
 
@@ -202,7 +202,7 @@ fn requeues_on_error_until_retry_limit() {
         gen
     };
     let mut err2 = report(gen, 1);
-    err2.result = Some(Outcome::Fail);
+    err2.result = Some(Outcome::Failed);
     assert_eq!(apply_report(&db, &tx, id, err2, 60, 3), Ack::Applied);
 
     // Third attempt fails -> retry limit (3) reached -> Done(Fail)
@@ -212,13 +212,13 @@ fn requeues_on_error_until_retry_limit() {
         gen
     };
     let mut err3 = report(gen, 1);
-    err3.result = Some(Outcome::Fail);
+    err3.result = Some(Outcome::Failed);
     assert_eq!(apply_report(&db, &tx, id, err3, 60, 3), Ack::Applied);
 
     let mut g = db.lock().unwrap();
     let t = g.get_task(id).unwrap();
     assert_eq!(t.state, State::Done, "retry limit reached -> done");
-    assert_eq!(t.result, Some(Outcome::Fail));
+    assert_eq!(t.result, Some(Outcome::Failed));
     assert!(t.lease_expires_at.is_none(), "terminal task holds no lease");
     assert!(g.claim_task("agent-c", 60, 3).is_none());
 }
@@ -308,7 +308,7 @@ fn sweep_requeues_expired_lease_and_respects_retry_limit() {
 
     let t2 = g.get_task(id2).unwrap();
     assert_eq!(t2.state, State::Done, "expired lease at the retry limit fails");
-    assert_eq!(t2.result, Some(Outcome::Fail));
+    assert_eq!(t2.result, Some(Outcome::Failed));
     assert!(t2.lease_expires_at.is_none(), "failed task holds no lease");
 
     let t3 = g.get_task(id3).unwrap();
@@ -370,7 +370,7 @@ fn fail_phase_persists_on_terminal_fail_and_clears_on_requeue() {
     // Non-terminal Fail with a phase: requeue clears the phase
     let (db, tx, id, generation) = fresh_claimed();
     let mut rep = report(generation, 1);
-    rep.result = Some(Outcome::Fail);
+    rep.result = Some(Outcome::Failed);
     rep.state = Some(State::Connect);
     rep.phase = Some("connect".into());
     assert_eq!(apply_report(&db, &tx, id, rep, 60, 3), Ack::Applied);
@@ -385,7 +385,7 @@ fn fail_phase_persists_on_terminal_fail_and_clears_on_requeue() {
     let (db, tx, id, generation) = fresh_claimed();
     let mut rep = report(generation, 1);
     rep.state = Some(State::Done);
-    rep.result = Some(Outcome::Fail);
+    rep.result = Some(Outcome::Failed);
     rep.phase = Some("verify".into());
     assert_eq!(apply_report(&db, &tx, id, rep, 60, 3), Ack::Applied);
     {
@@ -410,7 +410,7 @@ fn fail_phase_persists_on_terminal_fail_and_clears_on_requeue() {
         (id, generation)
     };
     let mut rep = report(generation, 1);
-    rep.result = Some(Outcome::Fail);
+    rep.result = Some(Outcome::Failed);
     rep.state = Some(State::Transfer);
     rep.phase = Some("transfer".into());
     assert_eq!(apply_report(&db, &tx, id, rep, 60, 1), Ack::Applied);
