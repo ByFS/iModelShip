@@ -131,6 +131,12 @@ async fn root_serves_index_with_title() {
     // issue #48: 状态格 dot+徽章同容器, 窄列不拆行
     assert!(html.contains("class=\"status-cell\""), "status cell keeps dot and badge together");
     assert!(html.contains("function fmtClock"), "board clock formatter present");
+    // issue #49: 终态删除 + 批量清理入口, 且动作函数挂到全局 (内联 onclick 需要)
+    assert!(html.contains("function deleteTask"), "detail offers task deletion");
+    assert!(html.contains("function pruneDone"), "dashboard offers bulk prune");
+    assert!(html.contains("/api/tasks/prune"), "prune endpoint wired");
+    assert!(html.contains("window.deleteTask"), "delete handler reaches inline onclick scope");
+    assert!(html.contains("window.pruneDone"), "prune handler reaches inline onclick scope");
     assert!(html.contains("function logLineHTML"), "log lines render level and clock");
     assert!(html.contains("log-warn"), "warn log level styling present");
     assert!(html.contains("log-err"), "error log level styling present");
