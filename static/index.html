@@ -1826,8 +1826,10 @@
   window.toStep3 = function(){ setDispatchStep(3); };
   window.openDetail = openDetail;
   // 内联 onclick 按全局作用域查找: 这些动作必须挂到 window
+  window.cancelTask = cancelTask;
   window.deleteTask = deleteTask;
   window.pruneDone = pruneDone;
+  window.goTo = goTo;
   window.toStep2 = function(){ setDispatchStep(2); };
   window.generateToken = generateToken;
   window.backStep1 = function(){ dispatchStep=1; renderDispatch(); };
