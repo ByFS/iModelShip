@@ -524,6 +524,40 @@ impl Sqlite {
         Ok(())
     }
 
+    /// Physically delete one task with its model and log rows. Returns
+    /// `false` when the task does not exist. One transaction: a partial
+    /// delete can never leave orphan model/log rows behind.
+    pub fn delete_task(&mut self, id: i64) -> rusqlite::Result<bool> {
+        let tx = self.conn.transaction()?;
+        let removed = tx.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+        if removed == 0 {
+            // Dropping the transaction rolls back nothing-changed
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM task_models WHERE task_id = ?1", [id])?;
+        tx.execute("DELETE FROM task_logs WHERE task_id = ?1", [id])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Physically delete every finished (`done`) task with its model and
+    /// log rows; returns how many tasks were removed. Children first,
+    /// scoped to exactly the rows about to disappear.
+    pub fn delete_done_tasks(&mut self) -> rusqlite::Result<usize> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM task_models WHERE task_id IN (SELECT id FROM tasks WHERE state = 'done')",
+            [],
+        )?;
+        tx.execute(
+            "DELETE FROM task_logs WHERE task_id IN (SELECT id FROM tasks WHERE state = 'done')",
+            [],
+        )?;
+        let deleted = tx.execute("DELETE FROM tasks WHERE state = 'done'", [])?;
+        tx.commit()?;
+        Ok(deleted)
+    }
+
     /// Record which phase a terminal Fail died in. Called by the report
     /// applier when a Fail report carries a phase; requeueing clears it
     /// implicitly (the next attempt writes its own verdict) and the
