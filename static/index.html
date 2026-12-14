@@ -346,6 +346,9 @@
   .tbl td.time{font-family:var(--mono);color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
   .tbl th.th-sort{cursor:pointer;user-select:none;}
   .tbl th.th-sort:hover{color:var(--accent);}
+  /* 状态格: dot 与徽章同一行, 窄列不拆行 (issue #48) */
+  .tbl .status-cell{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;vertical-align:middle;}
+  .tbl .status-cell .dot{margin-right:0;}
   .log-line{display:flex;gap:8px;white-space:pre-wrap;word-break:break-all;}
   .log-line .log-ts{color:var(--fg-muted);flex:none;font-variant-numeric:tabular-nums;}
   .log-line .log-lv{flex:none;font-weight:600;}
@@ -1382,7 +1385,7 @@
         + '<td class="model-cell">'+esc(label)+'</td>'
         + '<td class="time">'+esc(t.ip)+'</td>'
         + '<td class="time">'+size+'</td>'
-        + '<td><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</td>'
+        + '<td><span class="status-cell"><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</span></td>'
         + '<td class="time">'+taskDurText(t)+'</td>'
         + '<td class="time" title="'+esc(fmtClockFull(t.created_at))+'">'+fmtClock(t.created_at)+'</td></tr>';
     }).join('');
