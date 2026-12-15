@@ -38,10 +38,7 @@ fn clean_tokens(line: &str) -> Vec<String> {
         }
     }
 
-    cleaned
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
+    cleaned.split_whitespace().map(str::to_string).collect()
 }
 
 /// Parse rsync's human rate token (`512B/s`, `300.00kB/s`,

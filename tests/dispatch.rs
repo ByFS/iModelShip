@@ -20,7 +20,7 @@ fn test_model() -> TaskModel {
         files: 12,
         anchored: true,
         verify: true,
-            platform: String::new(),
+        platform: String::new(),
     }
 }
 
@@ -94,10 +94,7 @@ fn applies_report_once_for_retried_seq() {
     let mut rep = report(generation, 1);
     rep.logs = vec!["rsync Qwen/Qwen3-VL-2B-Instruct".to_string()];
 
-    assert_eq!(
-        apply_report(&db, &tx, id, rep.clone(), 60, 3),
-        Ack::Applied
-    );
+    assert_eq!(apply_report(&db, &tx, id, rep.clone(), 60, 3), Ack::Applied);
     assert_eq!(
         apply_report(&db, &tx, id, rep, 60, 3),
         Ack::Stale,
@@ -106,7 +103,10 @@ fn applies_report_once_for_retried_seq() {
 
     let g = db.lock().unwrap();
     let logs = g.task_logs(id);
-    let matching = logs.iter().filter(|l| l.line.contains("rsync Qwen")).count();
+    let matching = logs
+        .iter()
+        .filter(|l| l.line.contains("rsync Qwen"))
+        .count();
     assert_eq!(matching, 1, "retried report must not duplicate log lines");
     assert_eq!(g.get_task(id).unwrap().report_seq, 1);
 }
@@ -124,7 +124,11 @@ fn rejects_stale_generation_report() {
     }
 
     let ack = apply_report(&db, &tx, id, report(generation, 9), 60, 3);
-    assert_eq!(ack, Ack::Stale, "old attempt's late report must be rejected");
+    assert_eq!(
+        ack,
+        Ack::Stale,
+        "old attempt's late report must be rejected"
+    );
 
     let t = db.lock().unwrap().get_task(id).unwrap();
     assert_ne!(t.report_seq, 9, "stale report must not advance the cursor");
@@ -136,11 +140,16 @@ fn conflicts_when_task_done() {
 
     {
         let mut g = db.lock().unwrap();
-        g.set_state(id, State::Done, Some(Outcome::Success), 1.0, 0, 0).unwrap();
+        g.set_state(id, State::Done, Some(Outcome::Success), 1.0, 0, 0)
+            .unwrap();
     }
 
     let ack = apply_report(&db, &tx, id, report(generation, 2), 60, 3);
-    assert_eq!(ack, Ack::Conflict, "reports against a done task are conflicts");
+    assert_eq!(
+        ack,
+        Ack::Conflict,
+        "reports against a done task are conflicts"
+    );
 }
 
 #[test]
@@ -230,10 +239,21 @@ fn orphan_task_without_creds_is_not_claimed() {
 
     // Submit with no password and no keyless flag, then lose the registry
     // entry (simulates a dispatcher restart)
-    let id = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: None, keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
+    let id = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "10.0.0.5",
+        user: "root",
+        pass: None,
+        keyless: false,
+        models: vec![test_model()],
+        requested_agent: None,
+        target_root: None,
+    });
     runner.drop_creds(id);
 
-    assert!(runner.claim("agent-a").is_none(), "orphan task must not be handed out");
+    assert!(
+        runner.claim("agent-a").is_none(),
+        "orphan task must not be handed out"
+    );
 
     let mut g = db.lock().unwrap();
     assert!(
@@ -251,9 +271,33 @@ fn sweep_requeues_expired_lease_and_respects_retry_limit() {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     let runner = Runner::new(db.clone(), ims::config::Config::default());
 
-    let id1 = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: None, keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
-    let id2 = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.6", user: "root", pass: None, keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
-    let id3 = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.7", user: "root", pass: None, keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
+    let id1 = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "10.0.0.5",
+        user: "root",
+        pass: None,
+        keyless: false,
+        models: vec![test_model()],
+        requested_agent: None,
+        target_root: None,
+    });
+    let id2 = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "10.0.0.6",
+        user: "root",
+        pass: None,
+        keyless: false,
+        models: vec![test_model()],
+        requested_agent: None,
+        target_root: None,
+    });
+    let id3 = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "10.0.0.7",
+        user: "root",
+        pass: None,
+        keyless: false,
+        models: vec![test_model()],
+        requested_agent: None,
+        target_root: None,
+    });
 
     // Claim each task, then report it into Connect: claim_task only arms
     // the lease, the first report moves the state out of Queued
@@ -298,16 +342,29 @@ fn sweep_requeues_expired_lease_and_respects_retry_limit() {
 
     let g = db.lock().unwrap();
     let t1 = g.get_task(id1).unwrap();
-    assert_eq!(t1.state, State::Queued, "expired lease requeues below the limit");
-    assert!(t1.lease_expires_at.is_none(), "requeued task holds no lease");
+    assert_eq!(
+        t1.state,
+        State::Queued,
+        "expired lease requeues below the limit"
+    );
+    assert!(
+        t1.lease_expires_at.is_none(),
+        "requeued task holds no lease"
+    );
     assert_eq!(t1.attempts, 1, "requeue counts the failed attempt");
     assert!(
-        g.task_logs(id1).iter().any(|l| l.line.contains("lease expired")),
+        g.task_logs(id1)
+            .iter()
+            .any(|l| l.line.contains("lease expired")),
         "the requeue is explained in the task log"
     );
 
     let t2 = g.get_task(id2).unwrap();
-    assert_eq!(t2.state, State::Done, "expired lease at the retry limit fails");
+    assert_eq!(
+        t2.state,
+        State::Done,
+        "expired lease at the retry limit fails"
+    );
     assert_eq!(t2.result, Some(Outcome::Failed));
     assert!(t2.lease_expires_at.is_none(), "failed task holds no lease");
 
@@ -331,18 +388,41 @@ fn runner_submit_routes_task_to_requested_agent() {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
     let runner = Runner::new(db.clone(), ims::config::Config::default());
 
-    let id = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.5", user: "root", pass: Some("pw".into()), keyless: false, models: vec![test_model()], requested_agent: Some("net-a"), target_root: None });
+    let id = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "10.0.0.5",
+        user: "root",
+        pass: Some("pw".into()),
+        keyless: false,
+        models: vec![test_model()],
+        requested_agent: Some("net-a"),
+        target_root: None,
+    });
 
     // A different agent cannot see the routed task
-    assert!(runner.claim("net-b").is_none(), "routed task invisible to other agents");
+    assert!(
+        runner.claim("net-b").is_none(),
+        "routed task invisible to other agents"
+    );
 
     // The requested agent claims it
-    let (task, _) = runner.claim("net-a").expect("routed task claimable by its agent");
+    let (task, _) = runner
+        .claim("net-a")
+        .expect("routed task claimable by its agent");
     assert_eq!(task.id, id);
 
     // Open tasks (no routing) remain claimable by anyone
-    let open = runner.submit(ims::queue::runner::TaskSpec { ip: "10.0.0.6", user: "root", pass: Some("pw".into()), keyless: false, models: vec![test_model()], requested_agent: None, target_root: None });
-    let (task, _) = runner.claim("net-b").expect("open task claimable by any agent");
+    let open = runner.submit(ims::queue::runner::TaskSpec {
+        ip: "10.0.0.6",
+        user: "root",
+        pass: Some("pw".into()),
+        keyless: false,
+        models: vec![test_model()],
+        requested_agent: None,
+        target_root: None,
+    });
+    let (task, _) = runner
+        .claim("net-b")
+        .expect("open task claimable by any agent");
     assert_eq!(task.id, open);
 }
 
@@ -417,7 +497,11 @@ fn fail_phase_persists_on_terminal_fail_and_clears_on_requeue() {
     {
         let g = db.lock().unwrap();
         let task = g.get_task(id).unwrap();
-        assert_eq!(task.state, State::Done, "attempt limit 1 -> terminal on first fail");
+        assert_eq!(
+            task.state,
+            State::Done,
+            "attempt limit 1 -> terminal on first fail"
+        );
         assert_eq!(
             task.fail_phase.as_deref(),
             Some("transfer"),

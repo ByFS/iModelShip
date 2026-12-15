@@ -136,9 +136,7 @@ impl Arch {
     }
 
     /// Detect the target's architecture by running `uname -m` over SSH.
-    pub async fn detect(
-        ssh: &crate::exec::ssh::Ssh,
-    ) -> Result<Arch, crate::exec::ssh::SshError> {
+    pub async fn detect(ssh: &crate::exec::ssh::Ssh) -> Result<Arch, crate::exec::ssh::SshError> {
         let (code, stdout, stderr) = ssh.exec("uname -m").await?;
         if code != 0 {
             return Err(crate::exec::ssh::SshError::Channel(stderr));

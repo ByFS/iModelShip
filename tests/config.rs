@@ -38,7 +38,10 @@ fn agent_settings_env_are_read() {
     std::env::remove_var("IMS_LEASE_SECS");
     std::env::remove_var("IMS_RETRY_LIMIT");
     let cfg = Config::from_env_or_args(8080);
-    assert_eq!(cfg.agent_token, None, "no IMS_AGENT_TOKEN -> None (agents get 401)");
+    assert_eq!(
+        cfg.agent_token, None,
+        "no IMS_AGENT_TOKEN -> None (agents get 401)"
+    );
     assert_eq!(cfg.lease_secs, 60, "lease default 60s");
     assert_eq!(cfg.retry_limit, 3, "retry default 3");
 }
@@ -91,7 +94,6 @@ fn agent_config_requires_model_root() {
     );
 }
 
-
 #[test]
 fn agent_config_defaults_and_overrides() {
     let _guard = ENV_LOCK.lock().unwrap();
@@ -116,14 +118,25 @@ fn agent_config_defaults_and_overrides() {
     std::env::set_var("IMS_MODEL_ROOT", "/data/models-1");
     let cfg = AgentConfig::from_env().unwrap();
     assert_eq!(cfg.token, "tok-1");
-    assert_eq!(cfg.dispatcher_url, "http://10.0.0.5:8080", "trailing slash trimmed");
+    assert_eq!(
+        cfg.dispatcher_url, "http://10.0.0.5:8080",
+        "trailing slash trimmed"
+    );
     assert_eq!(cfg.poll_interval, std::time::Duration::from_secs(2));
     assert_eq!(cfg.heartbeat_secs, std::time::Duration::from_secs(20));
-    assert!(cfg.heartbeat_secs < std::time::Duration::from_secs(cfg.lease_secs), "heartbeat must fit in the lease");
+    assert!(
+        cfg.heartbeat_secs < std::time::Duration::from_secs(cfg.lease_secs),
+        "heartbeat must fit in the lease"
+    );
     assert_eq!(cfg.retry_limit, 3);
-    assert_eq!(cfg.source_host, None, "no IMS_SOURCE_HOST = local scan, no SSH");
-    assert_eq!(cfg.model_root, "/data/models-1", "model root comes from env, no default");
-
+    assert_eq!(
+        cfg.source_host, None,
+        "no IMS_SOURCE_HOST = local scan, no SSH"
+    );
+    assert_eq!(
+        cfg.model_root, "/data/models-1",
+        "model root comes from env, no default"
+    );
 
     // Overrides
     std::env::set_var("IMS_DISPATCHER_URL", "http://10.1.0.9:9090/");
@@ -151,7 +164,10 @@ fn agent_config_defaults_and_overrides() {
     std::env::set_var("IMS_HEARTBEAT_SECS", "120");
     std::env::set_var("IMS_LEASE_SECS", "60");
     let err = AgentConfig::from_env().expect_err("heartbeat >= lease must fail");
-    assert!(err.contains("HEARTBEAT"), "error explains the heartbeat/lease rule: {err}");
+    assert!(
+        err.contains("HEARTBEAT"),
+        "error explains the heartbeat/lease rule: {err}"
+    );
 
     std::env::remove_var("IMS_AGENT_TOKEN");
     std::env::remove_var("IMS_LEASE_SECS");

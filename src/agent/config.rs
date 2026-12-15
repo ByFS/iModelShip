@@ -66,8 +66,9 @@ impl AgentConfig {
     /// human-readable message naming the offending variable (used verbatim
     /// by the agent's startup log).
     pub fn from_env() -> Result<AgentConfig, String> {
-        let token = env_nonempty("IMS_AGENT_TOKEN")
-            .ok_or_else(|| "IMS_AGENT_TOKEN is required (the dispatcher rejects agents without it)".to_string())?;
+        let token = env_nonempty("IMS_AGENT_TOKEN").ok_or_else(|| {
+            "IMS_AGENT_TOKEN is required (the dispatcher rejects agents without it)".to_string()
+        })?;
 
         // The dispatcher address is required: a wrong default would
         // silently point the agent at another HTTP server on its own
@@ -94,9 +95,11 @@ impl AgentConfig {
             .trim_end_matches('/')
             .to_string();
 
-        let poll_interval = Duration::from_secs(env_secs("IMS_POLL_INTERVAL", defaults::POLL_INTERVAL_SECS)?);
+        let poll_interval =
+            Duration::from_secs(env_secs("IMS_POLL_INTERVAL", defaults::POLL_INTERVAL_SECS)?);
         let lease_secs = env_secs("IMS_LEASE_SECS", defaults::LEASE_SECS)?;
-        let heartbeat_secs = Duration::from_secs(env_secs("IMS_HEARTBEAT_SECS", defaults::HEARTBEAT_SECS)?);
+        let heartbeat_secs =
+            Duration::from_secs(env_secs("IMS_HEARTBEAT_SECS", defaults::HEARTBEAT_SECS)?);
         if heartbeat_secs >= Duration::from_secs(lease_secs) {
             return Err(format!(
                 "IMS_HEARTBEAT_SECS ({}) must be below IMS_LEASE_SECS ({}) so reports renew the lease before it expires",

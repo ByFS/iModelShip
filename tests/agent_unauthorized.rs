@@ -28,8 +28,15 @@ fn transport_error_keeps_the_count() {
     d.record(Some(&ClientError::Unauthorized));
     let blip = ClientError::Transport("dispatcher unreachable: conn refused".into());
     assert!(!d.record(Some(&blip)));
-    assert_eq!(d.consecutive(), 2, "a transport error neither counts nor clears");
-    assert!(d.record(Some(&ClientError::Unauthorized)), "third 401 still exits");
+    assert_eq!(
+        d.consecutive(),
+        2,
+        "a transport error neither counts nor clears"
+    );
+    assert!(
+        d.record(Some(&ClientError::Unauthorized)),
+        "third 401 still exits"
+    );
 }
 
 /// A conflict on the claim path (impossible today, defensive shape) is
@@ -61,5 +68,8 @@ fn successful_claim_clears_the_count() {
 fn exit_message_names_the_fix() {
     let msg = ims::agent::worker::UNAUTHORIZED_EXIT_MSG;
     assert!(msg.contains("节点管理"), "points at the UI page: {msg}");
-    assert!(msg.contains("ims-agent.env"), "points at the env file: {msg}");
+    assert!(
+        msg.contains("ims-agent.env"),
+        "points at the env file: {msg}"
+    );
 }

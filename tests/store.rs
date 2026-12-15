@@ -4,7 +4,9 @@ use ims::store::db::{Outcome, Sqlite, State, TaskModel};
 fn store_roundtrip_task_models_logs() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    let id = db.insert_task("10.0.0.5", "root", None, None).expect("insert task");
+    let id = db
+        .insert_task("10.0.0.5", "root", None, None)
+        .expect("insert task");
 
     let models = vec![
         TaskModel {
@@ -31,8 +33,15 @@ fn store_roundtrip_task_models_logs() {
     db.append_log(id, "connect ok").expect("append log");
     db.append_log(id, "rsync start").expect("append log");
 
-    db.set_state(id, State::Done, Some(Outcome::Verified), 1.0, 88_000_000, 4_000_000_000)
-        .expect("set state");
+    db.set_state(
+        id,
+        State::Done,
+        Some(Outcome::Verified),
+        1.0,
+        88_000_000,
+        4_000_000_000,
+    )
+    .expect("set state");
 
     let tasks = db.list_tasks();
     assert_eq!(tasks.len(), 1);
@@ -58,8 +67,12 @@ fn store_roundtrip_task_models_logs() {
 fn claim_task_claims_oldest_and_stamps_lease() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    let first = db.insert_task("10.0.0.5", "root", None, None).expect("insert task");
-    let second = db.insert_task("10.0.0.6", "root", None, None).expect("insert task");
+    let first = db
+        .insert_task("10.0.0.5", "root", None, None)
+        .expect("insert task");
+    let second = db
+        .insert_task("10.0.0.6", "root", None, None)
+        .expect("insert task");
 
     let (got1, gen1) = db
         .claim_task("agent-a", 60, 3)
@@ -91,7 +104,9 @@ fn claim_task_claims_oldest_and_stamps_lease() {
 fn claim_task_skips_expired_lease_tasks_after_requeue() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    let id = db.insert_task("10.0.0.5", "root", None, None).expect("insert task");
+    let id = db
+        .insert_task("10.0.0.5", "root", None, None)
+        .expect("insert task");
     let (claimed, _) = db.claim_task("agent-a", 60, 3).expect("first claim");
     assert_eq!(claimed, id);
 
@@ -117,7 +132,9 @@ fn claim_task_skips_expired_lease_tasks_after_requeue() {
     assert_eq!(t.agent_id, None);
     assert_eq!(t.attempts, 1);
 
-    let (claimed2, gen2) = db.claim_task("agent-b", 60, 3).expect("claim after requeue");
+    let (claimed2, gen2) = db
+        .claim_task("agent-b", 60, 3)
+        .expect("claim after requeue");
     assert_eq!(claimed2, id);
     assert_eq!(gen2, 2, "generation increments per new attempt");
 
@@ -136,10 +153,7 @@ fn claim_task_skips_expired_lease_tasks_after_requeue() {
 #[test]
 fn migrate_preserves_existing_rows() {
     // A real on-disk legacy file keeps its rows readable after migration
-    let path = std::env::temp_dir().join(format!(
-        "ims-migrate-test-{}.db",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("ims-migrate-test-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     {
         let conn = rusqlite::Connection::open(&path).expect("open legacy file");
@@ -179,20 +193,29 @@ fn migrate_preserves_existing_rows() {
 fn agent_registration_upserts_last_seen() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    db.touch_agent("net-a", 1700000000, Some("10.0.0.1")).expect("first touch");
+    db.touch_agent("net-a", 1700000000, Some("10.0.0.1"))
+        .expect("first touch");
     let agents = db.list_agents();
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0].agent_id, "net-a");
     assert_eq!(agents[0].registered_at, 1700000000);
     assert_eq!(agents[0].last_seen, 1700000000);
 
-    db.touch_agent("net-a", 1700000042, None).expect("second touch");
-    db.touch_agent("net-b", 1700000042, None).expect("other agent");
+    db.touch_agent("net-a", 1700000042, None)
+        .expect("second touch");
+    db.touch_agent("net-b", 1700000042, None)
+        .expect("other agent");
     let agents = db.list_agents();
     assert_eq!(agents.len(), 2, "second agent registers separately");
-    let a = agents.iter().find(|r| r.agent_id == "net-a").expect("net-a row");
+    let a = agents
+        .iter()
+        .find(|r| r.agent_id == "net-a")
+        .expect("net-a row");
     assert_eq!(a.last_seen, 1700000042, "last_seen refreshes");
-    assert_eq!(a.registered_at, 1700000000, "registration time is immutable");
+    assert_eq!(
+        a.registered_at, 1700000000,
+        "registration time is immutable"
+    );
 }
 
 /// A task with a requested_agent is only claimable by that agent; a NULL
@@ -210,11 +233,15 @@ fn claim_routes_task_to_requested_agent() {
 
     // net-b skips the routed task and picks the open one (older id first
     // would be t1, routing makes it invisible to net-b)
-    let (got, _) = db.claim_task("net-b", 60, 3).expect("net-b claims open task");
+    let (got, _) = db
+        .claim_task("net-b", 60, 3)
+        .expect("net-b claims open task");
     assert_eq!(got, t2, "routed task must be invisible to other agents");
 
     // net-a claims its routed task
-    let (got, _) = db.claim_task("net-a", 60, 3).expect("net-a claims routed task");
+    let (got, _) = db
+        .claim_task("net-a", 60, 3)
+        .expect("net-a claims routed task");
     assert_eq!(got, t1);
 
     // Queue is now exhausted for everyone
@@ -236,7 +263,9 @@ fn agent_token_lifecycle() {
         .expect("insert token 2");
 
     // Active lookup hits and carries the bound agent id
-    let found = db.find_active_token("hash-aaa").expect("active token found");
+    let found = db
+        .find_active_token("hash-aaa")
+        .expect("active token found");
     assert_eq!(found.row_id, row1);
     assert_eq!(found.agent_id, "net-a");
     assert_eq!(found.revoked_at, None);
@@ -256,13 +285,18 @@ fn agent_token_lifecycle() {
     assert_eq!(all.len(), 2);
     assert_eq!(all[0].row_id, row2, "newest first");
     assert_eq!(all[0].revoked_at, None);
-    assert!(all[1].revoked_at.is_some(), "revoked row carries its timestamp");
+    assert!(
+        all[1].revoked_at.is_some(),
+        "revoked row carries its timestamp"
+    );
 
     // Revoking an unknown id reports no-op instead of an error
     assert!(!db.revoke_agent_token(9999).expect("revoke unknown"));
 
     // A duplicate hash is rejected by the unique constraint
-    assert!(db.insert_agent_token("net-c", "hash-bbb", 1700000050).is_err());
+    assert!(db
+        .insert_agent_token("net-c", "hash-bbb", 1700000050)
+        .is_err());
 }
 
 /// The no-trace startup purge: revoked credential rows and orphan agent
@@ -273,7 +307,9 @@ fn purge_traces_keeps_credentialed_agents_and_business_data() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
     // Business data that must survive the purge
-    let task = db.insert_task("10.0.0.5", "root", None, None).expect("insert task");
+    let task = db
+        .insert_task("10.0.0.5", "root", None, None)
+        .expect("insert task");
     db.insert_models(
         task,
         &[TaskModel {
@@ -287,14 +323,19 @@ fn purge_traces_keeps_credentialed_agents_and_business_data() {
         }],
     )
     .expect("insert models");
-    db.append_log(task, "business log line").expect("append log");
+    db.append_log(task, "business log line")
+        .expect("append log");
 
     // net-a: one active credential — its registry row must survive
-    db.insert_agent_token("net-a", "hash-aaa", 1700000000).expect("insert");
-    db.touch_agent("net-a", 1700000000, Some("10.0.0.1")).expect("touch");
+    db.insert_agent_token("net-a", "hash-aaa", 1700000000)
+        .expect("insert");
+    db.touch_agent("net-a", 1700000000, Some("10.0.0.1"))
+        .expect("touch");
 
     // net-b: only a REVOKED credential — its registry row is a trace
-    let revoked_row = db.insert_agent_token("net-b", "hash-bbb", 1700000042).expect("insert");
+    let revoked_row = db
+        .insert_agent_token("net-b", "hash-bbb", 1700000042)
+        .expect("insert");
     db.touch_agent("net-b", 1700000042, None).expect("touch");
     assert!(db.revoke_agent_token(revoked_row).expect("revoke"));
 
@@ -336,7 +377,10 @@ fn purge_traces_legacy_mode_wipes_all_agents() {
     db.touch_agent("net-a", 1700000100, None).expect("re-touch");
     let agents = db.list_agents();
     assert_eq!(agents.len(), 1);
-    assert_eq!(agents[0].registered_at, 1700000100, "fresh registration after wipe");
+    assert_eq!(
+        agents[0].registered_at, 1700000100,
+        "fresh registration after wipe"
+    );
 }
 
 /// The order inside purge matters: revoked rows are deleted BEFORE the
@@ -347,7 +391,9 @@ fn purge_traces_legacy_mode_wipes_all_agents() {
 fn purge_traces_after_revoking_last_credential_is_total() {
     let mut db = Sqlite::open(":memory:").expect("open in-memory db");
 
-    let row = db.insert_agent_token("net-a", "hash-aaa", 1700000000).expect("insert");
+    let row = db
+        .insert_agent_token("net-a", "hash-aaa", 1700000000)
+        .expect("insert");
     db.touch_agent("net-a", 1700000000, None).expect("touch");
     // Revoke the only credential; the registry row is now orphaned
     assert!(db.revoke_agent_token(row).expect("revoke"));
@@ -389,27 +435,26 @@ fn dispatch_stats_identity_and_attempt_semantics() {
     // Task 1 (older): two models; Task 2 (newer): one overlapping model;
     // Task 3: cancelled but still counts (attempt semantics)
     let t1 = db.insert_task("10.0.0.1", "root", None, None).unwrap();
-    db.insert_models(
-        t1,
-        &[
-            model("Qwen", "A"),
-            model("Qwen", "B"),
-        ],
-    )
-    .unwrap();
-    db.set_state(t1, State::Done, Some(Outcome::Verified), 1.0, 1, 1).unwrap();
+    db.insert_models(t1, &[model("Qwen", "A"), model("Qwen", "B")])
+        .unwrap();
+    db.set_state(t1, State::Done, Some(Outcome::Verified), 1.0, 1, 1)
+        .unwrap();
     let t2 = db.insert_task("10.0.0.2", "root", None, None).unwrap();
     db.insert_models(t2, &[model("Qwen", "A")]).unwrap();
-    db.set_state(t2, State::Done, Some(Outcome::Failed), 1.0, 1, 1).unwrap();
+    db.set_state(t2, State::Done, Some(Outcome::Failed), 1.0, 1, 1)
+        .unwrap();
     let t3 = db.insert_task("10.0.0.3", "root", None, None).unwrap();
     db.insert_models(t3, &[model("OpenBMB", "C")]).unwrap();
-    db.set_state(t3, State::Done, Some(Outcome::Success), 1.0, 1, 1).unwrap(); // cancelled-style terminal
+    db.set_state(t3, State::Done, Some(Outcome::Success), 1.0, 1, 1)
+        .unwrap(); // cancelled-style terminal
 
     // Task 4: same author+name from a different platform is a distinct
     // model row - the stats key must include the platform.
     let t4 = db.insert_task("10.0.0.4", "root", None, None).unwrap();
-    db.insert_models(t4, &[model_p("HuggingFace", "Qwen", "A")]).unwrap();
-    db.set_state(t4, State::Done, Some(Outcome::Verified), 1.0, 1, 1).unwrap();
+    db.insert_models(t4, &[model_p("HuggingFace", "Qwen", "A")])
+        .unwrap();
+    db.set_state(t4, State::Done, Some(Outcome::Verified), 1.0, 1, 1)
+        .unwrap();
 
     let stats = db.dispatch_stats();
     // Σ dispatch_count == total task_models rows
@@ -425,17 +470,26 @@ fn dispatch_stats_identity_and_attempt_semantics() {
         .get(&(String::new(), "Qwen".into(), "A".into()))
         .expect("Qwen/A");
     assert_eq!(qa, 2, "Qwen/A dispatched twice");
-    let qb = stats.get(&(String::new(), "Qwen".into(), "B".into())).unwrap().0;
+    let qb = stats
+        .get(&(String::new(), "Qwen".into(), "B".into()))
+        .unwrap()
+        .0;
     assert_eq!(qb, 1);
     // Same author+name on another platform stays its own row
     let hf = stats
         .get(&("HuggingFace".into(), "Qwen".into(), "A".into()))
         .expect("HuggingFace/Qwen/A");
-    assert_eq!(hf.0, 1, "dual-source twin not merged into the two-level row");
+    assert_eq!(
+        hf.0, 1,
+        "dual-source twin not merged into the two-level row"
+    );
     let (oc, oc_last) = *stats
         .get(&(String::new(), "OpenBMB".into(), "C".into()))
         .expect("OpenBMB/C");
-    assert_eq!(oc, 1, "cancelled/terminal task still counts (attempt semantics)");
+    assert_eq!(
+        oc, 1,
+        "cancelled/terminal task still counts (attempt semantics)"
+    );
     // last_dispatch_at: the newest task that included the model
     let t1_created = db.get_task(t1).unwrap().created_at;
     let t2_created = db.get_task(t2).unwrap().created_at;

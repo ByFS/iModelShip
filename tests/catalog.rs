@@ -1,24 +1,23 @@
 //! Catalog cache keyed by agent: each agent's reported model list is
 //! stored separately and `/api/models` serves the merged view.
 
-use std::sync::{Arc, Mutex};
-use tower::ServiceExt;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use ims::config::Config;
+use ims::queue::runner::Runner;
 use ims::state::AppState;
 use ims::store::db::Sqlite;
-use ims::queue::runner::Runner;
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
 
 /// A signed admin session cookie for tests that are not about auth.
 fn session_cookie(st: &AppState) -> String {
     use axum::response::IntoResponse;
     use axum_extra::extract::cookie::{Cookie, PrivateCookieJar};
     let payload = serde_json::json!({"id": 1, "name": "test-admin", "role": "admin"}).to_string();
-    let jar = PrivateCookieJar::new(st.cookie_key.clone())
-        .add(Cookie::new("session", payload));
+    let jar = PrivateCookieJar::new(st.cookie_key.clone()).add(Cookie::new("session", payload));
     let resp = jar.into_response();
     resp.headers()
         .get("set-cookie")
@@ -36,19 +35,25 @@ fn app(st: AppState) -> axum::Router {
     let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
     let cookie = session_cookie(&st);
     ims::app::router(st)
-        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
-            req.extensions_mut()
-                .insert(axum::extract::ConnectInfo(addr));
-            next.run(req).await
-        }))
-        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
-            let cookie = cookie.clone();
-            async move {
-                req.headers_mut()
-                    .insert("cookie", axum::http::HeaderValue::from_str(&cookie).unwrap());
+        .layer(axum::middleware::from_fn(
+            move |mut req: Request, next: Next| async move {
+                req.extensions_mut()
+                    .insert(axum::extract::ConnectInfo(addr));
                 next.run(req).await
-            }
-        }))
+            },
+        ))
+        .layer(axum::middleware::from_fn(
+            move |mut req: Request, next: Next| {
+                let cookie = cookie.clone();
+                async move {
+                    req.headers_mut().insert(
+                        "cookie",
+                        axum::http::HeaderValue::from_str(&cookie).unwrap(),
+                    );
+                    next.run(req).await
+                }
+            },
+        ))
 }
 
 fn state() -> AppState {
@@ -133,17 +138,30 @@ async fn two_agents_catalogs_merge_in_models_view() {
 
     let list = list_models(&app).await;
     let arr = list.as_array().unwrap();
-    assert_eq!(arr.len(), 3, "shared model dedupes, unique models keep: {list}");
+    assert_eq!(
+        arr.len(),
+        3,
+        "shared model dedupes, unique models keep: {list}"
+    );
 
     let qwen: Vec<&serde_json::Value> = arr
         .iter()
         .filter(|m| m["name"] == "Qwen3-VL-2B-Instruct")
         .collect();
     assert_eq!(qwen.len(), 1, "same author/name appears once");
-    assert_eq!(qwen[0]["size_bytes"], 200, "conflict resolves to the newer report");
+    assert_eq!(
+        qwen[0]["size_bytes"], 200,
+        "conflict resolves to the newer report"
+    );
 
-    assert!(arr.iter().any(|m| m["name"] == "MiniCPM5-1B"), "net-a unique model present");
-    assert!(arr.iter().any(|m| m["name"] == "Llama-3-8B"), "net-b unique model present");
+    assert!(
+        arr.iter().any(|m| m["name"] == "MiniCPM5-1B"),
+        "net-a unique model present"
+    );
+    assert!(
+        arr.iter().any(|m| m["name"] == "Llama-3-8B"),
+        "net-b unique model present"
+    );
 }
 
 #[tokio::test]

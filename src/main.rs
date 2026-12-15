@@ -23,17 +23,15 @@ pub async fn run() -> anyhow::Result<()> {
     let cli::Command::Serve(serve) = args.command;
     let cfg = config::Config::from_env_or_args(serve.port);
 
-    let db = Arc::new(Mutex::new(
-        Sqlite::open(&cfg.db_path).map_err(|e| {
-            anyhow::anyhow!(
-                "无法打开数据库 {path}: {e}\n\
+    let db = Arc::new(Mutex::new(Sqlite::open(&cfg.db_path).map_err(|e| {
+        anyhow::anyhow!(
+            "无法打开数据库 {path}: {e}\n\
                  原因通常是父目录不存在或当前用户不可写 (默认路径 /var/lib/ims 需要 root)\n\
                  解决: 先建目录 (sudo mkdir -p /var/lib/ims) 后以服务运行, \
                  或用 IMS_DB_PATH 指向当前用户可写的路径, 如 IMS_DB_PATH=./ims.db",
-                path = cfg.db_path
-            )
-        })?,
-    ));
+            path = cfg.db_path
+        )
+    })?));
     {
         let mut db = db.lock().unwrap();
         // No-trace principle: registry rows of agents that can no longer
@@ -47,7 +45,9 @@ pub async fn run() -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("seed admin: {e}"))?
         {
             eprintln!("ims: generated initial admin password: {password}");
-            eprintln!("ims: this is shown only once; set IMS_ADMIN_PASSWORD or change it after login");
+            eprintln!(
+                "ims: this is shown only once; set IMS_ADMIN_PASSWORD or change it after login"
+            );
         }
     }
     let runner = Runner::new(db.clone(), cfg.clone());
@@ -84,7 +84,11 @@ pub async fn run() -> anyhow::Result<()> {
         cfg.db_path,
         cfg.lease_secs,
         cfg.retry_limit,
-        if cfg.agent_token.is_some() { "present" } else { "absent" }
+        if cfg.agent_token.is_some() {
+            "present"
+        } else {
+            "absent"
+        }
     );
     axum::serve(
         listener,

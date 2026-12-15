@@ -8,8 +8,8 @@ use std::pin::Pin;
 
 use crate::agent::client::Claimed;
 use crate::agent::config::AgentConfig;
-use crate::icheck::verify::VerifyReport;
 use crate::embedded::{ICHECK_AARCH64, ICHECK_X86_64};
+use crate::icheck::verify::VerifyReport;
 use crate::state::ModelInfo;
 use crate::transfer::progress::run_rsync;
 
@@ -65,8 +65,10 @@ impl ExecContext {
 /// boxed future so tests can substitute fakes.
 pub trait TaskExecutor: Send + Sync {
     /// Prove both SSH legs open (source for rsync, target for the key)
-    fn connect(&self, ctx: &ExecContext)
-        -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+    fn connect(
+        &self,
+        ctx: &ExecContext,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 
     /// Install the ephemeral key on the target and stage the private half
     /// on the source
@@ -125,8 +127,8 @@ impl TaskExecutor for RealExecutor {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> {
         let ctx = ctx.clone();
         Box::pin(async move {
-            let key = crate::exec::ssh::generate_ephemeral_key(ctx.task_id)
-                .map_err(|e| e.to_string())?;
+            let key =
+                crate::exec::ssh::generate_ephemeral_key(ctx.task_id).map_err(|e| e.to_string())?;
 
             // Inject the public key into the target's authorized_keys.
             let target = connect_target(&ctx).await?;
@@ -171,7 +173,10 @@ impl TaskExecutor for RealExecutor {
             // ".../M1" without the slash would land files in
             // ".../M1/M1/"). The destination is exactly where the model
             // lives on the target — same shape on both ends.
-            let src = format!("{}/", path_for_model(ctx.model_root.trim_end_matches('/'), &model)?);
+            let src = format!(
+                "{}/",
+                path_for_model(ctx.model_root.trim_end_matches('/'), &model)?
+            );
             let dst = path_for_model(ctx.target_root.trim_end_matches('/'), &model)?;
             let key_path = source_key_path(ctx.task_id);
 
@@ -188,7 +193,10 @@ impl TaskExecutor for RealExecutor {
             };
             let ssh = connect_target(&ctx).await?;
             let (code, _, stderr) = ssh
-                .exec(&format!("mkdir -p {}", crate::exec::ssh::shell_escape(parent)))
+                .exec(&format!(
+                    "mkdir -p {}",
+                    crate::exec::ssh::shell_escape(parent)
+                ))
                 .await
                 .map_err(|e| e.to_string())?;
             if code != 0 {
@@ -390,8 +398,17 @@ mod path_tests {
         assert!(validate_target_root("/data/models").is_ok());
         assert!(validate_target_root("/").is_ok());
         assert!(validate_target_root("/data/weights..v2").is_ok());
-        for bad in ["data/models", "../models", "/data/../etc", "/data/./x/..", "/a\0b"] {
-            assert!(validate_target_root(bad).is_err(), "{bad:?} must be rejected");
+        for bad in [
+            "data/models",
+            "../models",
+            "/data/../etc",
+            "/data/./x/..",
+            "/a\0b",
+        ] {
+            assert!(
+                validate_target_root(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
         }
     }
 

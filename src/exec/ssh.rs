@@ -513,7 +513,9 @@ mod channel_sink_tests {
     use russh::ChannelMsg;
 
     fn data(b: &[u8]) -> ChannelMsg {
-        ChannelMsg::Data { data: b.to_vec().into() }
+        ChannelMsg::Data {
+            data: b.to_vec().into(),
+        }
     }
 
     fn extended(b: &[u8]) -> ChannelMsg {
@@ -554,7 +556,10 @@ mod channel_sink_tests {
         let mut sink = ChannelSink::new();
         assert!(!sink.feed(data(b"hello")));
         assert!(!sink.feed(exit_status(0)));
-        assert!(!sink.feed(eof()), "Eof after ExitStatus still does not end it");
+        assert!(
+            !sink.feed(eof()),
+            "Eof after ExitStatus still does not end it"
+        );
         assert!(sink.feed(close()));
         assert_eq!(sink.stdout, b"hello".to_vec());
         assert_eq!(sink.exit, Some(0));
@@ -605,7 +610,11 @@ mod channel_sink_tests {
                 c.len()
             );
         }
-        assert_eq!(chunks.concat(), base64(&data), "chunks rejoin to the exact encoding");
+        assert_eq!(
+            chunks.concat(),
+            base64(&data),
+            "chunks rejoin to the exact encoding"
+        );
     }
 
     /// Empty payload: one empty chunk, so write_file still creates an
@@ -624,9 +633,16 @@ mod channel_sink_tests {
         let long = "x".repeat(500_000);
         let out = forensics_cmd(&long);
         assert!(out.starts_with(&"x".repeat(256)), "head survives");
-        assert!(out.contains("(total 500000 bytes)"), "total marker present: {out}");
+        assert!(
+            out.contains("(total 500000 bytes)"),
+            "total marker present: {out}"
+        );
         assert!(out.len() < 300, "head + marker only: {} bytes", out.len());
-        assert_eq!(forensics_cmd("short cmd"), "short cmd", "short commands pass through");
+        assert_eq!(
+            forensics_cmd("short cmd"),
+            "short cmd",
+            "short commands pass through"
+        );
     }
 
     /// `shell_escape` returns exactly one single-quoted token: hostile
@@ -647,7 +663,11 @@ mod channel_sink_tests {
         ] {
             let quoted = shell_escape(hostile);
             assert_eq!(
-                quoted.strip_prefix('\'').unwrap().strip_suffix('\'').unwrap(),
+                quoted
+                    .strip_prefix('\'')
+                    .unwrap()
+                    .strip_suffix('\'')
+                    .unwrap(),
                 hostile,
                 "no metacharacter escapes the quotes: {quoted}"
             );

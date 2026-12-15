@@ -12,7 +12,10 @@ use ims::store::db::Sqlite;
 
 fn test_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    db.lock().unwrap().seed_admin_with_password("admin").unwrap();
+    db.lock()
+        .unwrap()
+        .seed_admin_with_password("admin")
+        .unwrap();
     let runner = Runner::new(db.clone(), Config::default());
     AppState::new(db, runner, Config::default())
 }
@@ -38,7 +41,9 @@ async fn login_with_default_admin_succeeds() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["name"], "admin");
     assert_eq!(v["role"], "admin");
@@ -61,9 +66,18 @@ async fn login_cookie_is_httponly_and_samesite_lax() {
         .get("set-cookie")
         .and_then(|v| v.to_str().ok())
         .expect("session cookie");
-    assert!(cookie.contains("HttpOnly"), "session cookie must be HttpOnly: {cookie}");
-    assert!(cookie.contains("SameSite=Lax"), "session cookie must be SameSite=Lax: {cookie}");
-    assert!(cookie.contains("Path=/"), "session cookie scoped to the site: {cookie}");
+    assert!(
+        cookie.contains("HttpOnly"),
+        "session cookie must be HttpOnly: {cookie}"
+    );
+    assert!(
+        cookie.contains("SameSite=Lax"),
+        "session cookie must be SameSite=Lax: {cookie}"
+    );
+    assert!(
+        cookie.contains("Path=/"),
+        "session cookie scoped to the site: {cookie}"
+    );
 }
 
 #[tokio::test]

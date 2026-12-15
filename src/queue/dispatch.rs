@@ -97,7 +97,10 @@ pub fn apply_report(
                 let _ = db.set_fail_phase(id, phase);
             }
             drop(db);
-            let _ = tx.send(Event::Finished { id, result: Outcome::Failed });
+            let _ = tx.send(Event::Finished {
+                id,
+                result: Outcome::Failed,
+            });
             return Ack::Applied;
         }
         for line in &rep.logs {
@@ -107,7 +110,10 @@ pub fn apply_report(
         let _ = db.clear_fail_phase(id);
         drop(db);
         for line in &rep.logs {
-            let _ = tx.send(Event::Log { id, line: line.clone() });
+            let _ = tx.send(Event::Log {
+                id,
+                line: line.clone(),
+            });
         }
         let (running, pending) = db_arc_counts(&db_arc);
         let _ = tx.send(Event::Status { running, pending });
@@ -141,7 +147,10 @@ pub fn apply_report(
     drop(db);
 
     for line in &rep.logs {
-        let _ = tx.send(Event::Log { id, line: line.clone() });
+        let _ = tx.send(Event::Log {
+            id,
+            line: line.clone(),
+        });
     }
     if state == State::Done {
         let outcome = result.unwrap_or(Outcome::Failed);
@@ -152,7 +161,10 @@ pub fn apply_report(
             progress * 100.0,
             rep.phase.as_deref().unwrap_or("-")
         );
-        let _ = tx.send(Event::Finished { id, result: outcome });
+        let _ = tx.send(Event::Finished {
+            id,
+            result: outcome,
+        });
         // Terminal tasks release their credential from the runner registry;
         // the runner drops creds on Finished via its own sweep when claimed
     } else {
@@ -175,4 +187,3 @@ fn db_arc_counts(db: &Arc<Mutex<Sqlite>>) -> (usize, usize) {
         Err(_) => (0, 0),
     }
 }
-

@@ -47,14 +47,29 @@ pub fn router(state: AppState) -> Router {
         .route("/api/users/{id}", delete(auth::delete_user))
         .route("/api/users/{id}/role", post(auth::change_role))
         .route("/api/models", get(models::list_models))
-        .route("/api/models/{author}/{name}/history", get(models::model_history))
+        .route(
+            "/api/models/{author}/{name}/history",
+            get(models::model_history),
+        )
         .route("/api/agents", get(agents::list_agents))
-        .route("/api/agent-tokens", get(agents::list_agent_tokens).post(agents::create_agent_token))
-        .route("/api/agent-tokens/{id}/revoke", post(agents::revoke_agent_token))
+        .route(
+            "/api/agent-tokens",
+            get(agents::list_agent_tokens).post(agents::create_agent_token),
+        )
+        .route(
+            "/api/agent-tokens/{id}/revoke",
+            post(agents::revoke_agent_token),
+        )
         .route("/api/agent-tokens/{id}", delete(agents::delete_agent_token))
         .route("/api/status", get(status::status))
-        .route("/api/tasks", get(tasks::list_tasks).post(tasks::create_task))
-        .route("/api/tasks/{id}", get(tasks::get_task).delete(tasks::delete_task))
+        .route(
+            "/api/tasks",
+            get(tasks::list_tasks).post(tasks::create_task),
+        )
+        .route(
+            "/api/tasks/{id}",
+            get(tasks::get_task).delete(tasks::delete_task),
+        )
         .route("/api/tasks/{id}/cancel", post(tasks::cancel_task))
         .route("/api/tasks/prune", post(tasks::prune_tasks))
         .route("/api/events", get(events::events))

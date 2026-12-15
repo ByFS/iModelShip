@@ -123,7 +123,9 @@ async fn management_endpoints_work_after_login() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(
-        resp.headers().get("content-type").and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
         Some("text/event-stream"),
         "authenticated SSE stream"
     );
@@ -144,7 +146,9 @@ async fn list_tasks_empty_returns_200_and_empty_array() {
         .unwrap();
 
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     assert_eq!(&body[..], b"[]");
 }
 
@@ -173,7 +177,9 @@ async fn create_and_get_task_roundtrip() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["id"], 1);
 
@@ -189,7 +195,9 @@ async fn create_and_get_task_roundtrip() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let arr: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(arr.as_array().unwrap().len(), 1);
     assert_eq!(arr[0]["id"], 1);
@@ -208,7 +216,9 @@ async fn create_and_get_task_roundtrip() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let d: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(d["id"], 1);
     assert_eq!(d["models"].as_array().unwrap().len(), 1);
@@ -232,7 +242,12 @@ async fn task_detail_reports_total_bytes() {
     });
     let resp = app
         .clone()
-        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .oneshot(agent_req(
+            "POST",
+            "/api/agent/catalog",
+            Some("t0"),
+            Some(cat.to_string()),
+        ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -268,7 +283,9 @@ async fn task_detail_reports_total_bytes() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let d: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(d["total_bytes"], 3500, "sum of the task's model sizes: {d}");
 }
@@ -295,7 +312,9 @@ async fn create_probe_task(app: &axum::Router) -> i64 {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     v["id"].as_i64().unwrap()
 }
@@ -310,7 +329,8 @@ async fn delete_done_task_removes_children() {
     let id = create_probe_task(&app).await;
     {
         let mut db = st.db.lock().unwrap();
-        db.set_state(id, State::Done, Some(Outcome::Success), 1.0, 0, 0).unwrap();
+        db.set_state(id, State::Done, Some(Outcome::Success), 1.0, 0, 0)
+            .unwrap();
         db.append_log(id, "INFO test line").unwrap();
     }
 
@@ -342,7 +362,11 @@ async fn delete_done_task_removes_children() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND, "detail 404s after delete");
+    assert_eq!(
+        resp.status(),
+        StatusCode::NOT_FOUND,
+        "detail 404s after delete"
+    );
 }
 
 /// A non-terminal task is not deletable: cancel it first.
@@ -363,7 +387,10 @@ async fn delete_non_terminal_task_conflicts() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CONFLICT);
-    assert!(st.db.lock().unwrap().get_task(id).is_some(), "queued task survives");
+    assert!(
+        st.db.lock().unwrap().get_task(id).is_some(),
+        "queued task survives"
+    );
 }
 
 /// Unknown id: 404, and the message matches the read path.
@@ -395,8 +422,10 @@ async fn prune_removes_only_done_tasks() {
     let c = create_probe_task(&app).await;
     {
         let mut db = st.db.lock().unwrap();
-        db.set_state(a, State::Done, Some(Outcome::Success), 1.0, 0, 0).unwrap();
-        db.set_state(b, State::Done, Some(Outcome::Failed), 1.0, 0, 0).unwrap();
+        db.set_state(a, State::Done, Some(Outcome::Success), 1.0, 0, 0)
+            .unwrap();
+        db.set_state(b, State::Done, Some(Outcome::Failed), 1.0, 0, 0)
+            .unwrap();
         db.append_log(a, "INFO a").unwrap();
         db.append_log(b, "ERROR b").unwrap();
         // c stays queued
@@ -415,12 +444,17 @@ async fn prune_removes_only_done_tasks() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["deleted"], 2, "two done tasks removed: {v}");
 
     let db = st.db.lock().unwrap();
-    assert!(db.get_task(a).is_none() && db.get_task(b).is_none(), "done tasks gone");
+    assert!(
+        db.get_task(a).is_none() && db.get_task(b).is_none(),
+        "done tasks gone"
+    );
     assert!(db.get_task(c).is_some(), "queued task survives");
     assert!(db.task_logs(a).is_empty(), "pruned log rows gone");
     assert!(db.task_models(a).is_empty(), "pruned model rows gone");
@@ -443,7 +477,11 @@ async fn prune_rejects_unknown_scope() {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "body {body}");
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "body {body}"
+        );
     }
 }
 
@@ -506,14 +544,16 @@ async fn create_task_rejects_path_traversal() {
 /// Router with a mock ConnectInfo layer so handlers taking
 /// ConnectInfo<SocketAddr> work under oneshot (no real socket).
 fn base_app(st: AppState) -> axum::Router {
-    use axum::middleware::Next;
     use axum::extract::Request;
+    use axum::middleware::Next;
     let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
-    app::router(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
-        req.extensions_mut()
-            .insert(axum::extract::ConnectInfo(addr));
-        next.run(req).await
-    }))
+    app::router(st).layer(axum::middleware::from_fn(
+        move |mut req: Request, next: Next| async move {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(addr));
+            next.run(req).await
+        },
+    ))
 }
 
 /// A signed session cookie for `role`, built with the app's private key.
@@ -527,8 +567,7 @@ fn session_cookie(st: &AppState, role: &str) -> String {
         "role": role,
     })
     .to_string();
-    let jar = PrivateCookieJar::new(st.cookie_key.clone())
-        .add(Cookie::new("session", payload));
+    let jar = PrivateCookieJar::new(st.cookie_key.clone()).add(Cookie::new("session", payload));
     let resp = jar.into_response();
     resp.headers()
         .get("set-cookie")
@@ -541,17 +580,21 @@ fn session_cookie(st: &AppState, role: &str) -> String {
 /// Router that injects an admin session into every request, so tests
 /// about tasks/models/agents do not repeat the login dance.
 fn test_app(st: AppState) -> axum::Router {
-    use axum::middleware::Next;
     use axum::extract::Request;
+    use axum::middleware::Next;
     let cookie = session_cookie(&st, "admin");
-    base_app(st).layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
-        let cookie = cookie.clone();
-        async move {
-            req.headers_mut()
-                .insert("cookie", axum::http::HeaderValue::from_str(&cookie).unwrap());
-            next.run(req).await
-        }
-    }))
+    base_app(st).layer(axum::middleware::from_fn(
+        move |mut req: Request, next: Next| {
+            let cookie = cookie.clone();
+            async move {
+                req.headers_mut().insert(
+                    "cookie",
+                    axum::http::HeaderValue::from_str(&cookie).unwrap(),
+                );
+                next.run(req).await
+            }
+        },
+    ))
 }
 
 /// Router without the session injection: authentication/authorization
@@ -562,7 +605,10 @@ fn test_app_raw(st: AppState) -> axum::Router {
 
 fn agent_state() -> AppState {
     let db = Arc::new(Mutex::new(Sqlite::open(":memory:").unwrap()));
-    db.lock().unwrap().seed_admin_with_password("admin").expect("seed admin");
+    db.lock()
+        .unwrap()
+        .seed_admin_with_password("admin")
+        .expect("seed admin");
     let runner = Runner::new(db.clone(), Config::default());
     let cfg = Config {
         agent_token: Some("t0".into()),
@@ -579,7 +625,8 @@ fn agent_req(method: &str, uri: &str, token: Option<&str>, body: Option<String>)
     if body.is_some() {
         b = b.header("content-type", "application/json");
     }
-    b.body(body.map(Body::from).unwrap_or(Body::empty())).unwrap()
+    b.body(body.map(Body::from).unwrap_or(Body::empty()))
+        .unwrap()
 }
 
 #[tokio::test]
@@ -672,13 +719,18 @@ async fn claim_returns_payload_with_generation() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["id"], 1);
     assert_eq!(v["generation"], 1, "first claim hands out generation 1");
     assert_eq!(v["ip"], "192.0.2.161");
     assert_eq!(v["user"], "root");
-    assert_eq!(v["pass"], "secret", "target password travels in the claim payload");
+    assert_eq!(
+        v["pass"], "secret",
+        "target password travels in the claim payload"
+    );
     assert_eq!(v["keyless"], false);
     assert_eq!(v["models"].as_array().unwrap().len(), 1);
     assert_eq!(v["models"][0]["author"], "Qwen");
@@ -687,10 +739,19 @@ async fn claim_returns_payload_with_generation() {
     // model repo root and keyless identity are the agent's own
     // environment. target_root is the ONE task-level field the claim
     // may carry: null here because this submitter did not pin one.
-    for key in ["identity", "source_host", "source_user", "source_pass", "model_root"] {
+    for key in [
+        "identity",
+        "source_host",
+        "source_user",
+        "source_pass",
+        "model_root",
+    ] {
         assert!(v.get(key).is_none(), "claim must not carry {key}");
     }
-    assert!(v["target_root"].is_null(), "unpinned task -> null target_root");
+    assert!(
+        v["target_root"].is_null(),
+        "unpinned task -> null target_root"
+    );
 
     // Nothing left for a second agent
     let resp = app
@@ -700,7 +761,6 @@ async fn claim_returns_payload_with_generation() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 }
-
 
 #[tokio::test]
 async fn report_conflicts_after_cancel() {
@@ -734,7 +794,9 @@ async fn report_conflicts_after_cancel() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
     // Cancel it server-side (the user hits cancel in the UI)
@@ -747,14 +809,15 @@ async fn report_conflicts_after_cancel() {
         "state": "transfer",
         "progress": 0.5,
     });
-    let resp = app.oneshot(agent_req(
-        "POST",
-        &format!("/api/agent/tasks/{}/report", v["id"].as_i64().unwrap()),
-        Some("t0"),
-        Some(rep.to_string()),
-    ))
-    .await
-    .unwrap();
+    let resp = app
+        .oneshot(agent_req(
+            "POST",
+            &format!("/api/agent/tasks/{}/report", v["id"].as_i64().unwrap()),
+            Some("t0"),
+            Some(rep.to_string()),
+        ))
+        .await
+        .unwrap();
     assert_eq!(resp.status(), StatusCode::CONFLICT);
 }
 
@@ -775,7 +838,9 @@ async fn models_empty_before_agent_report() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     assert_eq!(&body[..], b"[]");
 
     // After a catalog report, the models appear — platform included,
@@ -788,12 +853,18 @@ async fn models_empty_before_agent_report() {
     });
     let resp = app
         .clone()
-        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .oneshot(agent_req(
+            "POST",
+            "/api/agent/catalog",
+            Some("t0"),
+            Some(cat.to_string()),
+        ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let resp = app.clone()
+    let resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/models")
@@ -803,12 +874,17 @@ async fn models_empty_before_agent_report() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v.as_array().unwrap().len(), 1);
     assert_eq!(v[0]["author"], "Qwen");
     assert_eq!(v[0]["anchored"], true);
-    assert_eq!(v[0]["platform"], "HuggingFace", "platform reaches /api/models verbatim");
+    assert_eq!(
+        v[0]["platform"], "HuggingFace",
+        "platform reaches /api/models verbatim"
+    );
 
     // A catalog WITHOUT the platform (older agent) still parses and
     // reports an empty platform — the field never breaks the payload
@@ -817,12 +893,19 @@ async fn models_empty_before_agent_report() {
                     "size_bytes": 2, "files": 1, "anchored": false}],
         "source_ok": true
     });
-    let resp = app.clone()
-        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+    let resp = app
+        .clone()
+        .oneshot(agent_req(
+            "POST",
+            "/api/agent/catalog",
+            Some("t0"),
+            Some(cat.to_string()),
+        ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let resp = app.clone()
+    let resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/models")
@@ -831,9 +914,14 @@ async fn models_empty_before_agent_report() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let legacy = v.as_array().unwrap().iter()
+    let legacy = v
+        .as_array()
+        .unwrap()
+        .iter()
         .find(|m| m["name"] == "MiniCPM5-1B")
         .expect("legacy-payload model listed");
     assert_eq!(legacy["platform"], "", "missing platform degrades to empty");
@@ -872,7 +960,9 @@ async fn stale_duplicate_report_is_200_not_cancel() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let id = v["id"].as_i64().unwrap();
 
@@ -946,7 +1036,9 @@ async fn task_rows_expose_routed_agent() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v[0]["agent"], "net-a", "routed task exposes its agent");
 }
@@ -1008,7 +1100,9 @@ async fn agents_endpoint_reports_registration_and_online() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let arr = v.as_array().expect("agents list");
     assert_eq!(arr.len(), 1);
@@ -1099,7 +1193,11 @@ async fn token_from_registry_authenticates_and_binds_identity() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::NO_CONTENT, "registry token authenticates");
+    assert_eq!(
+        resp.status(),
+        StatusCode::NO_CONTENT,
+        "registry token authenticates"
+    );
 
     // The agent registered under the TOKEN's identity, not a forged header:
     // the same Bearer now claims with x-ims-agent-id: net-b, the registered
@@ -1158,7 +1256,11 @@ async fn revoked_token_rejected_after_cache_hit() {
     }
     st.token_cache.lock().unwrap().remove(&hash);
     // The next request must be rejected even though it hit the cache before
-    assert_eq!(claim(&app).await, StatusCode::UNAUTHORIZED, "revocation is immediate");
+    assert_eq!(
+        claim(&app).await,
+        StatusCode::UNAUTHORIZED,
+        "revocation is immediate"
+    );
 }
 
 #[tokio::test]
@@ -1235,9 +1337,14 @@ async fn token_create_list_revoke_flow() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED, "create returns 201");
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let token = created["token"].as_str().expect("plaintext token in response").to_string();
+    let token = created["token"]
+        .as_str()
+        .expect("plaintext token in response")
+        .to_string();
     assert!(token.starts_with("ims_"), "token format: {token}");
     assert_eq!(created["agent_id"], "net-a");
     let row_id = created["row_id"].as_i64().expect("row id");
@@ -1270,7 +1377,9 @@ async fn token_create_list_revoke_flow() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let arr = list.as_array().expect("array");
     assert_eq!(arr.len(), 1);
@@ -1308,7 +1417,11 @@ async fn token_create_list_revoke_flow() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "revoked token rejected");
+    assert_eq!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "revoked token rejected"
+    );
 
     // Revoking again is 404 (already revoked -> no row updated)
     let resp = app
@@ -1355,8 +1468,10 @@ async fn revoked_credential_drops_agent_from_registry_and_catalog() {
     let hash = sha256_hex(token);
     let row_id = {
         let mut db = st.db.lock().unwrap();
-        db.insert_agent_token("net-a", &hash, 1700000000).expect("insert net-a");
-        db.insert_agent_token("net-b", &sha256_hex("ims_other"), 1700000000).expect("insert net-b");
+        db.insert_agent_token("net-a", &hash, 1700000000)
+            .expect("insert net-a");
+        db.insert_agent_token("net-b", &sha256_hex("ims_other"), 1700000000)
+            .expect("insert net-b");
         // net-a's row id: first insert before net-b's; recover by hash lookup
         let row = db.find_active_token(&hash).expect("row for net-a");
         row.row_id
@@ -1398,7 +1513,10 @@ async fn revoked_credential_drops_agent_from_registry_and_catalog() {
 
     // Sanity: registry lists net-a before the revoke
     let v = agents_json(&st).await;
-    assert!(v.iter().any(|a| a["agent"] == "net-a"), "listed before revoke");
+    assert!(
+        v.iter().any(|a| a["agent"] == "net-a"),
+        "listed before revoke"
+    );
 
     // Revoke via the admin endpoint (also evicts the auth cache entry)
     let resp = app
@@ -1420,12 +1538,11 @@ async fn revoked_credential_drops_agent_from_registry_and_catalog() {
     // re-minting the same agent_id starts from a clean registration
     {
         let db = st.db.lock().unwrap();
-        let rows: Vec<String> = db
-            .list_agents()
-            .into_iter()
-            .map(|a| a.agent_id)
-            .collect();
-        assert!(!rows.iter().any(|a| a == "net-a"), "row deleted, not filtered: {rows:?}");
+        let rows: Vec<String> = db.list_agents().into_iter().map(|a| a.agent_id).collect();
+        assert!(
+            !rows.iter().any(|a| a == "net-a"),
+            "row deleted, not filtered: {rows:?}"
+        );
         assert_eq!(
             db.count_agent_rows(),
             0,
@@ -1449,10 +1566,16 @@ async fn revoked_credential_drops_agent_from_registry_and_catalog() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let models: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(
-        models.as_array().unwrap().iter().all(|m| m["name"] != "ZombieModel"),
+        models
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["name"] != "ZombieModel"),
         "revoked agent's catalog must leave /api/models: {models}"
     );
 }
@@ -1500,7 +1623,9 @@ async fn agents_json(st: &AppState) -> Vec<serde_json::Value> {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     serde_json::from_slice(&body).unwrap()
 }
 
@@ -1546,7 +1671,9 @@ async fn token_delete_only_after_revoke() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let row_id = created["row_id"].as_i64().unwrap();
     let token = created["token"].as_str().unwrap().to_string();
@@ -1564,7 +1691,11 @@ async fn token_delete_only_after_revoke() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::CONFLICT, "live credential must be revoked first");
+    assert_eq!(
+        resp.status(),
+        StatusCode::CONFLICT,
+        "live credential must be revoked first"
+    );
 
     // Revoke, then DELETE succeeds and the row leaves the list
     let resp = app
@@ -1606,9 +1737,15 @@ async fn token_delete_only_after_revoke() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert!(list.as_array().unwrap().iter().all(|r| r["row_id"].as_i64() != Some(row_id)));
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["row_id"].as_i64() != Some(row_id)));
     let resp = app
         .clone()
         .oneshot(
@@ -1661,7 +1798,9 @@ async fn token_list_rows_carry_last_ip() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let token = created["token"].as_str().unwrap().to_string();
 
@@ -1689,7 +1828,9 @@ async fn token_list_rows_carry_last_ip() {
         )
         .await
         .unwrap();
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let row = list
         .as_array()
@@ -1698,7 +1839,10 @@ async fn token_list_rows_carry_last_ip() {
         .find(|r| r["agent_id"] == "net-a")
         .expect("net-a credential row");
     // The mock ConnectInfo layer stamps 127.0.0.1
-    assert_eq!(row["last_ip"], "127.0.0.1", "token row carries the agent's source IP");
+    assert_eq!(
+        row["last_ip"], "127.0.0.1",
+        "token row carries the agent's source IP"
+    );
     // No secret ever rides along
     assert!(row.get("token").is_none() && row.get("token_hash").is_none());
 }
@@ -1731,14 +1875,24 @@ async fn model_history_lists_matching_tasks_newest_first() {
     let (t1, t2, t3) = {
         let mut db = st.db.lock().unwrap();
         let t1 = db.insert_task("10.0.0.1", "root", None, None).expect("t1");
-        db.insert_models(t1, &[model("Qwen", "Qwen3-VL-2B-Instruct"), model("OpenBMB", "MiniCPM5-1B")])
-            .expect("models t1");
-        db.set_state(t1, State::Done, Some(Outcome::Verified), 1.0, 1, 1).expect("state t1");
+        db.insert_models(
+            t1,
+            &[
+                model("Qwen", "Qwen3-VL-2B-Instruct"),
+                model("OpenBMB", "MiniCPM5-1B"),
+            ],
+        )
+        .expect("models t1");
+        db.set_state(t1, State::Done, Some(Outcome::Verified), 1.0, 1, 1)
+            .expect("state t1");
         let t2 = db.insert_task("10.0.0.2", "root", None, None).expect("t2");
-        db.insert_models(t2, &[model("Qwen", "Qwen3-VL-2B-Instruct")]).expect("models t2");
-        db.set_state(t2, State::Done, Some(Outcome::Failed), 1.0, 1, 1).expect("state t2");
+        db.insert_models(t2, &[model("Qwen", "Qwen3-VL-2B-Instruct")])
+            .expect("models t2");
+        db.set_state(t2, State::Done, Some(Outcome::Failed), 1.0, 1, 1)
+            .expect("state t2");
         let t3 = db.insert_task("10.0.0.3", "root", None, None).expect("t3");
-        db.insert_models(t3, &[model("Qwen", "Other-Model")]).expect("models t3");
+        db.insert_models(t3, &[model("Qwen", "Other-Model")])
+            .expect("models t3");
         (t1, t2, t3)
     };
 
@@ -1753,7 +1907,11 @@ async fn model_history_lists_matching_tasks_newest_first() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "history is session-guarded");
+    assert_eq!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "history is session-guarded"
+    );
 
     // With a session: exactly the two Qwen3-VL tasks, newest first
     let resp = app
@@ -1768,7 +1926,9 @@ async fn model_history_lists_matching_tasks_newest_first() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let hist: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let arr = hist.as_array().expect("array");
     assert_eq!(arr.len(), 2, "only the two Qwen3-VL tasks: {hist}");
@@ -1776,10 +1936,17 @@ async fn model_history_lists_matching_tasks_newest_first() {
     assert_eq!(arr[0]["ip"], "10.0.0.2");
     assert_eq!(arr[0]["state"], "done");
     assert_eq!(arr[0]["result"], "failed");
-    assert!(arr[0]["finished_at"].is_number(), "done task has a finish date");
+    assert!(
+        arr[0]["finished_at"].is_number(),
+        "done task has a finish date"
+    );
     assert_eq!(arr[1]["id"], t1 as i64, "older second");
     assert_eq!(arr[1]["result"], "verified");
-    assert_ne!(arr[0]["id"].as_i64().unwrap(), t3 as i64, "other model's task must not leak");
+    assert_ne!(
+        arr[0]["id"].as_i64().unwrap(),
+        t3 as i64,
+        "other model's task must not leak"
+    );
 
     // Unknown model: empty array, not an error and not 404
     let resp = app
@@ -1794,9 +1961,15 @@ async fn model_history_lists_matching_tasks_newest_first() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let hist: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(hist.as_array().unwrap().len(), 0, "never shipped -> empty array");
+    assert_eq!(
+        hist.as_array().unwrap().len(),
+        0,
+        "never shipped -> empty array"
+    );
 }
 
 /// Task-level target_root: submit with a pinned absolute root -> stored,
@@ -1827,9 +2000,14 @@ async fn task_target_root_pinned_carried_rejected_when_relative() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let e: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert!(e["error"].as_str().unwrap().contains("绝对路径"), "hint names the rule: {e}");
+    assert!(
+        e["error"].as_str().unwrap().contains("绝对路径"),
+        "hint names the rule: {e}"
+    );
 
     // Pinned absolute root accepted and persisted
     let good = serde_json::json!({
@@ -1860,9 +2038,14 @@ async fn task_target_root_pinned_carried_rejected_when_relative() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["target_root"], "/data/weights", "pinned root travels to the claiming agent");
+    assert_eq!(
+        v["target_root"], "/data/weights",
+        "pinned root travels to the claiming agent"
+    );
 
     // And it is the row's own value in the store
     let row_root = st.db.lock().unwrap().get_task(1).unwrap().target_root;
@@ -1886,7 +2069,8 @@ async fn list_tasks_carries_last_error_reason() {
         let mut db = st.db.lock().unwrap();
         let t1 = db.insert_task("10.0.0.1", "root", None, None).unwrap();
         db.append_log(t1, "connect ok").unwrap();
-        db.append_log(t1, "connect failed: password auth failed for root@10.0.0.9").unwrap();
+        db.append_log(t1, "connect failed: password auth failed for root@10.0.0.9")
+            .unwrap();
         db.append_log(t1, "attempt ended").unwrap();
         let t2 = db.insert_task("10.0.0.2", "root", None, None).unwrap();
         db.append_log(t2, "phase transfer").unwrap();
@@ -1904,7 +2088,9 @@ async fn list_tasks_carries_last_error_reason() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let arr: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let arr = arr.as_array().unwrap();
     assert_eq!(arr.len(), 3);
@@ -1917,7 +2103,11 @@ async fn list_tasks_carries_last_error_reason() {
         "newest error-looking line beats the newer plain line"
     );
     let t2 = by_id(2);
-    assert_eq!(t2["last_error"].as_str().unwrap(), "rsync done", "no error line -> newest plain line");
+    assert_eq!(
+        t2["last_error"].as_str().unwrap(),
+        "rsync done",
+        "no error line -> newest plain line"
+    );
     let t3 = by_id(3);
     assert!(t3["last_error"].is_null(), "no logs -> null");
 }
@@ -1942,7 +2132,12 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
     });
     let resp = app
         .clone()
-        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .oneshot(agent_req(
+            "POST",
+            "/api/agent/catalog",
+            Some("t0"),
+            Some(cat.to_string()),
+        ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -1951,15 +2146,30 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
     let resp = app
         .clone()
         .oneshot(
-            Request::builder().uri("/api/models").body(Body::empty()).unwrap(),
+            Request::builder()
+                .uri("/api/models")
+                .body(Body::empty())
+                .unwrap(),
         )
         .await
         .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    let twins: Vec<_> = v.as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
+    let v: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let twins: Vec<_> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["name"] == "Twin")
+        .collect();
     assert_eq!(twins.len(), 2, "same name on two platforms = two rows: {v}");
-    let platforms: Vec<&str> = twins.iter().map(|m| m["platform"].as_str().unwrap()).collect();
+    let platforms: Vec<&str> = twins
+        .iter()
+        .map(|m| m["platform"].as_str().unwrap())
+        .collect();
     assert!(platforms.contains(&"HuggingFace") && platforms.contains(&"ModelScope"));
 
     // A task selecting BOTH twins: two rows in task_models
@@ -1983,8 +2193,12 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let id: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let id: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     let id = id["id"].as_i64().unwrap();
     {
         let db = st.db.lock().unwrap();
@@ -2001,9 +2215,18 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
         .oneshot(agent_req("POST", "/api/agent/claim", Some("t0"), None))
         .await
         .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    let claimed: Vec<_> = v["models"].as_array().unwrap().iter().filter(|m| m["name"] == "Twin").collect();
+    let v: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let claimed: Vec<_> = v["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["name"] == "Twin")
+        .collect();
     assert_eq!(claimed.len(), 2, "claim carries both twins");
     assert!(claimed.iter().any(|m| m["platform"] == "HuggingFace"));
     assert!(claimed.iter().any(|m| m["platform"] == "ModelScope"));
@@ -2020,8 +2243,12 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
         )
         .await
         .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(v.as_array().unwrap().len(), 1, "HuggingFace twin's history");
     // The other platform: the same task row is NOT its history
     let resp = app
@@ -2035,8 +2262,12 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
         )
         .await
         .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         v.as_array().unwrap().len(),
         1,
@@ -2054,9 +2285,17 @@ async fn same_name_two_platforms_are_two_models_end_to_end() {
         )
         .await
         .unwrap();
-    let v: serde_json::Value =
-        serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(v.as_array().unwrap().len(), 0, "no two-level twin was dispatched");
+    let v: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        v.as_array().unwrap().len(),
+        0,
+        "no two-level twin was dispatched"
+    );
 }
 
 /// /api/models rows carry derived dispatch statistics: dispatched
@@ -2077,7 +2316,12 @@ async fn models_list_carries_dispatch_stats() {
     });
     let resp = app
         .clone()
-        .oneshot(agent_req("POST", "/api/agent/catalog", Some("t0"), Some(cat.to_string())))
+        .oneshot(agent_req(
+            "POST",
+            "/api/agent/catalog",
+            Some("t0"),
+            Some(cat.to_string()),
+        ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -2100,13 +2344,22 @@ async fn models_list_carries_dispatch_stats() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let id: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let id = id["id"].as_i64().unwrap();
     {
         let mut db = st.db.lock().unwrap();
-        db.set_state(id, ims::store::db::State::Done, Some(ims::store::db::Outcome::Success), 1.0, 1, 1)
-            .unwrap();
+        db.set_state(
+            id,
+            ims::store::db::State::Done,
+            Some(ims::store::db::Outcome::Success),
+            1.0,
+            1,
+            1,
+        )
+        .unwrap();
     }
 
     let resp = app
@@ -2119,13 +2372,27 @@ async fn models_list_carries_dispatch_stats() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let arr = v.as_array().unwrap();
-    let qa = arr.iter().find(|m| m["name"] == "A").expect("Qwen/A listed");
-    let never = arr.iter().find(|m| m["name"] == "Never").expect("Never listed");
+    let qa = arr
+        .iter()
+        .find(|m| m["name"] == "A")
+        .expect("Qwen/A listed");
+    let never = arr
+        .iter()
+        .find(|m| m["name"] == "Never")
+        .expect("Never listed");
     assert_eq!(qa["dispatch_count"], 1, "dispatched once");
-    assert!(qa["last_dispatch_at"].is_number(), "last date is the task's creation time");
+    assert!(
+        qa["last_dispatch_at"].is_number(),
+        "last date is the task's creation time"
+    );
     assert_eq!(never["dispatch_count"], 0, "never dispatched -> 0");
-    assert!(never["last_dispatch_at"].is_null(), "never dispatched -> null");
+    assert!(
+        never["last_dispatch_at"].is_null(),
+        "never dispatched -> null"
+    );
 }

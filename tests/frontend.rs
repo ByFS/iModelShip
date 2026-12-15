@@ -18,8 +18,7 @@ fn session_cookie(st: &AppState) -> String {
     use axum::response::IntoResponse;
     use axum_extra::extract::cookie::{Cookie, PrivateCookieJar};
     let payload = serde_json::json!({"id": 1, "name": "test-admin", "role": "admin"}).to_string();
-    let jar = PrivateCookieJar::new(st.cookie_key.clone())
-        .add(Cookie::new("session", payload));
+    let jar = PrivateCookieJar::new(st.cookie_key.clone()).add(Cookie::new("session", payload));
     let resp = jar.into_response();
     resp.headers()
         .get("set-cookie")
@@ -37,19 +36,25 @@ fn test_app(st: AppState) -> axum::Router {
     let addr: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
     let cookie = session_cookie(&st);
     app::router(st)
-        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| async move {
-            req.extensions_mut()
-                .insert(axum::extract::ConnectInfo(addr));
-            next.run(req).await
-        }))
-        .layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
-            let cookie = cookie.clone();
-            async move {
-                req.headers_mut()
-                    .insert("cookie", axum::http::HeaderValue::from_str(&cookie).unwrap());
+        .layer(axum::middleware::from_fn(
+            move |mut req: Request, next: Next| async move {
+                req.extensions_mut()
+                    .insert(axum::extract::ConnectInfo(addr));
                 next.run(req).await
-            }
-        }))
+            },
+        ))
+        .layer(axum::middleware::from_fn(
+            move |mut req: Request, next: Next| {
+                let cookie = cookie.clone();
+                async move {
+                    req.headers_mut().insert(
+                        "cookie",
+                        axum::http::HeaderValue::from_str(&cookie).unwrap(),
+                    );
+                    next.run(req).await
+                }
+            },
+        ))
 }
 
 fn test_state() -> AppState {
@@ -92,89 +97,251 @@ async fn report_catalog(app: &axum::Router) {
 async fn root_serves_index_with_title() {
     let app = test_app(test_state());
     let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/")
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let html = String::from_utf8_lossy(&body);
     assert!(html.contains("<title>权重分发台</title>"), "title missing");
-    assert!(html.contains("id=\"agentSel\""), "agent selector present on submit form");
-    assert!(!html.contains("id=\"agentList\""), "transport card folded into the unified table");
-    assert!(html.contains("id=\"tokenList\""), "unified node table present in node admin");
-    assert!(html.contains("id=\"genTokenBtn\""), "credential generate button present");
-    assert!(html.contains("function copyText("), "one-click copy helper present");
-    assert!(html.contains("showModelDetail"), "model row click opens detail preview");
-    assert!(html.contains("id=\"toStep2\""), "wizard step1 next button present");
-    assert!(html.contains("id=\"toStep3\""), "wizard step2 next button present");
+    assert!(
+        html.contains("id=\"agentSel\""),
+        "agent selector present on submit form"
+    );
+    assert!(
+        !html.contains("id=\"agentList\""),
+        "transport card folded into the unified table"
+    );
+    assert!(
+        html.contains("id=\"tokenList\""),
+        "unified node table present in node admin"
+    );
+    assert!(
+        html.contains("id=\"genTokenBtn\""),
+        "credential generate button present"
+    );
+    assert!(
+        html.contains("function copyText("),
+        "one-click copy helper present"
+    );
+    assert!(
+        html.contains("showModelDetail"),
+        "model row click opens detail preview"
+    );
+    assert!(
+        html.contains("id=\"toStep2\""),
+        "wizard step1 next button present"
+    );
+    assert!(
+        html.contains("id=\"toStep3\""),
+        "wizard step2 next button present"
+    );
     // 表单校验接线: ip/user/pass oninput + keyless onchange 都要触发 validate
     let validate_bindings = html.matches("validate").count();
-    assert!(validate_bindings >= 8, "target form revalidates on every input");
-    assert!(html.contains("fail_phase"), "failure badges render by the phase the task died in");
-    assert!(html.contains("last_error"), "failure reason rides the badge title");
-    assert!(html.contains("title=\"'+esc(t.last_error)"), "failed badges carry the reason as a hover title");
-    assert!(!html.contains("err-summ"), "the visible error summary is gone from the board");
-    assert!(html.contains("data-sort=\"dur\""), "board duration column is sortable");
-    assert!(html.contains("data-sort=\"size\""), "board size column is sortable");
-    assert!(html.contains("data-sort=\"time\""), "board time column is sortable");
-    assert!(html.contains("setTaskSort"), "board sorting state machine present");
+    assert!(
+        validate_bindings >= 8,
+        "target form revalidates on every input"
+    );
+    assert!(
+        html.contains("fail_phase"),
+        "failure badges render by the phase the task died in"
+    );
+    assert!(
+        html.contains("last_error"),
+        "failure reason rides the badge title"
+    );
+    assert!(
+        html.contains("title=\"'+esc(t.last_error)"),
+        "failed badges carry the reason as a hover title"
+    );
+    assert!(
+        !html.contains("err-summ"),
+        "the visible error summary is gone from the board"
+    );
+    assert!(
+        html.contains("data-sort=\"dur\""),
+        "board duration column is sortable"
+    );
+    assert!(
+        html.contains("data-sort=\"size\""),
+        "board size column is sortable"
+    );
+    assert!(
+        html.contains("data-sort=\"time\""),
+        "board time column is sortable"
+    );
+    assert!(
+        html.contains("setTaskSort"),
+        "board sorting state machine present"
+    );
     // 登录后必须启动 SSE: 会话恢复与登录成功共用 afterAuth, 防"重新登录后不刷新"回归
-    assert!(html.contains("function afterAuth"), "single post-auth bootstrap path");
-    assert!(html.contains("afterAuth(u)"), "login goes through the bootstrap");
-    assert!(html.contains("if(es && es.readyState !== EventSource.CLOSED)"), "SSE connect is idempotent");
-    assert!(html.contains("closeSSE()"), "logout closes the event stream");
+    assert!(
+        html.contains("function afterAuth"),
+        "single post-auth bootstrap path"
+    );
+    assert!(
+        html.contains("afterAuth(u)"),
+        "login goes through the bootstrap"
+    );
+    assert!(
+        html.contains("if(es && es.readyState !== EventSource.CLOSED)"),
+        "SSE connect is idempotent"
+    );
+    assert!(
+        html.contains("closeSSE()"),
+        "logout closes the event stream"
+    );
     // issue #48: 状态格 dot+徽章同容器, 窄列不拆行
-    assert!(html.contains("class=\"status-cell\""), "status cell keeps dot and badge together");
-    assert!(html.contains("function fmtClock"), "board clock formatter present");
+    assert!(
+        html.contains("class=\"status-cell\""),
+        "status cell keeps dot and badge together"
+    );
+    assert!(
+        html.contains("function fmtClock"),
+        "board clock formatter present"
+    );
     // issue #49: 终态删除 + 批量清理入口, 且动作函数挂到全局 (内联 onclick 需要)
-    assert!(html.contains("function deleteTask"), "detail offers task deletion");
-    assert!(html.contains("function pruneDone"), "dashboard offers bulk prune");
+    assert!(
+        html.contains("function deleteTask"),
+        "detail offers task deletion"
+    );
+    assert!(
+        html.contains("function pruneDone"),
+        "dashboard offers bulk prune"
+    );
     assert!(html.contains("/api/tasks/prune"), "prune endpoint wired");
-    assert!(html.contains("window.deleteTask"), "delete handler reaches inline onclick scope");
-    assert!(html.contains("window.pruneDone"), "prune handler reaches inline onclick scope");
+    assert!(
+        html.contains("window.deleteTask"),
+        "delete handler reaches inline onclick scope"
+    );
+    assert!(
+        html.contains("window.pruneDone"),
+        "prune handler reaches inline onclick scope"
+    );
     // issue #50: cancel/返回 按钮曾被内联 onclick 引用但未暴露
-    assert!(html.contains("window.cancelTask"), "cancel handler reaches inline onclick scope");
-    assert!(html.contains("window.goTo"), "goTo reaches inline onclick scope");
-    assert!(html.contains("function logLineHTML"), "log lines render level and clock");
+    assert!(
+        html.contains("window.cancelTask"),
+        "cancel handler reaches inline onclick scope"
+    );
+    assert!(
+        html.contains("window.goTo"),
+        "goTo reaches inline onclick scope"
+    );
+    assert!(
+        html.contains("function logLineHTML"),
+        "log lines render level and clock"
+    );
     assert!(html.contains("log-warn"), "warn log level styling present");
     assert!(html.contains("log-err"), "error log level styling present");
-    assert!(html.contains("code-block"), "startup command renders in a code block");
-    assert!(html.contains("function fmtRel"), "relative time helper present");
+    assert!(
+        html.contains("code-block"),
+        "startup command renders in a code block"
+    );
+    assert!(
+        html.contains("function fmtRel"),
+        "relative time helper present"
+    );
     assert!(html.contains("setTreeSort"), "tree column sorting present");
-    assert!(html.contains("heatSummary"), "dispatch heat summary on the detail card");
-    assert!(html.contains("从未调度"), "never-dispatched models marked in the tree");
-    assert!(html.contains("plat-tag"), "model origin tag present in tree and step2 lists");
-    assert!(html.contains("modelKey"), "three-part model key with platform in the signature");
-    assert!(html.contains("?platform="), "history request separates dual-source models by platform");
-    assert!(html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"), "preview shows the full author/name");
+    assert!(
+        html.contains("heatSummary"),
+        "dispatch heat summary on the detail card"
+    );
+    assert!(
+        html.contains("从未调度"),
+        "never-dispatched models marked in the tree"
+    );
+    assert!(
+        html.contains("plat-tag"),
+        "model origin tag present in tree and step2 lists"
+    );
+    assert!(
+        html.contains("modelKey"),
+        "three-part model key with platform in the signature"
+    );
+    assert!(
+        html.contains("?platform="),
+        "history request separates dual-source models by platform"
+    );
+    assert!(
+        html.contains("preview-author\">'+esc(m.author)+'/'+esc(m.name)"),
+        "preview shows the full author/name"
+    );
     // Stored-XSS regression: model identity travels in data-* attributes,
     // never inside an inline event-handler JS string that HTML decoding
     // could break out of.
-    assert!(html.contains("data-platform=\""), "model row carries a data platform");
-    assert!(html.contains("data-author=\""), "model row carries a data author");
-    assert!(html.contains("data-name=\""), "model row carries a data name");
-    assert!(html.contains("data-sort=\""), "tree headers carry a data sort key");
-    assert!(html.contains("badge ok\">成功"), "non-fail terminal tasks badge as 成功");
-    assert!(!html.contains("badge warn\">未校验"), "the confusing 未校验 badge is gone");
-    assert!(html.contains("t.result!=='failed'"), "success rate counts every non-fail done task");
-    assert!(html.contains("r==='failed' ? 'err' : (r==='cancelled' ? 'warn' : 'ok')"), "done rows paint green unless failed or cancelled");
+    assert!(
+        html.contains("data-platform=\""),
+        "model row carries a data platform"
+    );
+    assert!(
+        html.contains("data-author=\""),
+        "model row carries a data author"
+    );
+    assert!(
+        html.contains("data-name=\""),
+        "model row carries a data name"
+    );
+    assert!(
+        html.contains("data-sort=\""),
+        "tree headers carry a data sort key"
+    );
+    assert!(
+        html.contains("badge ok\">成功"),
+        "non-fail terminal tasks badge as 成功"
+    );
+    assert!(
+        !html.contains("badge warn\">未校验"),
+        "the confusing 未校验 badge is gone"
+    );
+    assert!(
+        html.contains("t.result!=='failed'"),
+        "success rate counts every non-fail done task"
+    );
+    assert!(
+        html.contains("r==='failed' ? 'err' : (r==='cancelled' ? 'warn' : 'ok')"),
+        "done rows paint green unless failed or cancelled"
+    );
     assert!(html.contains("fmtSpeed"), "speed formatter present");
-    assert!(html.contains("等待数据"), "running tasks without speed show a waiting state");
+    assert!(
+        html.contains("等待数据"),
+        "running tasks without speed show a waiting state"
+    );
     assert!(html.contains("已传输"), "detail shows transferred bytes");
-    assert!(html.contains("剩余约"), "detail shows remaining time estimate");
-    assert!(html.contains("total_bytes"), "total bytes drive the transfer summary");
+    assert!(
+        html.contains("剩余约"),
+        "detail shows remaining time estimate"
+    );
+    assert!(
+        html.contains("total_bytes"),
+        "total bytes drive the transfer summary"
+    );
     assert!(html.contains("已运行"), "running tasks show elapsed time");
-    assert!(html.contains("总耗时"), "finished tasks show total duration");
-    assert!(!html.contains("onclick=\"showModelDetail"), "no inline model click handler");
-    assert!(!html.contains("onchange=\"toggleModel"), "no inline model change handler");
-    assert!(!html.contains("onchange=\"toggleVerify"), "no inline verify handler");
-    assert!(!html.contains("onclick=\"setAuthor"), "no inline author chip handler");
-    assert!(!html.contains("onclick=\"setTreeSort"), "no inline sort handler");
+    assert!(
+        html.contains("总耗时"),
+        "finished tasks show total duration"
+    );
+    assert!(
+        !html.contains("onclick=\"showModelDetail"),
+        "no inline model click handler"
+    );
+    assert!(
+        !html.contains("onchange=\"toggleModel"),
+        "no inline model change handler"
+    );
+    assert!(
+        !html.contains("onchange=\"toggleVerify"),
+        "no inline verify handler"
+    );
+    assert!(
+        !html.contains("onclick=\"setAuthor"),
+        "no inline author chip handler"
+    );
+    assert!(
+        !html.contains("onclick=\"setTreeSort"),
+        "no inline sort handler"
+    );
     // 免密开关独立行: 开免密只隐藏密码输入 field, 开关自身永远可见 (issue #30)
     assert!(html.contains("id=\"keyless\""), "keyless toggle present");
     assert!(
@@ -198,17 +365,25 @@ async fn list_models_returns_shape() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let arr = v.as_array().unwrap();
     assert_eq!(arr.len(), 2);
     // merged view is sorted by author/name, not insertion order
-    let qwen = arr.iter().find(|m| m["author"] == "Qwen").expect("Qwen row");
+    let qwen = arr
+        .iter()
+        .find(|m| m["author"] == "Qwen")
+        .expect("Qwen row");
     assert!(qwen.get("name").is_some());
     assert!(qwen.get("size_bytes").is_some());
     assert!(qwen.get("files").is_some());
     assert!(qwen.get("anchored").is_some());
     assert_eq!(qwen["anchored"], true);
-    let cpmb = arr.iter().find(|m| m["author"] == "OpenBMB").expect("OpenBMB row");
+    let cpmb = arr
+        .iter()
+        .find(|m| m["author"] == "OpenBMB")
+        .expect("OpenBMB row");
     assert_eq!(cpmb["anchored"], false);
 }

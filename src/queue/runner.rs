@@ -36,7 +36,6 @@ pub enum Event {
     },
 }
 
-
 /// Everything one submitted task needs, as one value instead of a
 /// growing positional argument list.
 pub struct TaskSpec<'a> {
@@ -123,7 +122,10 @@ impl Runner {
         // Release the credential: the task will never run again
         self.creds.lock().unwrap().remove(&id);
 
-        let _ = self.tx.send(Event::Finished { id, result: Outcome::Cancelled });
+        let _ = self.tx.send(Event::Finished {
+            id,
+            result: Outcome::Cancelled,
+        });
         self.broadcast_status();
         true
     }
@@ -170,7 +172,10 @@ impl Runner {
                     }
                 }
             }
-            let _ = self.tx.send(Event::Log { id: task.id, line: note });
+            let _ = self.tx.send(Event::Log {
+                id: task.id,
+                line: note,
+            });
             return None;
         }
         tracing::info!(
@@ -218,14 +223,16 @@ impl Runner {
             let mut db = self.db.lock().unwrap();
             for (id, at_limit) in expired {
                 if at_limit {
-                    if db.set_state(id, State::Done, Some(Outcome::Failed), 1.0, 0, 0).is_ok() {
+                    if db
+                        .set_state(id, State::Done, Some(Outcome::Failed), 1.0, 0, 0)
+                        .is_ok()
+                    {
                         finished.push(id);
                     }
                 } else {
                     if db.requeue_task(id).is_ok() {
-                        let line = format!(
-                            "lease expired after {lease_secs}s without a report; requeued"
-                        );
+                        let line =
+                            format!("lease expired after {lease_secs}s without a report; requeued");
                         let _ = db.append_log(id, &line);
                         let _ = self.tx.send(Event::Log { id, line });
                     }
@@ -234,7 +241,10 @@ impl Runner {
         }
         for id in finished {
             self.creds.lock().unwrap().remove(&id);
-            let _ = self.tx.send(Event::Finished { id, result: Outcome::Failed });
+            let _ = self.tx.send(Event::Finished {
+                id,
+                result: Outcome::Failed,
+            });
         }
         self.broadcast_status();
     }

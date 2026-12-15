@@ -36,11 +36,13 @@ impl Default for Config {
     }
 }
 
-
 impl Config {
     /// Build config from CLI args, then override with environment variables.
     pub fn from_env_or_args(port: u16) -> Config {
-        let mut cfg = Config { port, ..Config::default() };
+        let mut cfg = Config {
+            port,
+            ..Config::default()
+        };
         if let Ok(v) = std::env::var("IMS_DB_PATH") {
             cfg.db_path = v;
         }

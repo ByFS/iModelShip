@@ -169,7 +169,6 @@ pub struct AgentRow {
     pub last_ip: Option<String>,
 }
 
-
 /// One agent credential row. Only the SHA-256 hex of the token is
 /// stored; the plaintext exists solely in the create response.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,13 +276,14 @@ impl Sqlite {
             "ALTER TABLE tasks ADD COLUMN target_root TEXT",
             "ALTER TABLE tasks ADD COLUMN fail_phase TEXT",
         ];
-        let model_columns = [
-            "ALTER TABLE task_models ADD COLUMN platform TEXT NOT NULL DEFAULT ''",
-        ];
-        let agent_columns = [
-            "ALTER TABLE agents ADD COLUMN last_ip TEXT",
-        ];
-        for stmt in lease_columns.iter().chain(model_columns.iter()).chain(agent_columns.iter()) {
+        let model_columns =
+            ["ALTER TABLE task_models ADD COLUMN platform TEXT NOT NULL DEFAULT ''"];
+        let agent_columns = ["ALTER TABLE agents ADD COLUMN last_ip TEXT"];
+        for stmt in lease_columns
+            .iter()
+            .chain(model_columns.iter())
+            .chain(agent_columns.iter())
+        {
             // A duplicate column means the migration already ran; safe to skip.
             // SQLite reports it as SQLITE_ERROR (extended code 1).
             if let Err(rusqlite::Error::SqliteFailure(e, _)) = self.conn.execute(stmt, []) {
@@ -363,7 +363,10 @@ impl Sqlite {
 
     /// List all users as (id, name, role).
     pub fn list_users(&self) -> Vec<(i64, String, String)> {
-        let mut stmt = match self.conn.prepare("SELECT id, name, role FROM users ORDER BY id") {
+        let mut stmt = match self
+            .conn
+            .prepare("SELECT id, name, role FROM users ORDER BY id")
+        {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -591,10 +594,9 @@ impl Sqlite {
 
     /// List tasks, newest first.
     pub fn list_tasks(&self) -> Vec<Task> {
-        let mut stmt = match self
-            .conn
-            .prepare(&format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY id DESC"))
-        {
+        let mut stmt = match self.conn.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM tasks ORDER BY id DESC"
+        )) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -691,7 +693,12 @@ impl Sqlite {
     /// (platform, author, name) triple (same author+name from different
     /// platforms are distinct models), newest first. The join is on the
     /// business record only — trace tables are never consulted.
-    pub fn model_history(&self, platform: &str, author: &str, name: &str) -> Vec<ModelHistoryEntry> {
+    pub fn model_history(
+        &self,
+        platform: &str,
+        author: &str,
+        name: &str,
+    ) -> Vec<ModelHistoryEntry> {
         let Ok(mut stmt) = self.conn.prepare(
             "SELECT t.id, t.ip, t.state, t.result, t.created_at, t.finished_at
              FROM tasks t
@@ -719,9 +726,10 @@ impl Sqlite {
     }
 
     pub fn task_logs(&self, id: i64) -> Vec<TaskLog> {
-        let mut stmt = match self.conn.prepare(
-            "SELECT seq, ts, line FROM task_logs WHERE task_id = ?1 ORDER BY seq ASC",
-        ) {
+        let mut stmt = match self
+            .conn
+            .prepare("SELECT seq, ts, line FROM task_logs WHERE task_id = ?1 ORDER BY seq ASC")
+        {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -874,7 +882,12 @@ impl Sqlite {
 
     /// Auto-register an agent on first contact and refresh its last_seen
     /// on every later touch. registered_at is set only on INSERT.
-    pub fn touch_agent(&mut self, agent_id: &str, ts: i64, last_ip: Option<&str>) -> rusqlite::Result<()> {
+    pub fn touch_agent(
+        &mut self,
+        agent_id: &str,
+        ts: i64,
+        last_ip: Option<&str>,
+    ) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT INTO agents (agent_id, registered_at, last_seen, last_ip)
              VALUES (?1, ?2, ?2, ?3)
@@ -917,7 +930,12 @@ impl Sqlite {
 
     /// Store a new agent credential by its SHA-256 hex. The unique
     /// constraint on token_hash rejects duplicates.
-    pub fn insert_agent_token(&mut self, agent_id: &str, token_hash: &str, ts: i64) -> rusqlite::Result<i64> {
+    pub fn insert_agent_token(
+        &mut self,
+        agent_id: &str,
+        token_hash: &str,
+        ts: i64,
+    ) -> rusqlite::Result<i64> {
         self.conn.execute(
             "INSERT INTO agent_tokens (agent_id, token_hash, created_at)
              VALUES (?1, ?2, ?3)",

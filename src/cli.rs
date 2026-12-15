@@ -1,7 +1,11 @@
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
-#[command(name = "ims", version, about = "iModelShip — internal-network LLM model dispatch and transfer platform")]
+#[command(
+    name = "ims",
+    version,
+    about = "iModelShip — internal-network LLM model dispatch and transfer platform"
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -70,10 +74,16 @@ mod tests {
             "IMS_RETRY_LIMIT",
             "/var/lib/ims/ims.db",
         ] {
-            assert!(serve_help.contains(keyword), "serve --help must mention {keyword}");
+            assert!(
+                serve_help.contains(keyword),
+                "serve --help must mention {keyword}"
+            );
         }
         for dead in ["IMS_TARGET_ROOT", "IMS_MAX_RUNNING", "IMS_SECRET"] {
-            assert!(!serve_help.contains(dead), "removed variable {dead} leaked into help");
+            assert!(
+                !serve_help.contains(dead),
+                "removed variable {dead} leaked into help"
+            );
         }
     }
 }

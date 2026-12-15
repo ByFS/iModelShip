@@ -22,10 +22,7 @@ pub async fn status(
     let source = {
         let cache = st.catalog.lock().unwrap();
         // Any agent reporting a reachable source counts; newest wins
-        let newest = cache
-            .entries
-            .values()
-            .max_by_key(|e| e.updated_at);
+        let newest = cache.entries.values().max_by_key(|e| e.updated_at);
         match newest {
             Some(e) if e.source_ok => {
                 json!({"reachable": true, "error": null, "updated_at": e.updated_at})
@@ -52,7 +49,10 @@ pub async fn status(
                 )
             })
             .count();
-        let pending = tasks.iter().filter(|t| t.state == TaskState::Queued).count();
+        let pending = tasks
+            .iter()
+            .filter(|t| t.state == TaskState::Queued)
+            .count();
         (running, pending, total)
     };
 

@@ -5,9 +5,9 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum_extra::extract::cookie::PrivateCookieJar;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use axum_extra::extract::cookie::PrivateCookieJar;
 use serde_json::{json, Value};
 
 use crate::api::auth::session_from;
@@ -27,24 +27,26 @@ pub async fn list_models(State(st): State<AppState>) -> Json<Vec<Value>> {
         let db = st.db.lock().unwrap();
         db.dispatch_stats()
     };
-    Json(models
-        .iter()
-        .map(|m| {
-            let mut v = m.to_json();
-            let key = (m.platform.clone(), m.author.clone(), m.name.clone());
-            match stats.get(&key) {
-                Some((count, last)) => {
-                    v["dispatch_count"] = json!(count);
-                    v["last_dispatch_at"] = json!(last);
+    Json(
+        models
+            .iter()
+            .map(|m| {
+                let mut v = m.to_json();
+                let key = (m.platform.clone(), m.author.clone(), m.name.clone());
+                match stats.get(&key) {
+                    Some((count, last)) => {
+                        v["dispatch_count"] = json!(count);
+                        v["last_dispatch_at"] = json!(last);
+                    }
+                    None => {
+                        v["dispatch_count"] = json!(0);
+                        v["last_dispatch_at"] = json!(Option::<i64>::None);
+                    }
                 }
-                None => {
-                    v["dispatch_count"] = json!(0);
-                    v["last_dispatch_at"] = json!(Option::<i64>::None);
-                }
-            }
-            v
-        })
-        .collect())
+                v
+            })
+            .collect(),
+    )
 }
 
 /// `GET /api/models/{author}/{name}/history?platform=P` — every task
