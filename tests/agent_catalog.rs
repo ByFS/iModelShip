@@ -63,7 +63,10 @@ fn catalog_parses_legacy_five_column_output() {
     assert_eq!(models[0].author, "Qwen");
     assert_eq!(models[0].name, "Qwen3-VL-2B-Instruct");
     assert_eq!(models[0].size_bytes, 1_000_000);
-    assert_eq!(models[0].platform, "", "legacy payload keeps an empty platform");
+    assert_eq!(
+        models[0].platform, "",
+        "legacy payload keeps an empty platform"
+    );
 }
 
 #[test]
@@ -79,10 +82,19 @@ fn catalog_skips_malformed_lines() {
 #[test]
 fn catalog_script_targets_configured_root() {
     let script = catalog_script("/nfs/models");
-    assert!(script.contains("walk \"/nfs/models\" \"\""), "walks from the configured root");
-    assert!(script.contains("anchor/anchor_hash.json"), "probes the anchor marker");
+    assert!(
+        script.contains("walk \"/nfs/models\" \"\""),
+        "walks from the configured root"
+    );
+    assert!(
+        script.contains("anchor/anchor_hash.json"),
+        "probes the anchor marker"
+    );
     // The new script reports a platform column first
-    assert!(script.contains("printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n'"), "six columns out");
+    assert!(
+        script.contains("printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n'"),
+        "six columns out"
+    );
 }
 
 /// A fake dispatcher recording catalog pushes.
@@ -102,8 +114,10 @@ async fn fake_dispatcher(seen: Arc<Seen>) -> String {
                     .unwrap_or_default();
                 let v: serde_json::Value =
                     serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
-                let models: Vec<ModelInfo> =
-                    v["models"].as_array().map(|a| a.len() as u64).map_or(vec![], |_| vec![]);
+                let models: Vec<ModelInfo> = v["models"]
+                    .as_array()
+                    .map(|a| a.len() as u64)
+                    .map_or(vec![], |_| vec![]);
                 let _ = models;
                 let source_ok = v["source_ok"].as_bool().unwrap_or(false);
                 seen.pushes.lock().unwrap().push((vec![], source_ok));
@@ -132,7 +146,9 @@ async fn catalog_error_marks_source_unreachable() {
     let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
 
     // One catalog cycle against the dead source
-    CatalogLoop::cycle(&cfg, &client).await.expect_err("source is unreachable");
+    CatalogLoop::cycle(&cfg, &client)
+        .await
+        .expect_err("source is unreachable");
 
     let pushes = seen.pushes.lock().unwrap().clone();
     assert_eq!(pushes.len(), 1, "one push per cycle");
@@ -154,22 +170,40 @@ async fn local_scan_finds_three_level_models_and_skips_platform_dirs() {
     // The user's real layout: root/platform/author/model with HuggingFace
     // and ModelScope as platform layers
     write(&tmp.join("HuggingFace/Qwen/Qwen3-VL-2B/config.json"), b"{}");
-    write(&tmp.join("HuggingFace/Qwen/Qwen3-VL-2B/model.safetensors"), &[1u8; 100]);
+    write(
+        &tmp.join("HuggingFace/Qwen/Qwen3-VL-2B/model.safetensors"),
+        &[1u8; 100],
+    );
     write(&tmp.join("HuggingFace/DeepSeek-R1/config.json"), b"{}");
-    write(&tmp.join("ModelScope/OpenBMB/MiniCPM5-1B/config.json"), b"{}");
+    write(
+        &tmp.join("ModelScope/OpenBMB/MiniCPM5-1B/config.json"),
+        b"{}",
+    );
 
-    let models = ims::agent::catalog::enumerate(&local_cfg(&tmp)).await.unwrap();
+    let models = ims::agent::catalog::enumerate(&local_cfg(&tmp))
+        .await
+        .unwrap();
     assert_eq!(models.len(), 3, "platform dirs are not models: {models:?}");
-    let by_name: std::collections::BTreeMap<&str, &ModelInfo> = models
-        .iter()
-        .map(|m| (m.name.as_str(), m))
-        .collect();
+    let by_name: std::collections::BTreeMap<&str, &ModelInfo> =
+        models.iter().map(|m| (m.name.as_str(), m)).collect();
     let qwen = by_name["Qwen3-VL-2B"];
-    assert_eq!(qwen.author, "Qwen", "author = the directory right above the model");
+    assert_eq!(
+        qwen.author, "Qwen",
+        "author = the directory right above the model"
+    );
     assert_eq!(qwen.files, 2);
-    assert_eq!(qwen.size_bytes, 102, "recursive byte size, config.json is 2 bytes");
-    assert!(by_name.contains_key("DeepSeek-R1"), "three-deep model enumerated");
-    assert!(by_name.contains_key("MiniCPM5-1B"), "second platform enumerated");
+    assert_eq!(
+        qwen.size_bytes, 102,
+        "recursive byte size, config.json is 2 bytes"
+    );
+    assert!(
+        by_name.contains_key("DeepSeek-R1"),
+        "three-deep model enumerated"
+    );
+    assert!(
+        by_name.contains_key("MiniCPM5-1B"),
+        "second platform enumerated"
+    );
     // HuggingFace/DeepSeek-R1: files sit directly in DeepSeek-R1, so it is
     // the model and its platform dir is the author
     assert_eq!(by_name["DeepSeek-R1"].author, "HuggingFace");
@@ -192,16 +226,27 @@ async fn local_scan_reports_anchor_and_flat_layout() {
     );
     write(&tmp.join("Qwen/Anchored-1/model.bin"), b"x");
 
-    let models = ims::agent::catalog::enumerate(&local_cfg(&tmp)).await.unwrap();
+    let models = ims::agent::catalog::enumerate(&local_cfg(&tmp))
+        .await
+        .unwrap();
     assert_eq!(models.len(), 2);
     let anchored: Vec<_> = models.iter().filter(|m| m.name == "Anchored-1").collect();
     assert_eq!(anchored.len(), 1);
-    assert!(anchored[0].anchored, ".iCheck/anchor/anchor_hash.json marks anchored");
-    assert_eq!(anchored[0].files, 1, ".iCheck bookkeeping is excluded from the file count");
+    assert!(
+        anchored[0].anchored,
+        ".iCheck/anchor/anchor_hash.json marks anchored"
+    );
+    assert_eq!(
+        anchored[0].files, 1,
+        ".iCheck bookkeeping is excluded from the file count"
+    );
     let plain: Vec<_> = models.iter().filter(|m| m.name == "Qwen3-VL-2B").collect();
     assert!(!plain[0].anchored);
     // Flat layout: the platform equals the author-level directory name
-    assert_eq!(plain[0].platform, "Qwen", "two-level layout: platform = author");
+    assert_eq!(
+        plain[0].platform, "Qwen",
+        "two-level layout: platform = author"
+    );
 }
 
 #[tokio::test]
@@ -214,10 +259,15 @@ async fn local_scan_missing_root_reports_error_and_unreachable() {
     let mut cfg = local_cfg(&gone);
     cfg.dispatcher_url = base.clone();
     let client = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
-    CatalogLoop::cycle(&Arc::new(cfg), &client).await.expect_err("cycle returns the error");
+    CatalogLoop::cycle(&Arc::new(cfg), &client)
+        .await
+        .expect_err("cycle returns the error");
     let pushes = seen.pushes.lock().unwrap().clone();
     assert_eq!(pushes.len(), 1);
-    assert!(!pushes[0].1, "unreadable local root reports source_ok=false");
+    assert!(
+        !pushes[0].1,
+        "unreadable local root reports source_ok=false"
+    );
     assert!(pushes[0].0.is_empty(), "no models when the root is missing");
 }
 
@@ -257,7 +307,6 @@ fn tempfile_dir() -> std::path::PathBuf {
 
 // ---- Fast retry until the first successful push ----
 
-
 /// Until the first push SUCCEEDS, push failures retry on the fast
 /// cadence (~2s): a dispatcher that starts after the agent gets the
 /// catalog within one fast period, not up to 30s later.
@@ -284,7 +333,10 @@ async fn push_failures_retry_fast_before_first_success() {
     // would have made exactly one attempt
     tokio::time::sleep(std::time::Duration::from_secs(7)).await;
     let attempts = seen.pushes.lock().unwrap().len();
-    assert!(attempts >= 3, "fast retries fired {attempts}x in 7s, expected >= 3");
+    assert!(
+        attempts >= 3,
+        "fast retries fired {attempts}x in 7s, expected >= 3"
+    );
 }
 
 /// After the first successful push the loop is back on the 30s period —
@@ -309,7 +361,10 @@ async fn push_failures_slow_down_after_first_success() {
     // ~5s: the immediate success plus zero retries (next attempt at 30s)
     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     let pushes = seen.pushes.lock().unwrap().len();
-    assert_eq!(pushes, 1, "no fast retries after a successful push, got {pushes}");
+    assert_eq!(
+        pushes, 1,
+        "no fast retries after a successful push, got {pushes}"
+    );
 }
 
 /// Enumerate failures keep the slow cadence even before the first
@@ -333,7 +388,10 @@ async fn enumerate_failures_never_retry_fast() {
     // ~7s: the immediate cycle, then nothing until 30s
     tokio::time::sleep(std::time::Duration::from_secs(7)).await;
     let pushes = seen.pushes.lock().unwrap().len();
-    assert_eq!(pushes, 1, "enumerate failure keeps the 30s cadence, got {pushes} pushes in 7s");
+    assert_eq!(
+        pushes, 1,
+        "enumerate failure keeps the 30s cadence, got {pushes} pushes in 7s"
+    );
 }
 
 /// A dispatcher answering 503 to every catalog push, recording each try

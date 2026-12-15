@@ -4,16 +4,21 @@ use std::convert::Infallible;
 
 use axum::extract::State;
 use axum::response::sse::{Event as SseEvent, Sse};
+use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::Stream;
 use tokio_stream::StreamExt;
-use tokio_stream::wrappers::BroadcastStream;
 
 use crate::queue::runner::Event;
 use crate::state::AppState;
 
 fn render(ev: Event) -> (String, String) {
     match ev {
-        Event::Progress { id, state, progress, speed } => (
+        Event::Progress {
+            id,
+            state,
+            progress,
+            speed,
+        } => (
             "task".to_string(),
             format!(
                 r#"{{"type":"task","id":{id},"state":"{}","progress":{progress},"speed":{speed}}}"#,
@@ -22,7 +27,10 @@ fn render(ev: Event) -> (String, String) {
         ),
         Event::Log { id, line } => (
             "log".to_string(),
-            format!(r#"{{"type":"log","id":{id},"line":{}}}"#, serde_json::to_string(&line).unwrap()),
+            format!(
+                r#"{{"type":"log","id":{id},"line":{}}}"#,
+                serde_json::to_string(&line).unwrap()
+            ),
         ),
         Event::Finished { id, result } => (
             "task".to_string(),
@@ -46,7 +54,9 @@ pub async fn events(
     let stream = BroadcastStream::new(rx).filter_map(|msg| {
         let ev = msg.ok()?;
         let (name, data) = render(ev);
-        Some(Ok::<SseEvent, Infallible>(SseEvent::default().event(name).data(data)))
+        Some(Ok::<SseEvent, Infallible>(
+            SseEvent::default().event(name).data(data),
+        ))
     });
     Sse::new(stream)
 }

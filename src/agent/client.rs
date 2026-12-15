@@ -7,13 +7,13 @@
 //! credential — exit after a run of them) and `Conflict` (cancelled task
 //! — drop it after key cleanup).
 
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE};
 use hyper::{Method, Request, StatusCode, Uri};
 use hyper_util::client::legacy::Client as HttpClient;
 use hyper_util::rt::TokioExecutor;
 use serde::{Deserialize, Serialize};
-use http_body_util::{BodyExt, Full};
 
 use crate::queue::dispatch::Report;
 use crate::state::ModelInfo;
@@ -106,9 +106,13 @@ impl Client {
     /// on every request via the `x-ims-agent-id` header. Fails when the
     /// base is not a parseable absolute URI.
     pub fn new(base: &str, token: &str, agent_id: &str) -> Result<Client, String> {
-        let uri: Uri = base.parse().map_err(|e| format!("dispatcher URL {base:?} is invalid: {e}"))?;
+        let uri: Uri = base
+            .parse()
+            .map_err(|e| format!("dispatcher URL {base:?} is invalid: {e}"))?;
         if uri.scheme().is_none() || uri.host().is_none() {
-            return Err(format!("dispatcher URL {base:?} must be absolute (scheme + host)"));
+            return Err(format!(
+                "dispatcher URL {base:?} must be absolute (scheme + host)"
+            ));
         }
         Ok(Client {
             http: HttpClient::builder(TokioExecutor::new()).build_http::<Full<Bytes>>(),
@@ -126,8 +130,9 @@ impl Client {
             .await?;
         match status_body.0 {
             StatusCode::OK => {
-                let task: Claimed = serde_json::from_str(&status_body.1)
-                    .map_err(|e| ClientError::Transport(format!("claim response is not valid JSON: {e}")))?;
+                let task: Claimed = serde_json::from_str(&status_body.1).map_err(|e| {
+                    ClientError::Transport(format!("claim response is not valid JSON: {e}"))
+                })?;
                 Ok(Some(task))
             }
             StatusCode::NO_CONTENT => Ok(None),
@@ -140,7 +145,10 @@ impl Client {
     /// — only a done/cancelled task answers 409 (C7); 401 -> `Unauthorized`
     pub async fn report(&self, id: i64, rep: &Report) -> Result<(), ClientError> {
         let (code, _) = self
-            .request_json(&format!("/api/agent/tasks/{id}/report"), serde_json::to_value(rep).unwrap_or(serde_json::Value::Null))
+            .request_json(
+                &format!("/api/agent/tasks/{id}/report"),
+                serde_json::to_value(rep).unwrap_or(serde_json::Value::Null),
+            )
             .await?;
         match code {
             StatusCode::OK => Ok(()),
@@ -149,7 +157,11 @@ impl Client {
     }
 
     /// `POST /api/agent/catalog`: push the enumerated source models
-    pub async fn push_catalog(&self, models: &[ModelInfo], source_ok: bool) -> Result<(), ClientError> {
+    pub async fn push_catalog(
+        &self,
+        models: &[ModelInfo],
+        source_ok: bool,
+    ) -> Result<(), ClientError> {
         let body = serde_json::json!({
             "models": models,
             "source_ok": source_ok,
@@ -164,7 +176,11 @@ impl Client {
 
     /// POST `body` as JSON to `path`, returning `(status, response body)`.
     /// Connection-level failures surface as `Transport`.
-    async fn request_json(&self, path: &str, body: serde_json::Value) -> Result<(StatusCode, String), ClientError> {
+    async fn request_json(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<(StatusCode, String), ClientError> {
         let uri = join_uri(&self.base, path)?;
         let req = Request::builder()
             .method(Method::POST)
@@ -191,9 +207,13 @@ impl Client {
 
 /// Append `path` to the base URI, keeping scheme + authority
 fn join_uri(base: &Uri, path: &str) -> Result<Uri, ClientError> {
-    let scheme = base.scheme().ok_or_else(|| ClientError::Transport("base URL has no scheme".to_string()))?;
-    let authority = base.authority().ok_or_else(|| ClientError::Transport("base URL has no authority".to_string()))?;
+    let scheme = base
+        .scheme()
+        .ok_or_else(|| ClientError::Transport("base URL has no scheme".to_string()))?;
+    let authority = base
+        .authority()
+        .ok_or_else(|| ClientError::Transport("base URL has no authority".to_string()))?;
     let s = format!("{scheme}://{authority}{path}");
-    s.parse().map_err(|e| ClientError::Transport(format!("built invalid URI {s:?}: {e}")))
+    s.parse()
+        .map_err(|e| ClientError::Transport(format!("built invalid URI {s:?}: {e}")))
 }
-

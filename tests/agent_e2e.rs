@@ -25,8 +25,8 @@ use ims::icheck::verify::{VerifyReport, VerifyResult};
 use ims::queue::dispatch::apply_report;
 use ims::queue::runner::{Event, Runner};
 use ims::state::ModelInfo;
-use ims::store::db::{Outcome, Sqlite, TaskModel};
 use ims::store::db::State as TaskState;
+use ims::store::db::{Outcome, Sqlite, TaskModel};
 
 /// A fake executor with per-phase failure scripting.
 #[derive(Clone)]
@@ -229,44 +229,44 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
     let app = Router::new()
         .route(
             "/api/agent/claim",
-            post(|State(st): State<St>, headers: axum::http::HeaderMap| async move {
-                let agent = headers
-                    .get("x-ims-agent-id")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("agent-e2e")
-                    .to_string();
-                match st.runner.claim(&agent) {
-                    Some((task, models)) => {
-                        let (pass, keyless) = st
-                            .runner
-                            .creds_for(task.id)
-                            .unwrap_or((None, false));
-                        let claimed = Claimed {
-                            id: task.id,
-                            generation: task.generation,
-                            models: models
-                                .iter()
-                                .map(|m| ClaimedModel {
-                                    author: m.author.clone(),
-                                    name: m.name.clone(),
-                                    size_bytes: m.size_bytes,
-                                    files: m.files,
-                                    anchored: m.anchored,
-                                    verify: m.verify,
-                                    platform: m.platform.clone(),
-                                })
-                                .collect(),
-                            ip: task.ip,
-                            user: task.user,
-                            pass,
-                            keyless,
-                            target_root: task.target_root,
-                        };
-                        axum::Json(claimed).into_response()
+            post(
+                |State(st): State<St>, headers: axum::http::HeaderMap| async move {
+                    let agent = headers
+                        .get("x-ims-agent-id")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("agent-e2e")
+                        .to_string();
+                    match st.runner.claim(&agent) {
+                        Some((task, models)) => {
+                            let (pass, keyless) =
+                                st.runner.creds_for(task.id).unwrap_or((None, false));
+                            let claimed = Claimed {
+                                id: task.id,
+                                generation: task.generation,
+                                models: models
+                                    .iter()
+                                    .map(|m| ClaimedModel {
+                                        author: m.author.clone(),
+                                        name: m.name.clone(),
+                                        size_bytes: m.size_bytes,
+                                        files: m.files,
+                                        anchored: m.anchored,
+                                        verify: m.verify,
+                                        platform: m.platform.clone(),
+                                    })
+                                    .collect(),
+                                ip: task.ip,
+                                user: task.user,
+                                pass,
+                                keyless,
+                                target_root: task.target_root,
+                            };
+                            axum::Json(claimed).into_response()
+                        }
+                        None => StatusCode::NO_CONTENT.into_response(),
                     }
-                    None => StatusCode::NO_CONTENT.into_response(),
-                }
-            }),
+                },
+            ),
         )
         .route(
             "/api/agent/tasks/{id}/report",
@@ -275,14 +275,8 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
                  axum::extract::Path(id): axum::extract::Path<i64>,
                  axum::Json(rep): axum::Json<ims::queue::dispatch::Report>| async move {
                     let tx = st.runner.event_sender();
-                    let ack = apply_report(
-                        &st.db,
-                        &tx,
-                        id,
-                        rep,
-                        st.cfg.lease_secs,
-                        st.cfg.retry_limit,
-                    );
+                    let ack =
+                        apply_report(&st.db, &tx, id, rep, st.cfg.lease_secs, st.cfg.retry_limit);
                     if ack == ims::queue::dispatch::Ack::Applied {
                         // Terminal accepted: release the credential
                         let _ = st.runner.drop_creds(id);
@@ -311,7 +305,7 @@ async fn dispatcher_app(db: Arc<Mutex<Sqlite>>, runner: Arc<Runner>) -> String {
 
 fn agent_config(base: &str) -> Arc<AgentConfig> {
     Arc::new(AgentConfig {
-            agent_id: "net-a".to_string(),
+        agent_id: "net-a".to_string(),
         dispatcher_url: base.to_string(),
         token: "t0".into(),
         poll_interval: Duration::from_millis(10),
@@ -342,9 +336,21 @@ async fn queued_tasks_run_concurrently_up_to_max_running() {
         max_observed: max_observed.clone(),
     });
 
-    let id1 = submit(&runner, "192.0.2.171", vec![anchored_model("Qwen", "A", false)]);
-    let id2 = submit(&runner, "192.0.2.172", vec![anchored_model("Qwen", "B", false)]);
-    let id3 = submit(&runner, "192.0.2.173", vec![anchored_model("Qwen", "C", false)]);
+    let id1 = submit(
+        &runner,
+        "192.0.2.171",
+        vec![anchored_model("Qwen", "A", false)],
+    );
+    let id2 = submit(
+        &runner,
+        "192.0.2.172",
+        vec![anchored_model("Qwen", "B", false)],
+    );
+    let id3 = submit(
+        &runner,
+        "192.0.2.173",
+        vec![anchored_model("Qwen", "C", false)],
+    );
 
     // Drive the tasks through the real run_agent loop (Semaphore gate),
     // then stop it once every task has been finished
@@ -552,12 +558,23 @@ async fn two_agents_route_tasks_to_their_network() {
     // net-b claims first: it must NOT pick up net-a's task even though that
     // task is older (lower id)
     let client_b = Arc::new(Client::new(&base, "t0", "net-b").unwrap());
-    let claimed_b = client_b.claim().await.unwrap().expect("net-b gets its own task");
-    assert_eq!(claimed_b.id, b_task, "routed task invisible to other agents");
+    let claimed_b = client_b
+        .claim()
+        .await
+        .unwrap()
+        .expect("net-b gets its own task");
+    assert_eq!(
+        claimed_b.id, b_task,
+        "routed task invisible to other agents"
+    );
 
     // net-a gets its own task next
     let client_a = Arc::new(Client::new(&base, "t0", "net-a").unwrap());
-    let claimed_a = client_a.claim().await.unwrap().expect("net-a gets its own task");
+    let claimed_a = client_a
+        .claim()
+        .await
+        .unwrap()
+        .expect("net-a gets its own task");
     assert_eq!(claimed_a.id, a_task);
 
     // Run both tasks through the real execute_task path
@@ -587,8 +604,14 @@ async fn two_agents_route_tasks_to_their_network() {
     // the same mutex
     {
         let g = db.lock().unwrap();
-        assert_eq!(g.get_task(a_task).unwrap().agent_id.as_deref(), Some("net-a"));
-        assert_eq!(g.get_task(b_task).unwrap().agent_id.as_deref(), Some("net-b"));
+        assert_eq!(
+            g.get_task(a_task).unwrap().agent_id.as_deref(),
+            Some("net-a")
+        );
+        assert_eq!(
+            g.get_task(b_task).unwrap().agent_id.as_deref(),
+            Some("net-b")
+        );
     }
 
     // Neither agent can claim anything now: queue drained for both

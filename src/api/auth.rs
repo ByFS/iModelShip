@@ -23,9 +23,20 @@ pub struct Session {
 pub fn session_from(jar: &PrivateCookieJar) -> Result<Session, StatusCode> {
     let raw = jar.get("session").ok_or(StatusCode::UNAUTHORIZED)?;
     let v: Value = serde_json::from_str(raw.value()).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let id = v.get("id").and_then(|x| x.as_i64()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let name = v.get("name").and_then(|x| x.as_str()).ok_or(StatusCode::UNAUTHORIZED)?.to_string();
-    let role = v.get("role").and_then(|x| x.as_str()).ok_or(StatusCode::UNAUTHORIZED)?.to_string();
+    let id = v
+        .get("id")
+        .and_then(|x| x.as_i64())
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let name = v
+        .get("name")
+        .and_then(|x| x.as_str())
+        .ok_or(StatusCode::UNAUTHORIZED)?
+        .to_string();
+    let role = v
+        .get("role")
+        .and_then(|x| x.as_str())
+        .ok_or(StatusCode::UNAUTHORIZED)?
+        .to_string();
     Ok(Session { id, name, role })
 }
 
@@ -103,11 +114,23 @@ pub async fn login(
 ) -> Response {
     let db = st.db.lock().unwrap();
     let Some((id, role, hash)) = db.get_user(&body.name) else {
-        return commit(jar, (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad credentials"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "bad credentials"})),
+            ),
+        );
     };
     drop(db);
     if !pw::verify_password(&body.pass, &hash) {
-        return commit(jar, (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad credentials"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "bad credentials"})),
+            ),
+        );
     }
     let payload = json!({"id": id, "name": body.name, "role": role});
     // HttpOnly keeps the signed session out of document.cookie (XSS
@@ -121,7 +144,10 @@ pub async fn login(
         .same_site(SameSite::Lax)
         .build();
     let jar = jar.add(cookie);
-    commit(jar, Json(json!({"name": payload["name"], "role": payload["role"]})))
+    commit(
+        jar,
+        Json(json!({"name": payload["name"], "role": payload["role"]})),
+    )
 }
 
 /// `POST /api/logout`
@@ -133,16 +159,16 @@ pub async fn logout(jar: PrivateCookieJar) -> Response {
 /// `GET /api/me`
 pub async fn me(jar: PrivateCookieJar) -> Response {
     match session_from(&jar) {
-        Ok(s) => commit(jar, Json(json!({"id": s.id, "name": s.name, "role": s.role}))),
+        Ok(s) => commit(
+            jar,
+            Json(json!({"id": s.id, "name": s.name, "role": s.role})),
+        ),
         Err(code) => commit(jar, (code, Json(json!({"error": "unauthorized"})))),
     }
 }
 
 /// `GET /api/users` (admin only)
-pub async fn list_users(
-    State(st): State<AppState>,
-    jar: PrivateCookieJar,
-) -> Response {
+pub async fn list_users(State(st): State<AppState>, jar: PrivateCookieJar) -> Response {
     let s = match session_from(&jar) {
         Ok(s) => s,
         Err(code) => return commit(jar, (code, Json(json!({"error": "unauthorized"})))),
@@ -176,9 +202,18 @@ pub async fn create_user(
     let role = role_or_default(&body.role);
     let hash = pw::hash_password(&body.pass);
     if db.insert_user(&body.name, &role, &hash) {
-        commit(jar, (StatusCode::CREATED, Json(json!({"name": body.name, "role": role}))))
+        commit(
+            jar,
+            (
+                StatusCode::CREATED,
+                Json(json!({"name": body.name, "role": role})),
+            ),
+        )
     } else {
-        commit(jar, (StatusCode::CONFLICT, Json(json!({"error": "name taken"}))))
+        commit(
+            jar,
+            (StatusCode::CONFLICT, Json(json!({"error": "name taken"}))),
+        )
     }
 }
 
@@ -197,17 +232,33 @@ pub async fn delete_user(
     }
     let mut db = st.db.lock().unwrap();
     // Guard: cannot delete the last remaining admin.
-    let admins = db.list_users().into_iter().filter(|(_, _, r)| r == "admin").count();
+    let admins = db
+        .list_users()
+        .into_iter()
+        .filter(|(_, _, r)| r == "admin")
+        .count();
     let Some((_, role, _)) = db.get_user_by_id(id) else {
-        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))));
+        return commit(
+            jar,
+            (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))),
+        );
     };
     if role == "admin" && admins <= 1 {
-        return commit(jar, (StatusCode::CONFLICT, Json(json!({"error": "cannot delete last admin"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::CONFLICT,
+                Json(json!({"error": "cannot delete last admin"})),
+            ),
+        );
     }
     if db.delete_user(id).is_ok() {
         commit(jar, StatusCode::NO_CONTENT)
     } else {
-        commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))))
+        commit(
+            jar,
+            (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))),
+        )
     }
 }
 
@@ -228,19 +279,35 @@ pub async fn change_role(
     let mut db = st.db.lock().unwrap();
     let role = role_or_default(&body.role);
     let Some((_, cur_role, _)) = db.get_user_by_id(id) else {
-        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))));
+        return commit(
+            jar,
+            (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))),
+        );
     };
     // Demoting the last admin is refused.
     if cur_role == "admin" && role != "admin" {
-        let admins = db.list_users().into_iter().filter(|(_, _, r)| r == "admin").count();
+        let admins = db
+            .list_users()
+            .into_iter()
+            .filter(|(_, _, r)| r == "admin")
+            .count();
         if admins <= 1 {
-            return commit(jar, (StatusCode::CONFLICT, Json(json!({"error": "cannot demote last admin"}))));
+            return commit(
+                jar,
+                (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": "cannot demote last admin"})),
+                ),
+            );
         }
     }
     if db.set_user_role(id, &role).is_ok() {
         commit(jar, StatusCode::NO_CONTENT)
     } else {
-        commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))))
+        commit(
+            jar,
+            (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))),
+        )
     }
 }
 
@@ -256,11 +323,23 @@ pub async fn change_password(
     };
     let db = st.db.lock().unwrap();
     let Some((_, _, cur_hash)) = db.get_user(&s.name) else {
-        return commit(jar, (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "unauthorized"})),
+            ),
+        );
     };
     drop(db);
     if !pw::verify_password(&body.old_pass, &cur_hash) {
-        return commit(jar, (StatusCode::BAD_REQUEST, Json(json!({"error": "wrong old password"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "wrong old password"})),
+            ),
+        );
     }
     let mut db = st.db.lock().unwrap();
     let hash = pw::hash_password(&body.new_pass);

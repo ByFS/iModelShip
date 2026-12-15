@@ -183,12 +183,20 @@ impl UnauthorizedExit {
 /// concurrently. Exits the process after `UNAUTHORIZED_EXIT_LIMIT`
 /// consecutive unauthorized claims (revoked credential); every other
 /// error is logged and retried on the next poll.
-pub async fn run_agent(cfg: Arc<AgentConfig>, exec: Arc<dyn TaskExecutor>, client: Arc<Client>) -> ! {
+pub async fn run_agent(
+    cfg: Arc<AgentConfig>,
+    exec: Arc<dyn TaskExecutor>,
+    client: Arc<Client>,
+) -> ! {
     let gate = Arc::new(Semaphore::new(cfg.max_running));
     let mut unauthorized = UnauthorizedExit::default();
     loop {
         // Acquire before claiming so concurrency is capped at claim time
-        let permit = gate.clone().acquire_owned().await.expect("semaphore closed");
+        let permit = gate
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("semaphore closed");
         let claimed = match client.claim().await {
             Ok(Some(c)) => {
                 unauthorized.record(None);
@@ -246,7 +254,11 @@ pub async fn execute_task(
     claimed: Claimed,
 ) -> Result<(), ClientError> {
     let ctx = ExecContext::from_claim(&claimed, &cfg);
-    let rep = Arc::new(Reporter::new(client.clone(), claimed.id, claimed.generation));
+    let rep = Arc::new(Reporter::new(
+        client.clone(),
+        claimed.id,
+        claimed.generation,
+    ));
 
     // ModelInfo for the transfer/verify phases (files/size from the claim)
     let models: Vec<ModelInfo> = claimed
@@ -306,9 +318,22 @@ pub async fn execute_task(
     }
     if let Err(e) = exec.connect(&ctx).await {
         heartbeat.abort();
-        return fail(&rep, &exec, &ctx, "connect", e, t_task.elapsed().as_secs_f64()).await;
+        return fail(
+            &rep,
+            &exec,
+            &ctx,
+            "connect",
+            e,
+            t_task.elapsed().as_secs_f64(),
+        )
+        .await;
     }
-    tracing::info!("task {}: target leg open ({}@{})", ctx.task_id, ctx.target_user, ctx.target_ip);
+    tracing::info!(
+        "task {}: target leg open ({}@{})",
+        ctx.task_id,
+        ctx.target_user,
+        ctx.target_ip
+    );
 
     // Phase 2: install the ephemeral key
     let form = SendForm {
@@ -324,9 +349,21 @@ pub async fn execute_task(
         heartbeat.abort();
         // Key injection happens over the target leg: a failure here is
         // still the connect leg in spirit; the board shows it as connect
-        return fail(&rep, &exec, &ctx, "connect", e, t_task.elapsed().as_secs_f64()).await;
+        return fail(
+            &rep,
+            &exec,
+            &ctx,
+            "connect",
+            e,
+            t_task.elapsed().as_secs_f64(),
+        )
+        .await;
     }
-    tracing::info!("task {}: ephemeral key installed (marker ims-task-{})", ctx.task_id, ctx.task_id);
+    tracing::info!(
+        "task {}: ephemeral key installed (marker ims-task-{})",
+        ctx.task_id,
+        ctx.task_id
+    );
 
     // Phases 3-4: transfer, then verify
     let form = SendForm {
@@ -372,7 +409,6 @@ pub async fn execute_task(
     if let Ok(e) = hb_res_rx.try_recv() {
         return cleanup_on_conflict(&exec, &ctx, e).await;
     }
-
 
     // Phase 5: remove the ephemeral key, then report the terminal state
     let mut final_logs = Vec::new();
@@ -445,7 +481,11 @@ async fn transfer_and_verify(
             ctx.task_id,
             idx + 1,
             models.len(),
-            if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+            if m.platform.is_empty() {
+                String::new()
+            } else {
+                format!("{}/", m.platform)
+            },
             m.name
         );
         // Per-model phase boundary: the start line carries what, how
@@ -495,7 +535,9 @@ async fn transfer_and_verify(
             let fire = {
                 let mut last = last.borrow_mut();
                 let now = std::time::Instant::now();
-                let time_ok = last.0.is_none_or(|t| now.duration_since(t).as_millis() >= 500);
+                let time_ok = last
+                    .0
+                    .is_none_or(|t| now.duration_since(t).as_millis() >= 500);
                 let step_ok = overall - last.1 >= 0.01;
                 if time_ok || step_ok {
                     *last = (Some(now), overall);
@@ -525,7 +567,11 @@ async fn transfer_and_verify(
         tracing::info!(
             "task {}: transfer done: {}{} ({} bytes, {:.1}s, {:.0} MB/s avg)",
             ctx.task_id,
-            if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+            if m.platform.is_empty() {
+                String::new()
+            } else {
+                format!("{}/", m.platform)
+            },
             m.name,
             m.size_bytes,
             t_model.elapsed().as_secs_f64(),
@@ -592,10 +638,7 @@ async fn transfer_and_verify(
         rep.send(form)
             .await
             .map_err(|e| ("verify", e.to_string()))?;
-        let report = exec
-            .verify(ctx, m)
-            .await
-            .map_err(|e| ("verify", e))?;
+        let report = exec.verify(ctx, m).await.map_err(|e| ("verify", e))?;
         // One standardized line for the verdict, then the third-party
         // iCheck output, one detail line each
         let mut logs = vec![if report.result == VerifyResult::Fail {
@@ -629,7 +672,11 @@ async fn transfer_and_verify(
             tracing::warn!(
                 "task {}: verify FAILED: {}{} ({} passed, {} failed)",
                 ctx.task_id,
-                if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+                if m.platform.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}/", m.platform)
+                },
                 m.name,
                 report.passed,
                 report.failed
@@ -638,7 +685,11 @@ async fn transfer_and_verify(
             tracing::info!(
                 "task {}: verify pass: {}{} ({} files, {} passed)",
                 ctx.task_id,
-                if m.platform.is_empty() { String::new() } else { format!("{}/", m.platform) },
+                if m.platform.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}/", m.platform)
+                },
                 m.name,
                 report.files,
                 report.passed
@@ -743,7 +794,10 @@ mod cap_tests {
     #[test]
     fn cap_logs_keeps_under_limit_unchanged() {
         let logs = vec!["a".repeat(100), "b".repeat(100)];
-        assert_eq!(cap_logs(logs, 512 * 1024), vec!["a".repeat(100), "b".repeat(100)]);
+        assert_eq!(
+            cap_logs(logs, 512 * 1024),
+            vec!["a".repeat(100), "b".repeat(100)]
+        );
     }
 
     /// Exactly at the cap: no truncation, no marker.

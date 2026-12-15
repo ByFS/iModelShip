@@ -17,7 +17,11 @@ fn parses_plain_progress2_line() {
 
 #[test]
 fn parses_carriage_return_prefixed_line() {
-    assert_progress("\r  123,456,789  42%  88.00MB/s   0:00:08", 123_456_789, 0.42);
+    assert_progress(
+        "\r  123,456,789  42%  88.00MB/s   0:00:08",
+        123_456_789,
+        0.42,
+    );
 }
 
 #[test]

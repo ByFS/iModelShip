@@ -107,10 +107,7 @@ pub async fn get_task(
     Ok(Json(v))
 }
 
-pub async fn create_task(
-    State(st): State<AppState>,
-    Json(body): Json<CreateTask>,
-) -> Response {
+pub async fn create_task(State(st): State<AppState>, Json(body): Json<CreateTask>) -> Response {
     // Every model field becomes a path segment on both machines. Reject
     // traversal and separator tricks before the task enters the queue;
     // author/name must be one safe segment, platform may be empty

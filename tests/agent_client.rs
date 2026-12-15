@@ -40,7 +40,11 @@ fn fake_dispatcher(
                 let body = axum::body::to_bytes(req.into_body(), usize::MAX)
                     .await
                     .unwrap_or_default();
-                claim_seen.lock().unwrap().push((auth, agent_hdr, String::from_utf8_lossy(&body).into_owned()));
+                claim_seen.lock().unwrap().push((
+                    auth,
+                    agent_hdr,
+                    String::from_utf8_lossy(&body).into_owned(),
+                ));
                 if claim_status == StatusCode::NO_CONTENT {
                     (claim_status, "").into_response()
                 } else {
@@ -72,15 +76,12 @@ fn fake_dispatcher(
                 let body = axum::body::to_bytes(req.into_body(), usize::MAX)
                     .await
                     .unwrap_or_default();
-                report_seen
-                    .lock()
-                    .unwrap()
-                    .push((auth, None, String::from_utf8_lossy(&body).into_owned()));
-                (
-                    report_status,
-                    axum::Json(serde_json::json!({})),
-                )
-                    .into_response()
+                report_seen.lock().unwrap().push((
+                    auth,
+                    None,
+                    String::from_utf8_lossy(&body).into_owned(),
+                ));
+                (report_status, axum::Json(serde_json::json!({}))).into_response()
             }),
         )
         .route(
@@ -94,7 +95,11 @@ fn fake_dispatcher(
                 let body = axum::body::to_bytes(req.into_body(), usize::MAX)
                     .await
                     .unwrap_or_default();
-                seen.lock().unwrap().push((auth, None, String::from_utf8_lossy(&body).into_owned()));
+                seen.lock().unwrap().push((
+                    auth,
+                    None,
+                    String::from_utf8_lossy(&body).into_owned(),
+                ));
                 (StatusCode::OK, axum::Json(serde_json::json!({}))).into_response()
             }),
         )
@@ -186,17 +191,17 @@ async fn client_reports_and_pushes_catalog() {
     };
     client.report(7, &rep).await.unwrap();
 
-    client
-        .push_catalog(&[], false)
-        .await
-        .unwrap();
+    client.push_catalog(&[], false).await.unwrap();
 
     let calls = seen.lock().unwrap();
     assert_eq!(calls.len(), 2, "one report + one catalog call");
     assert_eq!(calls[0].0.as_deref(), Some("Bearer t0"));
     assert_eq!(calls[1].0.as_deref(), Some("Bearer t0"));
     let report_body: serde_json::Value = serde_json::from_str(&calls[0].2).unwrap();
-    assert_eq!(report_body["state"], "transfer", "Report serializes lowercase");
+    assert_eq!(
+        report_body["state"], "transfer",
+        "Report serializes lowercase"
+    );
 }
 
 #[tokio::test]

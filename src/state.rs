@@ -100,7 +100,6 @@ impl CatalogCache {
     }
 }
 
-
 /// The authenticated agent identity for one request, injected by the
 /// agent-token middleware. Handlers trust this, never the self-reported
 /// `x-ims-agent-id` header.
@@ -139,7 +138,6 @@ impl AppState {
         }
     }
 }
-
 
 impl Clone for AppState {
     fn clone(&self) -> Self {

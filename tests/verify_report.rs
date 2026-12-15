@@ -30,7 +30,9 @@ Result: FAIL
     assert!(matches!(r.result, VerifyResult::Fail));
     assert_eq!(r.lines.len(), 3);
     assert!(r.lines.contains(&"[PASS]  config.json".to_string()));
-    assert!(r.lines.contains(&"[FAIL]  model-00003-of-00012.safetensors".to_string()));
+    assert!(r
+        .lines
+        .contains(&"[FAIL]  model-00003-of-00012.safetensors".to_string()));
     assert!(r.lines.contains(&"[ADDED] stray.bin".to_string()));
 }
 

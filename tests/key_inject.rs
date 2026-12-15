@@ -14,10 +14,7 @@ fn inject_line_appends_and_is_idempotent() {
 
 #[test]
 fn inject_line_keeps_existing_lines_order() {
-    let lines = vec![
-        "a-key".to_string(),
-        "b-key".to_string(),
-    ];
+    let lines = vec!["a-key".to_string(), "b-key".to_string()];
     let out = inject_line(&lines, "c-key # ims-task-1");
     assert_eq!(out[0], "a-key");
     assert_eq!(out[1], "b-key");
@@ -71,10 +68,19 @@ use ims::exec::ssh::{build_keys_update, KeyOp};
 fn keys_update_script_adds_key_atomically() {
     let script = build_keys_update(&KeyOp::Add("ssh-ed25519 BBB marker # ims-task-7"));
     assert!(script.contains("flock"), "script holds a lock: {script}");
-    assert!(script.contains("mv"), "script replaces via atomic mv: {script}");
+    assert!(
+        script.contains("mv"),
+        "script replaces via atomic mv: {script}"
+    );
     // The key material travels base64-encoded inside the one exec
-    assert!(!script.contains("ssh-ed25519 BBB"), "key must not appear raw: {script}");
-    assert!(script.contains("base64 -d"), "payload decoded inside the exec: {script}");
+    assert!(
+        !script.contains("ssh-ed25519 BBB"),
+        "key must not appear raw: {script}"
+    );
+    assert!(
+        script.contains("base64 -d"),
+        "payload decoded inside the exec: {script}"
+    );
 }
 
 #[test]
@@ -83,18 +89,30 @@ fn keys_update_script_add_is_idempotent() {
     let s1 = build_keys_update(&KeyOp::Add("ssh-ed25519 BBB marker # ims-task-7"));
     let s2 = build_keys_update(&KeyOp::Add("ssh-ed25519 BBB marker # ims-task-7"));
     assert_eq!(s1, s2);
-    assert!(s1.contains("grep"), "re-add is guarded by a presence check: {s1}");
+    assert!(
+        s1.contains("grep"),
+        "re-add is guarded by a presence check: {s1}"
+    );
 }
 
 #[test]
 fn keys_update_script_remove_targets_marker_only() {
     let script = build_keys_update(&KeyOp::Remove("ims-task-7"));
     assert!(script.contains("flock"), "script holds a lock: {script}");
-    assert!(script.contains("mv"), "script replaces via atomic mv: {script}");
+    assert!(
+        script.contains("mv"),
+        "script replaces via atomic mv: {script}"
+    );
     // The awk program compares the text AFTER the first '#', so the marker
     // matches only as a trailing comment, never as a substring of key body
-    assert!(script.contains("index($0, \"#\")"), "marker is anchored to the trailing comment: {script}");
-    assert!(script.contains("-v m='ims-task-7'"), "marker travels as a quoted awk variable: {script}");
+    assert!(
+        script.contains("index($0, \"#\")"),
+        "marker is anchored to the trailing comment: {script}"
+    );
+    assert!(
+        script.contains("-v m='ims-task-7'"),
+        "marker travels as a quoted awk variable: {script}"
+    );
 }
 
 #[test]
@@ -102,7 +120,10 @@ fn keys_update_script_preserves_other_lines_on_add() {
     let script = build_keys_update(&KeyOp::Add("ssh-ed25519 BBB marker # ims-task-7"));
     // cat the existing file back in (with a newline guard), append only the
     // new key when absent
-    assert!(script.contains("cat"), "existing content is carried over: {script}");
+    assert!(
+        script.contains("cat"),
+        "existing content is carried over: {script}"
+    );
 }
 
 #[test]
@@ -129,7 +150,10 @@ fn keys_update_script_has_no_bashisms_or_lock_unlink() {
     assert!(!add.contains("rm -f"), "lock file is never removed: {add}");
     assert!(add.contains("flock"), "lock still taken: {add}");
     // The newline guard that prevents corrupting the last existing line
-    assert!(add.contains("tail -c1"), "final-newline guard present: {add}");
+    assert!(
+        add.contains("tail -c1"),
+        "final-newline guard present: {add}"
+    );
 }
 
 #[cfg(unix)]
@@ -154,10 +178,7 @@ fn keys_update_add_executes_cleanly_on_posix_shells() {
         // already present: idempotent, no duplicate
         (present.as_str(), present.clone()),
         // two keys without final newline
-        (
-            "k1 a\nk2 b",
-            format!("k1 a\nk2 b\n{keyline}\n"),
-        ),
+        ("k1 a\nk2 b", format!("k1 a\nk2 b\n{keyline}\n")),
     ];
 
     let shells = ["bash", "dash", "sh"];

@@ -93,7 +93,10 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
     };
 
     println!("ims-agent SSH probe — the exact production russh path");
-    println!("target: {}@{} (command: {:?})", spec.user, spec.host, spec.cmd);
+    println!(
+        "target: {}@{} (command: {:?})",
+        spec.user, spec.host, spec.cmd
+    );
 
     let t0 = std::time::Instant::now();
     println!("[1/3] connecting (russh client, same config as transfers)...");
@@ -103,11 +106,16 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
             Ssh::connect_with_key(&spec.host, &spec.user, path).await
         }
         None => {
-            println!("      auth: password ({} characters)", spec.pass.as_ref().map(|p| p.len()).unwrap_or(0));
+            println!(
+                "      auth: password ({} characters)",
+                spec.pass.as_ref().map(|p| p.len()).unwrap_or(0)
+            );
             let pass = match &spec.pass {
                 Some(p) => Some(p.as_str()),
                 None => {
-                    eprintln!("probe failed: no password. Pass --pass ENV_VAR_NAME or --key KEY_PATH");
+                    eprintln!(
+                        "probe failed: no password. Pass --pass ENV_VAR_NAME or --key KEY_PATH"
+                    );
                     return Ok(Some(2));
                 }
             };
@@ -129,7 +137,10 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
     let t1 = std::time::Instant::now();
     let exec_code = match ssh.exec(&spec.cmd).await {
         Ok((code, stdout, stderr)) => {
-            println!("      exec finished in {:?}, exit code {code}", t1.elapsed());
+            println!(
+                "      exec finished in {:?}, exit code {code}",
+                t1.elapsed()
+            );
             println!("[3/3] output:");
             if !stdout.trim().is_empty() {
                 println!("      stdout: {}", stdout.trim());
@@ -141,7 +152,9 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
         }
         Err(e) => {
             eprintln!("      exec FAILED: {e}");
-            eprintln!("probe reproduced the failure — the diagnostics above tell where the channel broke");
+            eprintln!(
+                "probe reproduced the failure — the diagnostics above tell where the channel broke"
+            );
             return Ok(Some(1));
         }
     };
@@ -161,7 +174,10 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
             return Ok(Some(1));
         }
     };
-    println!("      key generated ({}-byte public line)", key.authorized_keys_line.len());
+    println!(
+        "      key generated ({}-byte public line)",
+        key.authorized_keys_line.len()
+    );
 
     println!("[full] install_key: injecting into authorized_keys on the target...");
     let t2 = std::time::Instant::now();
@@ -188,7 +204,9 @@ pub async fn maybe_run(args: &[String]) -> anyhow::Result<Option<i32>> {
     match ssh.remove_key(&key.marker).await {
         Ok(()) => {
             println!("      removed in {:?} (target left clean)", t3.elapsed());
-            println!("probe --full OK — connect, exec AND key injection all work against this target");
+            println!(
+                "probe --full OK — connect, exec AND key injection all work against this target"
+            );
             Ok(Some(if exec_code == 0 { 0 } else { exec_code }))
         }
         Err(e) => {
@@ -225,7 +243,10 @@ mod tests {
             .expect("spec");
         assert_eq!(spec.host, "192.0.2.20");
         assert_eq!(spec.user, "root");
-        assert_eq!(spec.cmd, "uname -m", "default command is the production one");
+        assert_eq!(
+            spec.cmd, "uname -m",
+            "default command is the production one"
+        );
         assert!(!spec.full, "plain probe does not touch authorized_keys");
         assert!(spec.pass.is_none());
         assert!(spec.key.is_none());
@@ -240,7 +261,14 @@ mod tests {
         // And it combines with the other flags in any order
         std::env::set_var("IMS_TEST_PROBE_PW_FULL", "pw");
         let spec = parse_args(&argv(&[
-            "--probe-ssh", "h", "u", "--full", "--pass", "IMS_TEST_PROBE_PW_FULL", "--cmd", "id",
+            "--probe-ssh",
+            "h",
+            "u",
+            "--full",
+            "--pass",
+            "IMS_TEST_PROBE_PW_FULL",
+            "--cmd",
+            "id",
         ]))
         .unwrap()
         .expect("spec");
@@ -254,7 +282,13 @@ mod tests {
     fn flags_parse_in_any_position() {
         std::env::set_var("IMS_TEST_PROBE_PW", "swordfish");
         let spec = parse_args(&argv(&[
-            "--probe-ssh", "h", "u", "--cmd", "id", "--pass", "IMS_TEST_PROBE_PW",
+            "--probe-ssh",
+            "h",
+            "u",
+            "--cmd",
+            "id",
+            "--pass",
+            "IMS_TEST_PROBE_PW",
         ]))
         .unwrap()
         .expect("spec");
@@ -276,7 +310,13 @@ mod tests {
 
     #[test]
     fn missing_pass_env_is_rejected() {
-        assert!(parse_args(&argv(&["--probe-ssh", "h", "u", "--pass", "IMS_DEFINITELY_UNSET_XYZ"]))
-            .is_err());
+        assert!(parse_args(&argv(&[
+            "--probe-ssh",
+            "h",
+            "u",
+            "--pass",
+            "IMS_DEFINITELY_UNSET_XYZ"
+        ]))
+        .is_err());
     }
 }

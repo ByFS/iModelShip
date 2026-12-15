@@ -76,7 +76,9 @@ pub async fn report(
             // Terminal reports release the in-memory credential
             let done = {
                 let db = st.db.lock().unwrap();
-                db.get_task(id).map(|t| t.state == crate::store::db::State::Done).unwrap_or(false)
+                db.get_task(id)
+                    .map(|t| t.state == crate::store::db::State::Done)
+                    .unwrap_or(false)
             };
             if done {
                 st.runner.drop_creds(id);
@@ -141,8 +143,6 @@ fn touch_agent(
     }
 }
 
-
-
 /// Bearer-token middleware for every `/api/agent/*` route.
 ///
 /// Two auth paths, in order:
@@ -176,12 +176,16 @@ pub async fn require_agent_token(
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
         h.update(presented.as_bytes());
-        h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
+        h.finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     };
     let cached = st.token_cache.lock().unwrap().get(&hash).cloned();
     if let Some((_, agent_id)) = cached {
         let mut req = req;
-        req.extensions_mut().insert(crate::state::AgentIdentity(agent_id));
+        req.extensions_mut()
+            .insert(crate::state::AgentIdentity(agent_id));
         return next.run(req).await;
     }
     let registry_row = {
@@ -194,7 +198,8 @@ pub async fn require_agent_token(
             .unwrap()
             .insert(hash, (row.row_id, row.agent_id.clone()));
         let mut req = req;
-        req.extensions_mut().insert(crate::state::AgentIdentity(row.agent_id));
+        req.extensions_mut()
+            .insert(crate::state::AgentIdentity(row.agent_id));
         return next.run(req).await;
     }
 

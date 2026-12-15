@@ -88,14 +88,26 @@ pub fn parse_catalog_output(out: &str) -> Vec<ModelInfo> {
             continue;
         }
         let (platform, author, name) = if parts.len() >= 6 {
-            (parts[0].to_string(), parts[1].to_string(), parts[2].to_string())
+            (
+                parts[0].to_string(),
+                parts[1].to_string(),
+                parts[2].to_string(),
+            )
         } else {
             (String::new(), parts[0].to_string(), parts[1].to_string())
         };
         let (size, files, anchored) = if parts.len() >= 6 {
-            (parts[3].parse().unwrap_or(0), parts[4].parse().unwrap_or(0), parts[5] == "1")
+            (
+                parts[3].parse().unwrap_or(0),
+                parts[4].parse().unwrap_or(0),
+                parts[5] == "1",
+            )
         } else {
-            (parts[2].parse().unwrap_or(0), parts[3].parse().unwrap_or(0), parts[4] == "1")
+            (
+                parts[2].parse().unwrap_or(0),
+                parts[3].parse().unwrap_or(0),
+                parts[4] == "1",
+            )
         };
         models.push(ModelInfo {
             author,
@@ -133,11 +145,7 @@ async fn enumerate_ssh(cfg: &AgentConfig, host: &str) -> Result<Vec<ModelInfo>, 
     let script = catalog_script(&cfg.model_root);
     let ssh = tokio::time::timeout(
         Duration::from_secs(5),
-        crate::exec::ssh::Ssh::connect(
-            host,
-            &cfg.source_user,
-            cfg.source_pass.as_deref(),
-        ),
+        crate::exec::ssh::Ssh::connect(host, &cfg.source_user, cfg.source_pass.as_deref()),
     )
     .await
     .map_err(|_| format!("source connect timed out: {host}"))?
@@ -347,7 +355,12 @@ impl CatalogLoop {
                     matches!(e, CycleError::Push(_)) && !pushed_once
                 }
             };
-            tokio::time::sleep(if fast { RETRY_SECS_FAST } else { CATALOG_INTERVAL }).await;
+            tokio::time::sleep(if fast {
+                RETRY_SECS_FAST
+            } else {
+                CATALOG_INTERVAL
+            })
+            .await;
         }
     }
 }
@@ -372,7 +385,11 @@ mod dir_stats_tests {
         fs::write(model.join("b.bin"), vec![0u8; 200]).unwrap();
         fs::write(model.join("c.bin"), vec![0u8; 300]).unwrap();
         fs::write(model.join("leftover.lock"), vec![0u8; 400]).unwrap();
-        fs::write(model.join(".iCheck/anchor/anchor_hash.json"), vec![0u8; 500]).unwrap();
+        fs::write(
+            model.join(".iCheck/anchor/anchor_hash.json"),
+            vec![0u8; 500],
+        )
+        .unwrap();
         fs::write(model.join(".git/config"), vec![0u8; 600]).unwrap();
         fs::write(model.join("__pycache__/m.cpython-313.pyc"), vec![0u8; 700]).unwrap();
         let (size, files) = dir_stats(&model);

@@ -4,9 +4,9 @@
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum_extra::extract::cookie::PrivateCookieJar;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use axum_extra::extract::cookie::PrivateCookieJar;
 use serde_json::json;
 
 use crate::api::auth::{commit, require_admin, session_from};
@@ -86,7 +86,11 @@ pub fn generate_agent_token() -> (String, String) {
     let plaintext = format!("ims_{}", base64_url_nopad(&bytes));
     let mut h = Sha256::new();
     h.update(plaintext.as_bytes());
-    let hash = h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let hash = h
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
     (plaintext, hash)
 }
 
@@ -120,7 +124,13 @@ pub async fn create_agent_token(
     }
     let agent_id = body.agent_id.trim().to_string();
     if agent_id.is_empty() {
-        return commit(jar, (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error": "agent_id must not be empty"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"error": "agent_id must not be empty"})),
+            ),
+        );
     }
     let (plaintext, hash) = generate_agent_token();
     let row_id = {
@@ -128,7 +138,13 @@ pub async fn create_agent_token(
         match db.insert_agent_token(&agent_id, &hash, now_ts()) {
             Ok(id) => id,
             Err(e) => {
-                return commit(jar, (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("store failure: {e}")}))))
+                return commit(
+                    jar,
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"error": format!("store failure: {e}")})),
+                    ),
+                )
             }
         }
     };
@@ -196,7 +212,13 @@ pub async fn revoke_agent_token(
         db.revoke_agent_token(row_id).unwrap_or(false)
     };
     if !revoked {
-        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such active credential"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "no such active credential"})),
+            ),
+        );
     }
     // Evict the auth cache entries pointing at this row (the key is the
     // token hash; find it via the row we just revoked) and drop the
@@ -239,19 +261,31 @@ pub async fn delete_agent_token(
     // The row must exist and already be revoked
     let (exists, revoked) = {
         let db = st.db.lock().unwrap();
-        let row = db.list_agent_tokens().into_iter().find(|r| r.row_id == row_id);
+        let row = db
+            .list_agent_tokens()
+            .into_iter()
+            .find(|r| r.row_id == row_id);
         match row {
             Some(r) => (true, r.revoked_at.is_some()),
             None => (false, false),
         }
     };
     if !exists {
-        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such credential"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "no such credential"})),
+            ),
+        );
     }
     if !revoked {
         return commit(
             jar,
-            (StatusCode::CONFLICT, Json(json!({"error": "revoke the credential before deleting it"}))),
+            (
+                StatusCode::CONFLICT,
+                Json(json!({"error": "revoke the credential before deleting it"})),
+            ),
         );
     }
     let deleted = {
@@ -259,7 +293,13 @@ pub async fn delete_agent_token(
         db.delete_agent_token(row_id).unwrap_or(false)
     };
     if !deleted {
-        return commit(jar, (StatusCode::NOT_FOUND, Json(json!({"error": "no such credential"}))));
+        return commit(
+            jar,
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "no such credential"})),
+            ),
+        );
     }
     commit(jar, StatusCode::NO_CONTENT.into_response())
 }

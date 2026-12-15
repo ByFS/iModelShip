@@ -11,7 +11,11 @@ fn parse_progress2_shapes() {
     let p = parse_progress2("  123,456,789  42%  88.00MB/s   0:00:08").expect("parse");
     assert_eq!(p.bytes, 123_456_789);
     assert_eq!(p.percent, 0.42);
-    assert_eq!(p.rate, Some(88_000_000), "rsync's own smoothed rate, decimal units");
+    assert_eq!(
+        p.rate,
+        Some(88_000_000),
+        "rsync's own smoothed rate, decimal units"
+    );
     // Non-progress lines stay None
     assert!(parse_progress2("sending incremental file list").is_none());
     assert!(parse_progress2("").is_none());
@@ -27,8 +31,15 @@ fn parse_progress2_rate_units() {
     assert_eq!(rate("  100  10%  300.00kB/s   0:00:01"), Some(300_000));
     assert_eq!(rate("  100  10%  88.00MB/s   0:00:01"), Some(88_000_000));
     assert_eq!(rate("  100  10%  1.20GB/s   0:00:01"), Some(1_200_000_000));
-    assert_eq!(rate("  100  10%  0.50TB/s   0:00:01"), Some(500_000_000_000));
-    assert_eq!(rate("  100  10%  0.00kB/s   0:00:01"), Some(0), "idle start");
+    assert_eq!(
+        rate("  100  10%  0.50TB/s   0:00:01"),
+        Some(500_000_000_000)
+    );
+    assert_eq!(
+        rate("  100  10%  0.00kB/s   0:00:01"),
+        Some(0),
+        "idle start"
+    );
     // No rate column: the line still parses, rate is None
     assert_eq!(rate("  123,456,789  42%   0:00:08"), None);
 }
@@ -91,7 +102,12 @@ async fn run_rsync_streams_progress_line_by_line() {
     let _ = std::fs::remove_dir_all(&dir);
 
     // All three lines arrived, in order, with correct percents
-    assert_eq!(stamps.len(), 3, "every progress line delivered: {:?}", stamps);
+    assert_eq!(
+        stamps.len(),
+        3,
+        "every progress line delivered: {:?}",
+        stamps
+    );
     let percents: Vec<f32> = stamps.iter().map(|(p, _)| p.percent).collect();
     assert_eq!(percents, vec![0.10, 0.50, 0.90]);
 
@@ -121,7 +137,10 @@ fn throttle_threshold_logic() {
         // Same arms as the worker sink
         fn fire(&mut self, overall: f32) -> bool {
             let now = std::time::Instant::now();
-            let time_ok = self.last.0.map_or(true, |t| now.duration_since(t).as_millis() >= 500);
+            let time_ok = self
+                .last
+                .0
+                .map_or(true, |t| now.duration_since(t).as_millis() >= 500);
             let step_ok = overall - self.last.1 >= 0.01;
             if time_ok || step_ok {
                 self.last = (Some(now), overall);
@@ -132,7 +151,9 @@ fn throttle_threshold_logic() {
         }
     }
 
-    let mut th = Throttle { last: (None, f32::NEG_INFINITY) };
+    let mut th = Throttle {
+        last: (None, f32::NEG_INFINITY),
+    };
     // First sample always fires
     assert!(th.fire(0.0));
     // Sub-percent jumps within the window: suppressed
@@ -164,7 +185,11 @@ async fn live_real_rsync_streams_progress() {
     let keydir = format!("{base}/key");
     let src = format!("{base}/repo/Qwen/M1");
     let dst = format!("{base}/dst/Qwen");
-    for d in [&format!("{base}/repo/Qwen/M1"), &keydir, &format!("{base}/dst/Qwen")] {
+    for d in [
+        &format!("{base}/repo/Qwen/M1"),
+        &keydir,
+        &format!("{base}/dst/Qwen"),
+    ] {
         std::fs::create_dir_all(d).unwrap();
     }
     // 8MB of data: rsync shows a few progress lines
@@ -176,7 +201,15 @@ async fn live_real_rsync_streams_progress() {
         }
     }
     let out = std::process::Command::new("ssh-keygen")
-        .args(["-t", "ed25519", "-f", &format!("{keydir}/k"), "-N", "", "-q"])
+        .args([
+            "-t",
+            "ed25519",
+            "-f",
+            &format!("{keydir}/k"),
+            "-N",
+            "",
+            "-q",
+        ])
         .status()
         .unwrap();
     assert!(out.success());
@@ -185,21 +218,36 @@ async fn live_real_rsync_streams_progress() {
     std::fs::create_dir_all(&ssh_dir).unwrap();
     let ak = ssh_dir + "/authorized_keys";
     let existing = std::fs::read_to_string(&ak).unwrap_or_default();
-    let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&ak).unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&ak)
+        .unwrap();
     writeln!(f, "{pub_line}").unwrap();
     drop(f);
 
     let t0 = std::time::Instant::now();
     let mut stamps: Vec<(f32, std::time::Instant)> = Vec::new();
-    let res = ims::transfer::progress::run_rsync(&src, "127.0.0.1", &user, &dst, Some(&format!("{keydir}/k")), |p| {
-        stamps.push((p.percent, std::time::Instant::now()));
-    })
+    let res = ims::transfer::progress::run_rsync(
+        &src,
+        "127.0.0.1",
+        &user,
+        &dst,
+        Some(&format!("{keydir}/k")),
+        |p| {
+            stamps.push((p.percent, std::time::Instant::now()));
+        },
+    )
     .await;
     let total = t0.elapsed();
 
     // Cleanup the authorized_keys line
     let now = std::fs::read_to_string(&ak).unwrap_or_default();
-    let cleaned: String = now.lines().filter(|l| !l.contains(&pub_line[..40])).collect::<Vec<_>>().join("\n");
+    let cleaned: String = now
+        .lines()
+        .filter(|l| !l.contains(&pub_line[..40]))
+        .collect::<Vec<_>>()
+        .join("\n");
     std::fs::write(&ak, format!("{cleaned}\n")).unwrap();
     res.expect("real rsync over localhost ssh succeeds");
     assert!(
@@ -211,7 +259,10 @@ async fn live_real_rsync_streams_progress() {
     if stamps.len() >= 2 {
         let percents: Vec<f32> = stamps.iter().map(|(p, _)| *p).collect();
         for w in percents.windows(2) {
-            assert!(w[0] <= w[1] + f32::EPSILON, "progress monotonic: {percents:?}");
+            assert!(
+                w[0] <= w[1] + f32::EPSILON,
+                "progress monotonic: {percents:?}"
+            );
         }
         let last_stamp = stamps.last().unwrap().1;
         assert!(
@@ -221,7 +272,11 @@ async fn live_real_rsync_streams_progress() {
         );
     }
     let now = std::fs::read_to_string(&ak).unwrap_or_default();
-    let cleaned: String = now.lines().filter(|l| !l.contains(&pub_line[..40])).collect::<Vec<_>>().join("\n");
+    let cleaned: String = now
+        .lines()
+        .filter(|l| !l.contains(&pub_line[..40]))
+        .collect::<Vec<_>>()
+        .join("\n");
     std::fs::write(&ak, format!("{cleaned}\n")).unwrap();
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -233,9 +288,9 @@ async fn live_real_rsync_streams_progress() {
 /// path shape (the production failure the user hit).
 #[tokio::test]
 async fn real_executor_transfer_creates_missing_parents() {
+    use ims::agent::client::Claimed;
     use ims::agent::config::AgentConfig;
     use ims::agent::exec::{ExecContext, RealExecutor, TaskExecutor};
-    use ims::agent::client::Claimed;
     use ims::state::ModelInfo;
 
     let _guard = RSYNC_ENV_LOCK.lock().unwrap();
@@ -253,7 +308,15 @@ async fn real_executor_transfer_creates_missing_parents() {
     std::fs::create_dir_all(format!("{base}/repo/ModelScope/Qwen/M1")).unwrap();
     std::fs::write(format!("{base}/repo/ModelScope/Qwen/M1/w.bin"), b"hello").unwrap();
     std::process::Command::new("ssh-keygen")
-        .args(["-t", "ed25519", "-f", &format!("{keydir}/k"), "-N", "", "-q"])
+        .args([
+            "-t",
+            "ed25519",
+            "-f",
+            &format!("{keydir}/k"),
+            "-N",
+            "",
+            "-q",
+        ])
         .status()
         .unwrap();
     // Install the key for the local sshd, remove it at the end
@@ -261,7 +324,11 @@ async fn real_executor_transfer_creates_missing_parents() {
     let ssh_dir = std::env::var("HOME").unwrap() + "/.ssh";
     std::fs::create_dir_all(&ssh_dir).unwrap();
     let ak = ssh_dir + "/authorized_keys";
-    let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&ak).unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&ak)
+        .unwrap();
     use std::io::Write;
     writeln!(f, "{pub_line}").unwrap();
     drop(f);
@@ -320,7 +387,11 @@ async fn real_executor_transfer_creates_missing_parents() {
         "three-level path created from nothing, contents land in the model dir itself"
     );
     let now = std::fs::read_to_string(&ak).unwrap_or_default();
-    let cleaned: String = now.lines().filter(|l| !l.contains(&pub_line[..40])).collect::<Vec<_>>().join("\n");
+    let cleaned: String = now
+        .lines()
+        .filter(|l| !l.contains(&pub_line[..40]))
+        .collect::<Vec<_>>()
+        .join("\n");
     std::fs::write(&ak, format!("{cleaned}\n")).unwrap();
     let _ = std::fs::remove_dir_all(&base);
 }
