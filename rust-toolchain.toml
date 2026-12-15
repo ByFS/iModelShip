@@ -1,0 +1,7 @@
+# Pinned so CI, the printed binaries and local builds all share one
+# compiler; the musl targets are what the shipped artifacts are built for.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
