@@ -2,19 +2,19 @@
 """Reject commit messages that do not follow gitmoji + Angular.
 
 Install: cp scripts/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+Only guards local hand-written commits; --no-verify and web edits bypass it.
 """
 import re
 import sys
+import unicodedata
 
 TYPES = "build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test"
 SUBJECT = re.compile(rf"^({TYPES})(\([^)]+\))?!?: .+")
-CJK = re.compile(r"[\u4e00-\u9fff]")
-AI_SIGN = re.compile(r"(?i)co-authored-by:.*(claude|copilot|chatgpt|gemini)|generated with .*(claude|copilot)")
+AI_SIGN = re.compile(r"(?im)^\s*(co-authored-by|assisted-by)\s*:|^\s*generated with\b")
 
 
 def main() -> int:
-    path = sys.argv[1]
-    text = open(path, encoding="utf-8").read()
+    text = open(sys.argv[1], encoding="utf-8").read()
     subject = text.split("\n", 1)[0].strip()
 
     # GitHub's own merge commits are platform output, not hand-written.
@@ -24,11 +24,12 @@ def main() -> int:
         print("commit-msg: use '🔀 chore(merge): <source> into <target>' instead of the default merge message")
         return 1
 
-    if len(subject) < 2 or subject[0].isascii():
-        print("commit-msg: the subject must start with a gitmoji, e.g. '✨ feat(ui): ...'")
+    first = subject[:1]
+    if not first or unicodedata.category(first) not in ("So", "Sk"):
+        print("commit-msg: the subject must start with a gitmoji symbol, e.g. '✨ feat(ui): ...'")
         return 1
-    rest = subject[1:].lstrip("\ufe0f").strip()
-    if CJK.search(rest):
+    rest = subject[1:].lstrip("\ufe0f\u200d").strip()
+    if not rest.isascii():
         print("commit-msg: keep the subject in English; put Chinese notes in the body")
         return 1
     if not SUBJECT.match(rest):
