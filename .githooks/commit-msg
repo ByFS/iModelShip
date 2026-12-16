@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reject commit messages that do not follow gitmoji + Angular.
 
-Install: cp scripts/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+Install: git config core.hooksPath .githooks (one repository setting, shared by all worktrees)
 Only guards local hand-written commits; --no-verify and web edits bypass it.
 """
 import re
