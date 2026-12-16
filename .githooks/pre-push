@@ -1,0 +1,194 @@
+#!/bin/sh
+# iModelShip pre-push gate
+#
+# Two jobs, both local and dependency-free:
+#   1. every change to develop/main goes through a pull request
+#   2. the diff this push publishes is scanned for credentials
+#
+# Enabled by one repository setting, shared by every worktree:
+#   git config core.hooksPath .githooks
+#
+# Scan range:
+#   existing remote ref: remote_sha..local_sha
+#   new branch or tag:   merge-base(local_sha, origin/develop|origin/main)..local_sha
+# Only added lines are inspected. Paths under docs/ and tests/fixtures/ are
+# exempt when the line carries an obvious placeholder (...xxx, <...>, 模拟数据).
+#
+# Blocking: PEM private key headers, AWS AKIA/ASIA ids, GitHub tokens,
+# Slack xox*- tokens, sk- style API keys, credential assignments whose value
+# is 16+ characters. Warnings only: private IPv4 ranges, MAC addresses and
+# long digit strings (serial numbers).
+
+set -u
+
+# 40 zeros, built in chunks so this file never matches its own long-digit rule
+ZERO=0000000000
+ZERO=$ZERO$ZERO$ZERO$ZERO
+blocked=0
+scan_hits=0
+
+# Print blocking and warning findings for one diff, return 1 when it blocks.
+scan_range() {
+  _base=$1
+  _head=$2
+
+  git rev-parse --verify --quiet "$_base^{commit}" >/dev/null 2>&1 || {
+    echo "✗ pre-push: 无法解析扫描基线 $_base" >&2
+    return 2
+  }
+  git rev-parse --verify --quiet "$_head^{commit}" >/dev/null 2>&1 || {
+    echo "✗ pre-push: 无法解析待推送提交 $_head" >&2
+    return 2
+  }
+
+  _findings=$(
+    git diff --no-color --no-ext-diff --unified=0 "$_base" "$_head" | awk '
+      BEGIN {
+        path = ""
+        line = 0
+        bad = 0
+        pem = "-----BEGIN ([A-Z0-9]+ )?PRIVATE KEY( BLOCK)?-----"
+        aws = "(AKIA|ASIA)[0-9A-Z]{16}"
+        gh = "(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}"
+        slack = "xox[baprs]-[A-Za-z0-9-]{10,}"
+        sk = "sk-[A-Za-z0-9]{20,}"
+        cred = "(password|passwd|secret|token|api[_-]?key)[ \t\"\047]*[:=][ \t\"\047]*[a-z0-9._/+@-]{16,}"
+        private_ip = "(^|[^0-9.])(10\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|172\\.(1[6-9]|2[0-9]|3[01])\\.[0-9]{1,3}\\.[0-9]{1,3}|192\\.168\\.[0-9]{1,3}\\.[0-9]{1,3})([^0-9]|$)"
+        mac = "([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}"
+        sn = "[0-9]{16,}"
+      }
+      function exempt() {
+        return (path ~ /^docs\// || path ~ /^tests\/fixtures\//) && \
+          (index(text, "...xxx") > 0 || index(text, "模拟数据") > 0 || \
+           (index(text, "<") > 0 && index(text, ">") > 0))
+      }
+      function block(reason) {
+        bad = 1
+        printf "✗ %s:%d %s\n", path, line, reason
+      }
+      function warn(reason) {
+        printf "! %s:%d %s\n", path, line, reason
+      }
+      /^diff --git / { path = ""; next }
+      /^\+\+\+ / {
+        p = substr($0, 7)
+        if (p == "/dev/null") path = ""
+        else { sub(/^b\//, "", p); path = p }
+        next
+      }
+      /^@@ / {
+        n = split($0, f, " ")
+        for (i = 1; i <= n; i++) {
+          if (f[i] ~ /^\+[0-9]/) {
+            s = substr(f[i], 2)
+            sub(/,.*/, "", s)
+            line = s - 1
+            break
+          }
+        }
+        next
+      }
+      /^\+/ {
+        line++
+        if (path == "") next
+        text = substr($0, 2)
+        low = tolower(text)
+        if (text ~ pem) {
+          if (!exempt()) block("PEM 私钥头")
+          next
+        }
+        if (text ~ aws) {
+          if (!exempt()) block("AWS 访问密钥 id")
+          next
+        }
+        if (text ~ gh) {
+          if (!exempt()) block("GitHub token")
+          next
+        }
+        if (text ~ slack) {
+          if (!exempt()) block("Slack token")
+          next
+        }
+        if (text ~ sk) {
+          if (!exempt()) block("sk- 形式的 API key")
+          next
+        }
+        if (low ~ cred) {
+          if (!exempt()) block("凭据赋值, 值长 16 字符以上")
+        }
+        if (text ~ private_ip) warn("私有 IPv4 地址 (仅提示)")
+        if (text ~ mac) warn("MAC 地址形态 (仅提示)")
+        if (text ~ sn) warn("16 位以上数字串, 可能是 SN (仅提示)")
+      }
+      END { if (bad) exit 1 }
+    '
+  )
+  _status=$?
+  if [ -n "$_findings" ]; then
+    printf '%s\n' "$_findings" >&2
+  fi
+  return "$_status"
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # Gate 1: no direct pushes to the integration branches.
+  case "$remote_ref" in
+    refs/heads/develop|refs/heads/main)
+      echo "✗ 禁止直推 $remote_ref" >&2
+      echo "  走 PR: git push origin <feature/xxx> 然后 gh pr create, 服务端合并后再 git pull" >&2
+      blocked=1
+      continue
+      ;;
+  esac
+
+  # Deleting a remote ref publishes no content.
+  case "$local_sha" in
+    *[!0]*) ;;
+    *) continue ;;
+  esac
+
+  _head=$(git rev-parse --verify --quiet "$local_sha^{commit}") || {
+    echo "✗ pre-push: 无法解析待推送对象 $local_sha ($remote_ref)" >&2
+    blocked=1
+    continue
+  }
+
+  # Gate 2: scan exactly what this push adds to the remote.
+  case "$remote_sha" in
+    *[!0]*) _base=$remote_sha ;;
+    *)
+      _base=""
+      for _upstream in origin/develop origin/main develop main; do
+        git rev-parse --verify --quiet "$_upstream^{commit}" >/dev/null 2>&1 || continue
+        if _base=$(git merge-base "$_head" "$_upstream" 2>/dev/null); then
+          break
+        fi
+        _base=""
+      done
+      if [ -z "$_base" ]; then
+        # No shared history with the integration branches: scan the whole tree
+        _base=$(git hash-object -t tree /dev/null)
+      fi
+      ;;
+  esac
+
+  scan_range "$_base" "$_head"
+  case $? in
+    0) ;;
+    1) blocked=1; scan_hits=1 ;;
+    *) blocked=1 ;;
+  esac
+done
+
+if [ "$blocked" -ne 0 ]; then
+  echo "" >&2
+  if [ "$scan_hits" -ne 0 ]; then
+    echo "✗ pre-push: 推送被阻断; 移除命中的凭据, 或用占位符改写模拟值后重新提交" >&2
+    echo "  远端 CI 的 gitleaks 仍会扫描全量提交" >&2
+  else
+    echo "✗ pre-push: 推送被阻断; 见上面的原因" >&2
+  fi
+  exit 1
+fi
+
+exit 0
