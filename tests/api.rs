@@ -225,6 +225,117 @@ async fn create_and_get_task_roundtrip() {
     assert_eq!(d["logs"].as_array().unwrap().len(), 0);
 }
 
+/// Task JSON exposes the dispatcher that actually claimed the task:
+/// null until a claim lands, set on claim, and cleared again when the
+/// attempt is requeued. The `agent` field stays the submitter's routing
+/// preference — the two are independent.
+#[tokio::test]
+async fn task_json_exposes_claimed_agent_id() {
+    let st = agent_state();
+    let app = test_app(st.clone());
+    let id = create_probe_task(&app).await;
+
+    // One detail round-trip helper
+    async fn detail(app: axum::Router, id: i64) -> serde_json::Value {
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/tasks/{id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    // Unclaimed: no claimed dispatcher yet, no routing preference either
+    let before = detail(app.clone(), id).await;
+    assert!(
+        before["agent_id"].is_null(),
+        "unclaimed task has null agent_id: {before}"
+    );
+    assert!(before["agent"].is_null(), "no routing preference was set");
+
+    // Claim as net-a
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/claim")
+                .header("authorization", "Bearer t0")
+                .header("x-ims-agent-id", "net-a")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Claimed: agent_id names the dispatcher; every other field is
+    // unchanged, and `agent` still holds only the routing preference
+    let claimed = detail(app.clone(), id).await;
+    assert_eq!(
+        claimed["agent_id"], "net-a",
+        "claimed dispatcher exposed: {claimed}"
+    );
+    for (key, value) in before.as_object().unwrap() {
+        if key == "agent_id" {
+            continue;
+        }
+        assert_eq!(&claimed[key], value, "field {key} unchanged by the claim");
+    }
+
+    // The list row carries the same claimed agent_id
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let arr: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        arr[0]["agent_id"], "net-a",
+        "list row exposes the claimed dispatcher"
+    );
+
+    // A failed attempt requeues the task and clears the claimed id
+    let rep = serde_json::json!({"generation": 1, "seq": 1, "result": "failed"});
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/agent/tasks/{id}/report"))
+                .header("authorization", "Bearer t0")
+                .header("x-ims-agent-id", "net-a")
+                .header("content-type", "application/json")
+                .body(Body::from(rep.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let requeued = detail(app, id).await;
+    assert!(
+        requeued["agent_id"].is_null(),
+        "requeued task clears agent_id: {requeued}"
+    );
+    assert_eq!(requeued["state"], "queued", "the task is back in the queue");
+}
 /// The task detail carries total_bytes: the sum of the task's model
 /// sizes (resolved from the agent catalog at creation). The detail page
 /// pairs it with the live transferred counter for remaining time.

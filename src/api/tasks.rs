@@ -68,6 +68,10 @@ fn task_json(t: &crate::store::db::Task, models: &[TaskModel]) -> Value {
         "finished_at": t.finished_at,
         "models": models.iter().map(model_label).collect::<Vec<_>>(),
         "agent": t.requested_agent,
+        // The dispatcher that actually claimed the task: null until a
+        // claim lands, cleared again when the task is requeued. `agent`
+        // above stays the submitter's routing preference.
+        "agent_id": t.agent_id,
         "fail_phase": t.fail_phase,
     })
 }
