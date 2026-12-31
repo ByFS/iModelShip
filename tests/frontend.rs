@@ -860,6 +860,49 @@ async fn index_ships_task_detail_timeline() {
     );
 }
 
+#[tokio::test]
+async fn index_scopes_tooltip_delegation_away_from_sidebar() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 收起态侧栏导航依赖 data-tip 伪元素提示, 不能命中图表/时间轴 tooltip 委托
+    for tip in ["概览", "权重分发", "节点管理", "用户管理"] {
+        assert!(
+            html.contains(&format!("data-tip=\"{tip}\"")),
+            "collapsed nav item {tip} keeps its data-tip"
+        );
+    }
+    assert!(
+        html.contains("var tipSel = '#overviewCharts [data-tip], #detailTimeline [data-tip]'"),
+        "global tooltip delegation is scoped to overview charts and detail timeline"
+    );
+    assert_eq!(
+        html.matches("closest(tipSel)").count(),
+        4,
+        "all four tooltip event delegates use the scoped selector"
+    );
+    assert!(
+        !html.contains("closest('[data-tip]')"),
+        "no unscoped data-tip delegation remains (sidebar nav must not open chart tooltip)"
+    );
+    assert!(
+        html.contains("', 开始 ' + fmtHms(p.start) + ', 耗时 ' + fmtDur(p.dur)"),
+        "phase aria-label uses ASCII comma separators"
+    );
+    assert!(
+        !html.contains("，"),
+        "static page contains no full-width Chinese comma"
+    );
+}
+
 fn has_hex_color(line: &str) -> bool {
     let bytes = line.as_bytes();
     let mut i = 0;

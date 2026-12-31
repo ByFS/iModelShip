@@ -3344,7 +3344,7 @@
     // 段宽按真实耗时占比; 0 秒段仅保留最小宽度; 全部为 0 时均分轨道
     var grow = allZero ? 1 : ((p.state === 'skipped' || p.state === 'pending') ? 0 : (p.dur > 0 ? p.dur : 0.001));
     var tip = phaseTooltip(p, t);
-    var aria = p.label + ' ' + PHASE_STATE_LABEL[p.state] + (p.start != null ? '，开始 ' + fmtHms(p.start) + '，耗时 ' + fmtDur(p.dur) : '');
+    var aria = p.label + ' ' + PHASE_STATE_LABEL[p.state] + (p.start != null ? ', 开始 ' + fmtHms(p.start) + ', 耗时 ' + fmtDur(p.dur) : '');
     return '<button type="button" class="phase-seg ' + p.state + '" data-phase="' + esc(p.key) + '" data-tip="' + esc(tip) + '" style="flex-grow:' + grow + '" aria-pressed="false" aria-label="' + esc(aria) + '">'
       + '<span class="phase-fill" style="height:' + p.fill + '%"></span>'
       + '<span class="phase-label">' + esc(p.label) + '</span>'
@@ -4207,9 +4207,10 @@
         refreshStatus();
       });
     }
-    // 图表 tooltip: 悬停/聚焦显示, 离开隐藏
+    // 图表/阶段 tooltip: 仅限定概览图表与详情时间轴, 侧栏收起态 nav data-tip 不参与全局 tooltip 委托
+    var tipSel = '#overviewCharts [data-tip], #detailTimeline [data-tip]';
     document.addEventListener('mouseover', function(e){
-      var el = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      var el = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(el){ showChartTip(el, e.clientX, e.clientY); }
     });
     document.addEventListener('mousemove', function(e){
@@ -4217,18 +4218,18 @@
       if(tip && !tip.hidden){ positionChartTip(tip, e.clientX, e.clientY); }
     });
     document.addEventListener('mouseout', function(e){
-      var from = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      var from = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(from && !(e.relatedTarget && from.contains(e.relatedTarget))){ hideChartTip(); }
     });
     document.addEventListener('focusin', function(e){
-      var el = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      var el = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(el){
         var r = el.getBoundingClientRect();
         showChartTip(el, r.left + Math.min(r.width, 80), r.bottom);
       }
     });
     document.addEventListener('focusout', function(e){
-      var from = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+      var from = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(from && !(e.relatedTarget && from.contains(e.relatedTarget))){ hideChartTip(); }
     });
   }
