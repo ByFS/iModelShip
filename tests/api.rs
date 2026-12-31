@@ -68,6 +68,110 @@ async fn management_endpoints_require_session() {
     }
 }
 
+/// Logout clears the session cookie with the same attributes login
+/// wrote. The Path is the part that matters: a removal cookie without
+/// Path=/ does not match the cookie the browser stored, so the session
+/// survived a reload and the user appeared still signed in.
+#[tokio::test]
+async fn logout_clears_session_cookie_with_matching_path() {
+    let app = test_app_raw(agent_state());
+
+    // Login -> session cookie with Path=/ etc.
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/login")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"admin","pass":"admin"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let login_header = resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .expect("login sets the session cookie")
+        .to_string();
+    assert!(
+        login_header.to_ascii_lowercase().contains("path=/"),
+        "login cookie carries Path=/: {login_header}"
+    );
+    let cookie = login_header.split(';').next().unwrap().to_string();
+
+    // The session works while the cookie is presented
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/me")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Logout: 204 and a removal cookie matching login's attributes
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/logout")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let logout_header = resp
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .expect("logout sends a removal cookie")
+        .to_string();
+    let logout_lower = logout_header.to_ascii_lowercase();
+    assert!(
+        logout_lower.starts_with("session=;"),
+        "cookie value cleared: {logout_header}"
+    );
+    assert!(
+        logout_lower.contains("path=/"),
+        "removal cookie matches login's Path=/ (the bug was a missing Path): {logout_header}"
+    );
+    assert!(
+        logout_lower.contains("max-age=0") || logout_lower.contains("expires="),
+        "removal cookie expires immediately: {logout_header}"
+    );
+    assert!(
+        logout_lower.contains("httponly"),
+        "HttpOnly kept on the removal cookie: {logout_header}"
+    );
+    assert!(
+        logout_lower.contains("samesite=lax"),
+        "SameSite kept on the removal cookie: {logout_header}"
+    );
+
+    // With the cookie gone (what the browser does once the removal
+    // matches), the next request is unauthenticated
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/me")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn management_endpoints_work_after_login() {
     let st = agent_state();
