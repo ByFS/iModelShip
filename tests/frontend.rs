@@ -1244,6 +1244,17 @@ async fn index_ships_redesigned_pages_and_cleanup() {
             "users control {id} preserved"
         );
     }
+    assert!(
+        html.contains("confirm('删除用户 ' + (name || ('#' + id)) + '? 此操作不可恢复')")
+            && html.contains("removeUser(u.id, u.name)"),
+        "user deletion confirms with the username before deleting"
+    );
+    assert!(
+        html.contains(".dd-body{max-height:320px;overflow:auto;padding:8px 0;}")
+            && !html.contains("style=\"padding:")
+            && !html.contains("style=\"margin:"),
+        "inline dropdown spacing moved to CSS on the eight-level scale"
+    );
 
     // 个人设置弹窗: 焦点陷阱/Esc 归还焦点 + aria 错误提示
     assert!(

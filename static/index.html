@@ -347,7 +347,7 @@
     opacity:1;transform:translateY(0);visibility:visible;pointer-events:auto;
     transition:opacity var(--dur-2) var(--ease-out),transform var(--dur-2) var(--ease-out),visibility 0s;
   }
-  .dd-body{max-height:320px;overflow:auto;}
+  .dd-body{max-height:320px;overflow:auto;padding:8px 0;}
   .menu-item{
     display:flex;align-items:center;gap:12px;padding:12px 16px;width:100%;
     border:none;background:transparent;text-align:left;font-family:var(--font-sans);
@@ -1272,7 +1272,7 @@
 
         <!-- 用户下拉 -->
         <div class="dropdown hidden" id="userDrop" style="min-width:200px;" role="menu">
-          <div class="dd-body" style="padding:6px 0;">
+          <div class="dd-body">
             <button class="menu-item" id="menu-account" type="button" role="menuitem"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.5a5 5 0 0 1 10 0"/></svg></span>个人设置</button>
             <button class="menu-item danger" id="menu-logout" type="button" role="menuitem"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></span>退出登录</button>
           </div>
@@ -4139,7 +4139,7 @@
           btn.type = 'button';
           btn.className = 'btn btn-sm btn-danger';
           btn.textContent = '删除';
-          btn.addEventListener('click', function(){ removeUser(u.id); });
+          btn.addEventListener('click', function(){ removeUser(u.id, u.name); });
           opTd.appendChild(btn);
         } else {
           opTd.textContent = '—';
@@ -4171,7 +4171,8 @@
       .then(function(){ $('new-user').value=''; $('new-pass').value=''; renderUserList(); toast('用户 '+name+' 已创建'); })
       .catch(function(e){ toast('创建失败: '+e.message); });
   }
-  function removeUser(id){
+  function removeUser(id, name){
+    if(!confirm('删除用户 ' + (name || ('#' + id)) + '? 此操作不可恢复')){ return; }
     api('/api/users/'+id, { method:'DELETE' }).then(function(){ renderUserList(); toast('用户已删除'); }).catch(function(e){ toast('删除失败: '+e.message); });
   }
 
