@@ -1612,6 +1612,157 @@ async fn index_removes_decorative_model_covers() {
     );
 }
 
+#[tokio::test]
+async fn index_ships_notification_read_state() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 通知已读状态: localStorage 键, 纯函数块, 徽标计数与打开面板标记已读的接线
+    for needle in [
+        "var NOTIF_READ_KEY = 'ims.notifRead';",
+        "/* notif-read pure helpers start */",
+        "/* notif-read pure helpers end */",
+        "function notifReadLoad(",
+        "function notifReadSave(",
+        "function notifReadPrune(",
+        "function notifReadUnread(",
+        "function notifReadMark(",
+        "notifRead = notifReadLoad(window.localStorage, NOTIF_READ_KEY);",
+        "function notifData(",
+        "'task:' + t.id",
+        "'repo:unreachable'",
+        "'agent:' + a.agent",
+        "function pruneNotifRead(",
+        "pruneNotifRead(data.keys)",
+        "updateNotifBadge(data.keys)",
+        "function markNotificationsRead(",
+        "renderNotifications();\n        markNotificationsRead();",
+        "notifLoaded.tasks = true;",
+        "notifLoaded.agents = true;",
+        "notifLoaded.status = true;",
+        "notifLoaded.status = false;",
+        "statusTimer = setInterval(function(){ refreshStatus(); loadAgents(); }, 30000);",
+    ] {
+        assert!(
+            html.contains(needle),
+            "notification read-state wiring {needle} present"
+        );
+    }
+
+    // 纯逻辑在 node 中直接执行 (测试提取页面同一份函数, 不复制实现):
+    // 未读 -> 打开已读 -> 刷新保留 -> 新告警 -> 消失清已读 -> 复发重新提醒
+    let start_marker = "/* notif-read pure helpers start */";
+    let end_marker = "/* notif-read pure helpers end */";
+    let start = html.find(start_marker).expect("helper block start");
+    let end = html.find(end_marker).expect("helper block end") + end_marker.len();
+    let block = &html[start..end];
+    let script = format!(
+        r#"
+{block}
+function assert(c, m) {{ if(!c) throw new Error(m); }}
+function memStorage() {{
+  const m = new Map();
+  return {{
+    getItem: (k) => m.has(k) ? m.get(k) : null,
+    setItem: (k, v) => {{ m.set(k, String(v)); }}
+  }};
+}}
+const key = 'ims.notifRead';
+const s = memStorage();
+
+// fresh storage: all current alerts unread
+let read = notifReadLoad(s, key);
+const active = ['task:1', 'repo:unreachable', 'agent:net-a'];
+assert(notifReadUnread(read, active) === 3, 'fresh storage should have 3 unread alerts');
+
+// opening panel marks currently listed alerts read and persists
+assert(notifReadMark(read, active) === true, 'mark should report change');
+assert(notifReadUnread(read, active) === 0, 'alerts should be read after opening');
+notifReadSave(s, key, read);
+
+// reload persistence: re-read the same localStorage contents
+let reloaded = notifReadLoad(s, key);
+assert(notifReadUnread(reloaded, active) === 0, 'read state should survive reload');
+assert(Object.keys(reloaded).length === 3, 'all read keys persisted');
+
+// new alert (new failed task) shows badge again
+const withNew = active.concat(['task:2']);
+assert(notifReadUnread(reloaded, withNew) === 1, 'new alert should be unread');
+notifReadMark(reloaded, withNew);
+notifReadSave(s, key, reloaded);
+assert(notifReadUnread(reloaded, withNew) === 0, 'new alert read after opening');
+assert(notifReadUnread(notifReadLoad(s, key), withNew) === 0, 'new read key persisted');
+
+// disappeared alerts clear their read state; active ones keep it
+const loaded = {{ tasks: true, agents: true, status: true }};
+let pruned = notifReadLoad(s, key);
+assert(notifReadPrune(pruned, ['task:2'], loaded) === true, 'prune should report change');
+assert(!pruned['task:1'] && !pruned['repo:unreachable'] && !pruned['agent:net-a'], 'disappeared alerts cleared');
+assert(pruned['task:2'] === true, 'still-active alert keeps read state');
+notifReadSave(s, key, pruned);
+
+// recurrence: repository unreachable again and dispatcher offline again re-alert
+const recurring = ['task:2', 'repo:unreachable', 'agent:net-a'];
+assert(notifReadUnread(notifReadLoad(s, key), recurring) === 2, 'recurring disappeared alerts should be unread');
+
+// task deleted clears read state and new task alerts again
+let afterTaskDelete = notifReadLoad(s, key);
+notifReadPrune(afterTaskDelete, ['repo:unreachable', 'agent:net-a'], loaded);
+notifReadSave(s, key, afterTaskDelete);
+assert(!notifReadLoad(s, key)['task:2'], 'deleted task read key cleared');
+assert(notifReadUnread(notifReadLoad(s, key), ['repo:unreachable', 'agent:net-a', 'task:3']) === 3, 'new task plus recurrence unread');
+
+// dispatcher back online clears its read key, next offline alerts again
+let agentRound = {{ 'repo:unreachable': true, 'agent:net-a': true }};
+notifReadPrune(agentRound, ['repo:unreachable'], loaded);
+assert(!agentRound['agent:net-a'], 'online dispatcher read key cleared');
+assert(notifReadUnread(agentRound, ['repo:unreachable', 'agent:net-a']) === 1, 'dispatcher offline recurrence unread');
+
+// partial reload: not-yet-loaded sources must not prune their keys
+const s2 = memStorage();
+notifReadSave(s2, key, {{ 'task:9': true, 'repo:unreachable': true, 'agent:x': true }});
+let partial = notifReadLoad(s2, key);
+assert(notifReadPrune(partial, [], {{ tasks: false, agents: false, status: false }}) === false, 'no prune before load');
+assert(notifReadUnread(partial, ['task:9', 'repo:unreachable', 'agent:x']) === 0, 'keys survive partial reload');
+notifReadPrune(partial, ['task:9'], {{ tasks: true, agents: false, status: false }});
+assert(partial['task:9'] && partial['repo:unreachable'] && partial['agent:x'], 'only loaded category pruned');
+notifReadPrune(partial, [], loaded);
+assert(Object.keys(partial).length === 0, 'disappeared alerts cleared after all sources load');
+
+// corrupt storage falls back to empty
+s2.setItem(key, '{{bad');
+assert(Object.keys(notifReadLoad(s2, key)).length === 0, 'corrupt storage tolerated');
+console.log('notif read state logic ok');
+"#
+    );
+    let output = match std::process::Command::new("node")
+        .arg("-e")
+        .arg(&script)
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("node not found; skipping extracted notification logic check");
+            return;
+        }
+        Err(e) => panic!("failed to run node: {e}"),
+    };
+    assert!(
+        output.status.success(),
+        "notification read-state logic failed\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn has_hex_color(line: &str) -> bool {
     let bytes = line.as_bytes();
     let mut i = 0;
