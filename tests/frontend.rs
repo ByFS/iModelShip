@@ -433,8 +433,16 @@ async fn index_ships_design_system_and_shell() {
         "modal elevation token"
     );
     assert!(
-        html.contains(".toast.show") && html.contains(".dropdown.hidden"),
-        "toast and overlay primitives"
+        html.contains(".toast.show") && html.contains(".dropdown:not(.hidden)"),
+        "toast and overlay open states"
+    );
+    assert!(
+        html.contains(".drawer-mask") && html.contains(".modal-mask:not(.hidden)"),
+        "drawer and modal visibility transitions"
+    );
+    assert!(
+        html.matches("var(--ease-in)").count() >= 6,
+        "exit transitions use the ease-in curve"
     );
 
     // 应用外壳: 分组侧栏 + 收起 + 滑块 + 顶栏面包屑/搜索/消息/头像
