@@ -780,14 +780,14 @@
   /* 状态格: dot 与徽章同一行, 窄列不拆行 (issue #48) */
   .tbl .status-cell{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;vertical-align:middle;}
   .tbl .status-cell .dot{margin-right:0;}
-  .log-line{display:flex;gap:8px;white-space:pre-wrap;word-break:break-all;}
-  .log-line .log-ts{color:var(--fg-muted);flex:none;font-variant-numeric:tabular-nums;}
-  .log-line .log-lv{flex:none;font-weight:700;}
-  .log-line .log-msg{flex:1;min-width:0;white-space:pre-wrap;word-break:break-all;font-family:var(--mono);}
-  .log-info .log-lv{color:var(--fg-muted);}
-  .log-info .log-msg{color:var(--fg-muted);}
-  .log-warn .log-lv,.log-warn .log-msg{color:var(--warn);}
-  .log-err .log-lv,.log-err .log-msg{color:var(--err);}
+  .log-line{display:flex;gap:8px;white-space:pre-wrap;overflow-wrap:anywhere;padding:4px;border-radius:var(--radius-sm);}
+  .log-line .log-ts{color:var(--text-muted);flex:none;font-variant-numeric:tabular-nums;}
+  .log-line .log-lv{flex:none;font-weight:700;width:44px;}
+  .log-line .log-msg{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono);}
+  .log-info .log-lv,.log-info .log-msg{color:var(--text-muted);}
+  .log-warn .log-lv,.log-warn .log-msg{color:var(--warning);}
+  .log-err .log-lv,.log-err .log-msg{color:var(--error);}
+  .log-empty{padding:20px 8px;text-align:center;color:var(--text-muted);font-size:var(--fs-caption);line-height:18px;}
   .tbl .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--border-strong);margin-right:7px;vertical-align:middle;}
   .tbl .dot.run{background:var(--brand);}
   .tbl .dot.ok{background:var(--success-solid);}
@@ -823,52 +823,121 @@
   /* ============================================================
      详情页
      ============================================================ */
-  .detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px;}
-  .detail-head h1{font-size:17px;font-weight:700;margin:0 0 6px;word-break:break-all;}
-  .detail-head .meta{font-family:var(--mono);font-size:12px;color:var(--fg-muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-  .detail-actions{display:flex;gap:8px;flex:none;}
-  .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;}
-  .panel h2{font-size:13px;font-weight:700;margin:0 0 14px;}
-  .h2-hint{font-size:11px;font-weight:400;color:var(--fg-muted);margin-left:8px;}
-  .focus-bar .focus-title{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:13px;font-weight:700;}
-  .focus-bar .focus-title .focus-name{min-width:0;word-break:break-all;}
-  .focus-bar .focus-title .btn{margin-left:auto;flex:none;}
-  .pbar{height:8px;border-radius:4px;background:var(--surface-2);overflow:hidden;margin-bottom:10px;}
-  .pbar-fill{height:100%;background:var(--brand);border-radius:4px;min-width:2px;transition:width var(--dur-3) var(--ease-out);}
-  .pbar-fill.verify{background:var(--ok);}
-  .stats{font-family:var(--mono);font-size:12px;color:var(--fg-muted);display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-variant-numeric:tabular-nums;}
-  .stats .v{color:var(--fg);}
+  .detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:24px;flex-wrap:wrap;}
+  .detail-head .d-head-main{min-width:0;flex:1 1 360px;}
+  .detail-head h1{font-size:var(--fs-h1);line-height:44px;font-weight:700;margin:0 0 12px;word-break:break-word;color:var(--text-primary);}
+  .detail-head h1 .d-arrow{color:var(--text-muted);font-weight:400;}
+  .detail-head h1 .d-target{font-family:var(--font-mono);font-size:var(--fs-h2);line-height:36px;font-weight:700;word-break:break-all;}
+  .detail-head .meta{font-family:var(--font-mono);font-size:var(--fs-caption);line-height:18px;color:var(--text-muted);display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;}
+  .detail-head .meta .m-item{display:inline-flex;align-items:center;gap:4px;}
+  .detail-head .meta .m-k{color:var(--text-muted);}
+  .detail-actions{display:flex;gap:8px;flex:none;flex-wrap:wrap;}
+  @media (max-width:768px){
+    .detail-head h1{font-size:var(--fs-h2);line-height:36px;}
+    .detail-head h1 .d-target{font-size:var(--fs-title);line-height:30px;}
+  }
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:24px;margin-bottom:16px;min-width:0;}
+  .panel h2{font-size:var(--fs-ui);line-height:20px;font-weight:700;margin:0;color:var(--text-primary);}
+  .d-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;}
+  .d-panel-title{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;min-width:0;}
+  .d-panel-note{font-size:var(--fs-caption);line-height:18px;color:var(--text-muted);}
+  .d-progress{display:flex;flex-direction:column;gap:12px;}
+  .d-pct-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
+  .d-pct{font-family:var(--font-mono);font-size:var(--fs-display);line-height:56px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--text-primary);}
+  .d-pct.state{font-family:var(--font-sans);font-size:var(--fs-h2);line-height:56px;font-weight:700;}
+  .d-pct.state.err{color:var(--error);}
+  .d-pct.state.warn{color:var(--warning);}
+  .d-phase{font-size:var(--fs-caption);line-height:18px;font-weight:700;color:var(--text-muted);}
+  .d-track{position:relative;height:10px;border-radius:var(--radius-pill);background:var(--surface-sunken);overflow:hidden;}
+  .d-track-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--brand);border-radius:var(--radius-pill);transition:width var(--dur-3) var(--ease-out);z-index:1;}
+  .d-track-fill.ok{background:var(--success-solid);}
+  .d-track-fill.err{background:var(--error-solid);}
+  .d-track-fill.warn{background:var(--warning-solid);}
+  .d-track-fill.muted{background:var(--border-strong);}
+  .d-tick{position:absolute;top:0;bottom:0;width:1px;background:var(--border-strong);z-index:2;pointer-events:none;}
+  .d-readings{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;font-family:var(--font-mono);font-size:var(--fs-caption);line-height:18px;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+  .d-readings .r{display:inline-flex;align-items:baseline;gap:4px;}
+  .d-readings .k{color:var(--text-muted);}
+  .d-readings .v{color:var(--text-primary);font-weight:700;}
+  .phase-strip{overflow-x:auto;padding-bottom:4px;}
+  .phase-track{display:flex;gap:8px;min-width:520px;align-items:stretch;}
+  .phase-seg{
+    position:relative;flex:0 1 0;min-width:80px;min-height:88px;padding:12px;
+    display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;gap:8px;
+    border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface-sunken);
+    color:var(--text-muted);font-family:inherit;text-align:left;cursor:pointer;overflow:hidden;
+    transition:border-color var(--dur-1) var(--ease-out),background var(--dur-1) var(--ease-out);
+  }
+  .phase-seg:hover{border-color:var(--border-strong);}
+  .phase-seg:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px;}
+  .phase-fill{position:absolute;left:0;right:0;bottom:0;height:0;background:var(--brand-soft);z-index:0;transition:height var(--dur-3) var(--ease-out);pointer-events:none;}
+  .phase-seg .phase-label{position:relative;z-index:1;font-size:var(--fs-caption);line-height:16px;font-weight:700;color:var(--text-primary);}
+  .phase-seg .phase-sub{position:relative;z-index:1;font-family:var(--font-mono);font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);font-variant-numeric:tabular-nums;word-break:break-word;}
+  .phase-seg.completed .phase-fill{background:var(--brand-soft);}
+  .phase-seg.active{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand);background:var(--surface);}
+  .phase-seg.active .phase-fill{background:var(--brand);opacity:.32;}
+  .phase-seg.active .phase-label,.phase-seg.active .phase-sub{color:var(--brand);font-weight:700;}
+  .phase-seg.failed{border-color:var(--error);box-shadow:inset 0 0 0 1px var(--error);background:var(--surface);}
+  .phase-seg.failed .phase-fill{background:var(--error);opacity:.32;}
+  .phase-seg.failed .phase-label,.phase-seg.failed .phase-sub{color:var(--error);}
+  .phase-seg.cancelled{border-color:var(--warning);box-shadow:inset 0 0 0 1px var(--warning);background:var(--surface);}
+  .phase-seg.cancelled .phase-fill{background:var(--warning);opacity:.3;}
+  .phase-seg.cancelled .phase-label,.phase-seg.cancelled .phase-sub{color:var(--warning);}
+  .phase-seg.skipped{background:repeating-linear-gradient(135deg,var(--surface-sunken) 0 6px,var(--surface) 6px 12px);border-style:dashed;border-color:var(--border-strong);}
+  .phase-seg.pending{border-style:dashed;background:var(--surface-sunken);}
+  .phase-seg.pending .phase-label{color:var(--text-muted);}
+  .phase-seg.selected{border-color:var(--brand);box-shadow:inset 0 0 0 2px var(--brand);}
+  .phase-seg.selected .phase-label{color:var(--brand);}
+  @media (max-width:768px){.phase-seg{min-width:96px;}}
+  .d-log-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .d-log-tools .filters{gap:8px;}
+  .d-log-tools .chip{height:28px;padding:0 12px;font-size:var(--fs-caption);}
+  .d-follow{margin-left:4px;}
+  .d-log-count{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--text-muted);}
+  .d-phase-chip{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 12px;border-radius:var(--radius-pill);border:1px solid var(--brand);background:var(--brand-soft);color:var(--brand);font-size:var(--fs-caption);font-weight:700;cursor:pointer;font-family:inherit;}
+  .d-phase-chip.hidden{display:none;}
+  .stats{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--text-muted);display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-variant-numeric:tabular-nums;}
+  .stats .v{color:var(--text-primary);}
   .log{
-    font-family:var(--mono);font-size:12px;line-height:1.7;
-    background:var(--surface-2);border:1px solid var(--border);
-    border-radius:var(--radius-sm);padding:11px 13px;margin:0;
-    overflow-x:auto;white-space:pre-wrap;word-break:break-all;color:var(--fg-muted);
-    max-height:260px;overflow-y:auto;
+    position:relative;
+    font-family:var(--font-mono);font-size:var(--fs-caption);line-height:1.7;
+    background:var(--surface-sunken);border:1px solid var(--border);
+    border-radius:var(--radius-md);padding:12px 16px;margin:16px 0 0;
+    overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-muted);
+    max-height:360px;overflow-y:auto;
   }
   /* 凭据启动命令代码块: 博客风格, 右上角内嵌复制按钮 */
   .code-block-wrap{position:relative;margin:6px 0;}
   .code-block{
-    font-family:var(--mono);font-size:12px;line-height:1.7;
-    background:var(--surface-2);border:1px solid var(--border);
+    font-family:var(--font-mono);font-size:12px;line-height:1.7;
+    background:var(--surface-sunken);border:1px solid var(--border);
     border-radius:var(--radius-sm);padding:11px 42px 11px 13px;margin:0;
-    overflow-x:auto;white-space:pre-wrap;word-break:break-all;color:var(--fg);
+    overflow-x:auto;white-space:pre-wrap;word-break:break-all;color:var(--text-primary);
   }
-  .code-block-wrap .copy-btn{
-    position:absolute;top:6px;right:6px;opacity:.65;transition:opacity var(--dur-1) var(--ease-out);
-  }
+  .code-block-wrap .copy-btn{position:absolute;top:6px;right:6px;opacity:.65;transition:opacity var(--dur-1) var(--ease-out);}
   .code-block-wrap:hover .copy-btn{opacity:1;}
-  .log:empty{display:none;}
-  .log .pass{color:var(--ok);}
-  .log .fail{color:var(--err);}
-  .result{font-family:var(--mono);font-size:12px;line-height:1.7;padding:12px 14px;border-radius:var(--radius-sm);white-space:pre-wrap;word-break:break-all;}
-  .result.pass{background:var(--ok-soft);color:var(--ok);}
-  .result.warn{background:var(--warn-soft);color:var(--warn);}
-  .result.err{background:var(--err-soft);color:var(--err);}
+  .log .pass{color:var(--success);}
+  .log .fail{color:var(--error);}
+  .result{font-family:var(--font-mono);font-size:var(--fs-num);line-height:1.7;padding:12px 16px;border-radius:var(--radius-md);white-space:pre-wrap;word-break:break-all;font-weight:700;}
+  .result.pass{background:var(--success-soft);color:var(--success);}
+  .result.warn{background:var(--warning-soft);color:var(--warning);}
+  .result.err{background:var(--error-soft);color:var(--error);}
+  .d-result-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px;font-size:var(--fs-ui);line-height:20px;color:var(--text-muted);}
+  .d-result-row .k{font-size:var(--fs-caption);color:var(--text-muted);}
+  .d-result-row .v{color:var(--text-primary);font-weight:700;}
+  .d-result-row .code{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--text-muted);}
+  .d-error-detail{margin-top:12px;font-family:var(--font-mono);font-size:var(--fs-caption);line-height:1.7;background:var(--error-soft);color:var(--error);border:1px solid var(--border);border-radius:var(--radius-md);padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;}
+  .d-error-detail .k{display:block;font-family:var(--font-sans);font-size:var(--fs-caption);font-weight:700;margin-bottom:4px;}
+  .d-model-list{display:flex;flex-direction:column;}
+  .d-model-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);}
+  .d-model-row:first-child{padding-top:0;}
+  .d-model-row:last-child{border-bottom:none;padding-bottom:0;}
+  .d-model-row .m-main{min-width:0;flex:1;}
+  .d-model-row .m-name{font-size:var(--fs-ui);line-height:20px;font-weight:700;color:var(--text-primary);word-break:break-all;}
+  .d-model-row .m-meta{font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);margin-top:4px;font-family:var(--font-mono);display:flex;gap:8px;flex-wrap:wrap;}
+  .cover-grid.cover-sm{width:64px;height:32px;border-radius:var(--radius-sm);}
 
-  .model-list{border:1px solid var(--border);border-radius:var(--radius);}
-  .model-list .m-row{cursor:pointer;transition:background var(--dur-1) var(--ease-out);}
-  .model-list .m-row:hover{background:var(--surface-2);}
-  .model-list .m-row.sel{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent);}
+  /* 模型明细在小屏保持单行可读 */
   .m-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--border);}
   .m-row:last-child{border-bottom:none;}
   .m-main{min-width:0;flex:1;}
@@ -876,9 +945,6 @@
   .m-meta{font-size:11.5px;color:var(--fg-muted);margin-top:3px;font-family:var(--mono);}
   .m-sub{font-size:11px;color:var(--fg-muted);margin-top:5px;font-family:var(--mono);}
   .m-sub .v{color:var(--fg);}
-  .dm-bar{height:5px;border-radius:3px;background:var(--surface-2);overflow:hidden;margin-top:7px;}
-  .dm-bar-fill{height:100%;background:var(--accent);border-radius:3px;min-width:2px;}
-  .dm-bar-fill.verify{background:var(--ok);}
   .mini-badge{font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;white-space:nowrap;}
   .mini-badge.ok{color:var(--ok);background:var(--ok-soft);}
   .mini-badge.warn{color:var(--warn);background:var(--warn-soft);}
@@ -1428,20 +1494,54 @@
       <!-- 任务详情 -->
       <section class="section" id="view-detail" hidden>
         <div class="detail-head">
-          <div>
+          <div class="d-head-main">
             <h1 id="detailTitle"></h1>
             <div class="meta" id="detailMeta"></div>
           </div>
           <div class="detail-actions" id="detailActions"></div>
         </div>
-        <div class="panel" id="detailProgress"></div>
-        <div class="panel">
-          <h2>实时日志</h2>
-          <div class="log" id="detailLog"></div>
+        <div class="panel d-progress-panel" id="detailProgress"></div>
+        <div class="panel d-timeline-panel">
+          <div class="d-panel-head">
+            <div class="d-panel-title">
+              <h2>阶段时间轴</h2>
+              <span class="d-panel-note" id="detailTimelineNote"></span>
+            </div>
+          </div>
+          <div class="phase-strip" id="detailTimeline"></div>
+        </div>
+        <div class="panel d-log-panel">
+          <div class="d-panel-head">
+            <div class="d-panel-title">
+              <h2>实时日志</h2>
+              <span class="d-log-count" id="detailLogCount">共 0 行</span>
+            </div>
+            <div class="d-log-tools">
+              <div class="filters" id="detailLogLevels" role="group" aria-label="日志级别">
+                <button type="button" class="chip active" data-log-level="ALL" aria-pressed="true">全部</button>
+                <button type="button" class="chip" data-log-level="INFO" aria-pressed="false">INFO</button>
+                <button type="button" class="chip" data-log-level="WARN" aria-pressed="false">WARN</button>
+                <button type="button" class="chip" data-log-level="ERROR" aria-pressed="false">ERROR</button>
+              </div>
+              <button type="button" class="d-phase-chip hidden" id="detailPhaseChip" title="清除阶段过滤">阶段: <span id="detailPhaseChipText"></span> ×</button>
+              <label class="sw d-follow" title="自动滚动到最新日志">
+                <input type="checkbox" id="detailLogFollow" checked>
+                <span class="sw-track"><span class="sw-knob"></span></span>
+                <span class="sw-label">跟随最新</span>
+              </label>
+              <button type="button" class="btn btn-sm btn-ghost" id="detailLogCopy">复制</button>
+            </div>
+          </div>
+          <div class="log" id="detailLog" role="log" aria-live="off" tabindex="0"></div>
         </div>
         <div class="panel">
-          <h2>模型明细 <span class="h2-hint">点击模型查看其进度与日志, 再点一次返回整体</span></h2>
-          <div class="model-list" id="detailModels"></div>
+          <div class="d-panel-head">
+            <div class="d-panel-title">
+              <h2>模型明细</h2>
+              <span class="d-panel-note" id="detailModelsNote"></span>
+            </div>
+          </div>
+          <div class="d-model-list" id="detailModels"></div>
         </div>
         <div id="detailResult"></div>
       </section>
@@ -1508,6 +1608,18 @@
   var boardCollapsed = {}; // 看板三列折叠状态
   var heroTaskId = null;   // 当前分发卡选中的运行中任务
   var chartTable = { trend:false, outcome:false, workload:false };
+  // 详情页状态: 时间轴/日志筛选/贴底跟随, 切换任务时重置
+  var detailData = null;
+  var detailTimelineData = null;
+  var detailParsedLogs = [];
+  var detailVisibleLogs = [];
+  var detailLogLevel = 'ALL';
+  var detailLogPhase = null;
+  var detailFollow = true;
+  var detailLogScroll = null;
+  var detailLogTaskId = null;
+  var detailLogProgrammatic = false;
+  var detailLogProgTimer = null;
   var chartMetric = 'count'; // 调度器工作量口径: count | bytes
   var chartSel = null;     // 图表展开项 {type, key}
   var prevTaskSig = {};    // 任务状态签名, 用于 SSE 变化卡片高亮
@@ -2216,9 +2328,9 @@
     }
     return h >>> 0;
   }
-  function coverHTML(seedStr){
+  function coverHTML(seedStr, extraCls){
     var h = fnv1a(String(seedStr || ''));
-    var html = '<div class="cover-grid" aria-hidden="true">';
+    var html = '<div class="cover-grid' + (extraCls ? ' ' + extraCls : '') + '" aria-hidden="true">';
     for(var i = 0; i < 32; i++){
       var v = (h >>> (i % 24)) ^ Math.imul(i + 1, 0x9e3779b1);
       v = (v ^ (v >>> 15)) >>> 0;
@@ -2960,65 +3072,536 @@
 
   /* ================= 详情 ================= */
   // 日志行标准化: HH:MM:SS LEVEL message; 旧行无 LEVEL 前缀按 INFO 处理
-  function logLineHTML(l){
+  function logLineHTML(l, phase){
     var line = String(l.line == null ? '' : l.line);
     var m = /^(INFO|WARN|ERROR)\s+([\s\S]*)$/.exec(line);
-    var level = m ? m[1] : 'INFO';
-    var msg = m ? m[2] : line;
-    var d = l.ts ? new Date(l.ts*1000) : null;
-    var hms = d ? pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds()) : '--:--:--';
+    var level = l.level || (m ? m[1] : 'INFO');
+    var msg = l.msg != null ? l.msg : (m ? m[2] : line);
+    var hms = l.ts ? fmtHms(l.ts) : '--:--:--';
     var cls = level === 'ERROR' ? 'log-err' : (level === 'WARN' ? 'log-warn' : 'log-info');
-    return '<div class="log-line '+cls+'"><span class="log-ts">'+hms+'</span>'
-      + '<span class="log-lv">'+level+'</span>'
-      + '<span class="log-msg">'+esc(msg)+'</span></div>';
+    var phaseAttr = phase ? ' data-phase="' + esc(phase) + '"' : '';
+    return '<div class="log-line ' + cls + '"' + phaseAttr + ' data-level="' + esc(level) + '"><span class="log-ts">' + hms + '</span>'
+      + '<span class="log-lv">' + esc(level) + '</span>'
+      + '<span class="log-msg">' + esc(msg) + '</span></div>';
   }
-  function renderDetail(t){
-    var label = (t.models||[]).join(', ');
-    $('detailTitle').textContent = label + ' → ' + t.ip;
-    $('detailMeta').innerHTML = '#'+String(t.id).padStart(3,'0')+'<span>·</span>'+stateBadge(t);
-    $('detailActions').innerHTML = '<button class="btn" onclick="goTo(\'dashboard\')">返回</button>'
-      + (t.state==='done'
-        ? '<button class="btn btn-danger" onclick="deleteTask('+t.id+')">删除</button>'
-        : '<button class="btn btn-danger" onclick="cancelTask('+t.id+')">取消任务</button>');
-    var pct = Math.round((t.progress||0)*100);
-    var running = (t.state==='connect' || t.state==='transfer' || t.state==='verify');
-    var bar = running ? '<div class="pbar"><div class="pbar-fill" style="width:'+pct+'%"></div></div>' : '';
-    // 运行态信息: 状态 + 进度 + 速度 (无数据显 等待数据) + 已传输/剩余约 (需 total_bytes) + 时长
-    var stats = '<div class="stats"><span>状态</span><span class="v">'+stateText(t)+'</span>';
-    if(running){
-      stats += '<span>进度</span><span class="v">'+pct+'%</span>';
-      var sp = fmtSpeed(t.speed);
-      stats += '<span>速度</span><span class="v">'+(sp || '等待数据')+'</span>';
-      // total_bytes 缺失 (旧控制器) 时隐藏 已传输/剩余约, 不显示 NaN
-      if(t.total_bytes != null){
-        var done_bytes = t.transferred || 0;
-        stats += '<span>已传输</span><span class="v">'+fmtBytes(done_bytes)+' / '+fmtBytes(t.total_bytes)+'</span>';
-        var eta = '--';
-        if(t.speed > 0 && t.total_bytes > done_bytes){
-          eta = fmtDur(Math.ceil((t.total_bytes - done_bytes) / t.speed));
+  function fmtHms(ts){
+    if(!ts) return '--:--:--';
+    var d = new Date(ts * 1000);
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  function clampPct01(v){
+    v = Number(v);
+    if(!isFinite(v)) return 0;
+    return Math.max(0, Math.min(100, Math.round(v * 100)));
+  }
+  function truncateText(s, n){
+    s = String(s == null ? '' : s);
+    if(s.length <= n) return s;
+    return s.slice(0, n - 1) + '…';
+  }
+  function parseLogs(logs){
+    return (logs || []).map(function(l){
+      var raw = String(l && l.line != null ? l.line : '');
+      var m = /^(INFO|WARN|ERROR)\s+([\s\S]*)$/.exec(raw);
+      return { seq: l ? l.seq : null, ts: l && l.ts ? l.ts : null, level: m ? m[1] : 'INFO', msg: m ? m[2] : raw, raw: raw, phase: null };
+    });
+  }
+  // 日志消息 -> 真实阶段标记 (与 agent 状态机一致, 不虚构装钥独立阶段)
+  function phaseRuleFromMsg(msg){
+    var s = String(msg || '');
+    if(/^phase=([a-z_]+)\b/.test(s)){
+      var k = /^phase=([a-z_]+)\b/.exec(s)[1];
+      return k === 'remove_key' ? 'cleanup' : k;
+    }
+    if(/^(connect|connected|key installed)\b/.test(s)) return 'connect';
+    if(/^(transfer start|transfer done|rsync running|transfer progress|transfer)\b/.test(s)) return 'transfer';
+    if(/^verify (start|pass|failed|detail)\b/.test(s)) return 'verify';
+    if(/^verify skipped\b/.test(s)) return 'verify-skip';
+    if(/^(key removed|key remove failed)\b/.test(s)) return 'cleanup';
+    return null;
+  }
+  function phaseMarkers(logs){
+    var m = {
+      connect:{first:null,last:null}, transfer:{first:null,last:null}, verify:{first:null,last:null}, cleanup:{first:null,last:null},
+      skipped:false, skippedTs:null, finishedTs:null, cleanupFailed:false
+    };
+    function add(p, ts){
+      if(ts == null) return;
+      if(p.first == null || ts < p.first) p.first = ts;
+      if(p.last == null || ts > p.last) p.last = ts;
+    }
+    logs.forEach(function(l){
+      if(l.ts == null) return;
+      var rule = phaseRuleFromMsg(l.msg);
+      if(rule === 'connect') add(m.connect, l.ts);
+      else if(rule === 'transfer') add(m.transfer, l.ts);
+      else if(rule === 'verify') add(m.verify, l.ts);
+      else if(rule === 'verify-skip'){
+        m.skipped = true;
+        if(m.skippedTs == null || l.ts < m.skippedTs) m.skippedTs = l.ts;
+      } else if(rule === 'cleanup'){
+        add(m.cleanup, l.ts);
+        if(/^key remove failed\b/.test(l.msg)) m.cleanupFailed = true;
+      } else if(/^finished\b/.test(l.msg) && m.finishedTs == null){
+        m.finishedTs = l.ts;
+      }
+    });
+    return m;
+  }
+  var PHASE_STATE_LABEL = {completed:'完成', active:'进行中', failed:'失败', cancelled:'已取消', skipped:'跳过', pending:'未开始'};
+  function makePhase(key, label, start, end, state, fill){
+    var dur = 0;
+    if(start != null){
+      end = end != null ? end : start;
+      if(end < start) end = start;
+      dur = Math.max(0, end - start);
+    } else {
+      end = null;
+    }
+    return { key:key, label:label, start:start != null ? start : null, end:end, dur:dur, state:state, fill:Math.max(0, Math.min(100, fill || 0)) };
+  }
+  // 阶段时间轴: 正常按真实日志时间戳切分 5 阶段; 无阶段日志回退等待/执行两段
+  function buildDetailTimeline(t, logs){
+    var now = Math.floor(Date.now() / 1000);
+    var created = t.created_at || now;
+    var started = t.started_at || null;
+    var finished = t.finished_at || null;
+    var done = t.state === 'done';
+    var lastLogTs = 0;
+    logs.forEach(function(l){ if(l.ts && l.ts > lastLogTs) lastLogTs = l.ts; });
+    var endTs = finished || (done ? (lastLogTs || now) : now);
+    if(endTs < created) endTs = created;
+    var markers = phaseMarkers(logs);
+    var hasMarkers = !!(markers.connect.first != null || markers.transfer.first != null || markers.verify.first != null || markers.cleanup.first != null);
+    var progressPct = clampPct01(t.progress);
+    var qEnd = started || (done ? endTs : now);
+    if(qEnd < created) qEnd = created;
+    if(!hasMarkers){
+      var waitState, execState;
+      var cancelledBeforeRun = done && t.result === 'cancelled' && started != null && finished != null && started === finished && !logs.length;
+      if(t.state === 'queued'){ waitState = 'active'; execState = 'pending'; }
+      else if(!started){
+        waitState = (done && t.result === 'cancelled') ? 'cancelled' : 'completed';
+        execState = 'pending';
+      } else if(cancelledBeforeRun){
+        waitState = 'cancelled';
+        execState = 'pending';
+      } else if(!done){
+        waitState = 'completed';
+        execState = 'active';
+      } else {
+        waitState = 'completed';
+        if(t.result === 'failed') execState = 'failed';
+        else if(t.result === 'cancelled') execState = 'cancelled';
+        else execState = 'completed';
+      }
+      var waitEnd = started || (done ? endTs : now);
+      if(waitEnd < created) waitEnd = created;
+      var execStart = started != null ? started : null;
+      var execEnd = execStart != null ? (finished || (done ? endTs : now)) : null;
+      if(execEnd != null && execEnd < execStart) execEnd = execStart;
+      var phases = [
+        makePhase('waiting', '等待', created, waitEnd, waitState, waitState === 'completed' ? 100 : 0),
+        makePhase('execution', '执行', execStart, execEnd, execState, execState === 'completed' ? 100 : ((execState === 'active' || execState === 'failed') ? progressPct : 0))
+      ];
+      return { fallback:true, phases:phases, note:'该任务无阶段级日志, 仅按等待/执行两段展示', endTs:endTs };
+    }
+    var activeKey = !done ? ({connect:'connect', transfer:'transfer', verify:'verify'}[t.state] || 'queued') : null;
+    var failKey = null;
+    if(done && t.result === 'failed'){
+      if(t.fail_phase === 'remove_key') failKey = 'cleanup';
+      else if(t.fail_phase === 'connect' || t.fail_phase === 'transfer' || t.fail_phase === 'verify') failKey = t.fail_phase;
+    }
+    var lastKey = 'queued';
+    if(markers.cleanup.first != null && markers.cleanupFailed) lastKey = 'cleanup';
+    else if(markers.verify.first != null || t.state === 'verify') lastKey = 'verify';
+    else if(markers.transfer.first != null) lastKey = 'transfer';
+    else if(markers.connect.first != null || started) lastKey = 'connect';
+    if(done && t.result === 'failed' && !failKey) failKey = lastKey === 'queued' ? 'verify' : lastKey;
+    var skippedVerify = markers.skipped || (done && t.result === 'success');
+    var reachedKey = activeKey || (done ? (t.result === 'failed' ? failKey : (t.result === 'cancelled' ? lastKey : 'cleanup')) : 'queued');
+    var rank = {queued:0, connect:1, transfer:2, verify:3, cleanup:4};
+    var reachedRank = rank[reachedKey] == null ? 0 : rank[reachedKey];
+    function nextTs(list, base){
+      var best = null;
+      list.forEach(function(x){ if(x != null && x >= base && (best == null || x < best)) best = x; });
+      return best != null ? best : endTs;
+    }
+    function capEnd(start, end){
+      if(start == null) return null;
+      var e = end != null ? end : start;
+      if(e < start) e = start;
+      if(e > endTs) e = Math.max(start, endTs);
+      return e;
+    }
+    var cStart = markers.connect.first != null ? markers.connect.first : (reachedRank >= 1 ? (started || created) : null);
+    var tStart = markers.transfer.first != null ? markers.transfer.first : (reachedRank >= 2 ? nextTs([markers.verify.first, markers.skippedTs, markers.cleanup.first], cStart != null ? cStart : created) : null);
+    var vStart = null;
+    if(!skippedVerify && reachedRank >= 3){
+      vStart = markers.verify.first != null ? markers.verify.first : nextTs([markers.cleanup.first, markers.finishedTs], tStart != null ? tStart : created);
+    }
+    var clStart = null;
+    if(reachedRank >= 4){
+      var prevDone = null;
+      if(!skippedVerify && markers.verify.last != null) prevDone = markers.verify.last;
+      if(prevDone == null && markers.transfer.last != null) prevDone = markers.transfer.last;
+      if(prevDone == null && markers.connect.last != null) prevDone = markers.connect.last;
+      if(skippedVerify && markers.skippedTs != null) prevDone = markers.skippedTs;
+      clStart = prevDone != null ? prevDone : (markers.cleanup.first != null ? markers.cleanup.first : endTs);
+    }
+    var cEnd = capEnd(cStart, activeKey === 'connect' ? endTs : nextTs([markers.transfer.first, markers.verify.first, markers.skippedTs, markers.cleanup.first, markers.finishedTs], cStart != null ? cStart : created));
+    var tEnd = capEnd(tStart, activeKey === 'transfer' ? endTs : nextTs([markers.verify.first, markers.skippedTs, (reachedRank >= 4 ? clStart : null), markers.finishedTs], tStart != null ? tStart : created));
+    var vEnd = capEnd(vStart, activeKey === 'verify' ? endTs : (markers.verify.last != null ? markers.verify.last : nextTs([markers.cleanup.first, markers.finishedTs, (reachedRank >= 4 ? clStart : null)], vStart != null ? vStart : created)));
+    var clEnd = capEnd(clStart, done ? endTs : now);
+    function stateOf(key){
+      if(key === 'queued'){
+        if(t.state === 'queued') return 'active';
+        if(done && !started && t.result === 'cancelled') return 'cancelled';
+        return 'completed';
+      }
+      if(t.state === 'queued') return 'pending';
+      if(done){
+        if(t.result === 'failed'){
+          if(key === failKey) return 'failed';
+          if(key === 'verify' && skippedVerify) return 'skipped';
+          if(rank[key] < rank[failKey]) return reachedRank >= rank[key] ? 'completed' : 'pending';
+          return 'pending';
         }
-        stats += '<span>剩余约</span><span class="v">'+eta+'</span>';
+        if(t.result === 'cancelled'){
+          if(key === 'verify' && skippedVerify) return 'skipped';
+          if(key === lastKey) return 'cancelled';
+          return rank[key] < rank[lastKey] ? 'completed' : 'pending';
+        }
+        if(key === 'verify') return skippedVerify ? 'skipped' : 'completed';
+        return 'completed';
+      }
+      var active = activeKey || 'queued';
+      if(key === 'verify' && skippedVerify) return 'skipped';
+      if(key === active) return 'active';
+      return rank[key] < rank[active] ? 'completed' : 'pending';
+    }
+    function fillOf(key, state){
+      if(state === 'completed') return 100;
+      if(state === 'active' || state === 'failed'){
+        if(key === 'queued' || key === 'waiting') return 0;
+        return progressPct;
+      }
+      return 0;
+    }
+    var defs = [
+      {key:'queued', label:'排队', start:created, end:qEnd},
+      {key:'connect', label:'连接', start:cStart, end:cEnd},
+      {key:'transfer', label:'传输', start:tStart, end:tEnd},
+      {key:'verify', label:'校验', start:vStart, end:vEnd},
+      {key:'cleanup', label:'清理', start:clStart, end:clEnd}
+    ];
+    var phases = defs.map(function(d){
+      var st = stateOf(d.key);
+      return makePhase(d.key, d.label, d.start, d.end, st, fillOf(d.key, st));
+    });
+    return { fallback:false, phases:phases, markers:markers, note:'按日志时间戳还原真实阶段耗时', endTs:endTs };
+  }
+  function phaseSubText(p){
+    if(p.state === 'completed') return fmtDur(p.dur);
+    if(p.state === 'active') return '进行中 ' + fmtDur(p.dur);
+    if(p.state === 'failed') return '失败 ' + fmtDur(p.dur);
+    if(p.state === 'cancelled') return '已取消 ' + fmtDur(p.dur);
+    if(p.state === 'skipped') return '跳过';
+    return '未开始';
+  }
+  function detailLastError(t){
+    if(t && t.last_error) return String(t.last_error);
+    var found = '';
+    detailParsedLogs.forEach(function(l){ if(l.level === 'ERROR') found = l.msg; });
+    if(!found){
+      for(var i = detailParsedLogs.length - 1; i >= 0; i--){
+        if(/\bfail(ed|ure)?\b|\berror\b|失败/i.test(detailParsedLogs[i].msg)){ found = detailParsedLogs[i].msg; break; }
       }
     }
-    if(t.state==='done' && t.started_at && t.finished_at){
-      stats += '<span>总耗时</span><span class="v">'+fmtDur(t.finished_at - t.started_at)+'</span>';
-    } else if(t.started_at && t.state!=='done'){
-      var now = Math.floor(Date.now()/1000);
-      stats += '<span>已运行</span><span class="v">'+fmtDur(now - t.started_at)+'</span>';
+    return found;
+  }
+  function phaseTooltip(p, t){
+    var lines = [p.label + ' · ' + PHASE_STATE_LABEL[p.state]];
+    if(p.start != null){ lines.push('开始 ' + fmtHms(p.start) + ' · 耗时 ' + fmtDur(p.dur)); }
+    if(p.state === 'failed'){
+      var err = detailLastError(t);
+      lines.push('失败: ' + stateText(t));
+      if(err) lines.push('错误: ' + truncateText(err, 140));
+    } else if(p.state === 'active'){
+      if(p.key === 'queued' || p.key === 'waiting') lines.push('等待调度');
+      else if(p.key === 'connect') lines.push('建立连接 / 安装临时密钥');
+      else lines.push('进度 ' + clampPct01(t.progress) + '%');
+    } else if(p.state === 'skipped'){
+      lines.push('跳过 · 未请求校验');
+    } else if(p.state === 'cancelled'){
+      lines.push('任务已取消');
+    } else if(p.state === 'pending'){
+      lines.push('尚未开始');
     }
-    stats += '</div>';
-    $('detailProgress').innerHTML = bar + stats;
-    // 日志行渲染: 等级配色; 贴底时自动滚到最新 (用户上翻查看历史时不打断)
+    return lines.join('\n');
+  }
+  function phaseSegmentHTML(p, t, allZero){
+    // 段宽按真实耗时占比; 0 秒段仅保留最小宽度; 全部为 0 时均分轨道
+    var grow = allZero ? 1 : ((p.state === 'skipped' || p.state === 'pending') ? 0 : (p.dur > 0 ? p.dur : 0.001));
+    var tip = phaseTooltip(p, t);
+    var aria = p.label + ' ' + PHASE_STATE_LABEL[p.state] + (p.start != null ? ', 开始 ' + fmtHms(p.start) + ', 耗时 ' + fmtDur(p.dur) : '');
+    return '<button type="button" class="phase-seg ' + p.state + '" data-phase="' + esc(p.key) + '" data-tip="' + esc(tip) + '" style="flex-grow:' + grow + '" aria-pressed="false" aria-label="' + esc(aria) + '">'
+      + '<span class="phase-fill" style="height:' + p.fill + '%"></span>'
+      + '<span class="phase-label">' + esc(p.label) + '</span>'
+      + '<span class="phase-sub">' + esc(phaseSubText(p)) + '</span>'
+      + '</button>';
+  }
+  function renderDetailTimeline(t, tl){
+    detailTimelineData = tl;
+    var note = $('detailTimelineNote');
+    if(note) note.textContent = tl.note || '';
+    var box = $('detailTimeline');
+    if(box){
+      var allZero = !tl.phases.some(function(p){
+        return (p.state === 'completed' || p.state === 'active' || p.state === 'failed' || p.state === 'cancelled') && p.dur > 0;
+      });
+      box.innerHTML = '<div class="phase-track">' + tl.phases.map(function(p){ return phaseSegmentHTML(p, t, allZero); }).join('') + '</div>';
+    }
+    syncTimelineSelection();
+  }
+  function syncTimelineSelection(){
+    var label = '';
+    if(detailTimelineData && detailLogPhase){
+      var found = detailTimelineData.phases.filter(function(p){ return p.key === detailLogPhase; })[0];
+      label = found ? found.label : detailLogPhase;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('#detailTimeline [data-phase]'), function(btn){
+      var on = btn.getAttribute('data-phase') === detailLogPhase;
+      btn.classList.toggle('selected', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var chip = $('detailPhaseChip');
+    if(chip){
+      var txt = $('detailPhaseChipText');
+      if(label){ chip.classList.remove('hidden'); if(txt) txt.textContent = label; }
+      else { chip.classList.add('hidden'); if(txt) txt.textContent = ''; }
+    }
+  }
+  function detailLogPhaseFor(l, tl, t){
+    if(!tl) return 'queued';
+    if(tl.fallback){
+      if(t && t.started_at && l.ts != null) return l.ts >= t.started_at ? 'execution' : 'waiting';
+      return 'waiting';
+    }
+    // 收尾 finished 行归到最后实际到达的阶段, 便于按阶段过滤时看到结果
+    if(/^finished\b/.test(l.msg)){
+      var picks = ['cleanup', 'verify', 'transfer', 'connect', 'queued'];
+      for(var i = 0; i < picks.length; i++){
+        var p = tl.phases.filter(function(x){ return x.key === picks[i]; })[0];
+        if(p && (p.state === 'completed' || p.state === 'failed' || p.state === 'cancelled' || p.state === 'active')) return p.key;
+      }
+      return 'cleanup';
+    }
+    var rule = phaseRuleFromMsg(l.msg);
+    if(rule === 'verify-skip') return 'verify';
+    if(rule === 'connect' || rule === 'transfer' || rule === 'verify' || rule === 'cleanup') return rule;
+    if(l.ts != null){
+      var chosen = null, chosenStart = -Infinity;
+      tl.phases.forEach(function(p){
+        if(p.start == null) return;
+        var end = p.end != null ? p.end : Infinity;
+        if(l.ts >= p.start && l.ts <= end && (chosen == null || p.start > chosenStart)){ chosen = p.key; chosenStart = p.start; }
+        else if(l.ts >= p.start && p.start > chosenStart){ chosen = p.key; chosenStart = p.start; }
+      });
+      if(chosen != null) return chosen;
+    }
+    return 'queued';
+  }
+  function markLogProgrammatic(){
+    detailLogProgrammatic = true;
+    if(detailLogProgTimer != null) clearTimeout(detailLogProgTimer);
+    detailLogProgTimer = setTimeout(function(){ detailLogProgrammatic = false; detailLogProgTimer = null; }, 120);
+  }
+  function scrollDetailLogBottom(box){
+    markLogProgrammatic();
+    box.scrollTop = box.scrollHeight;
+  }
+  function renderDetailLogs(t){
     var box = $('detailLog');
-    var stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
-    box.innerHTML = (t.logs||[]).map(logLineHTML).join('');
-    if(stick){ box.scrollTop = box.scrollHeight; }
-    $('detailModels').innerHTML = (t.models||[]).map(function(m){
-      return '<div class="m-row"><div class="m-main"><div class="m-name">'+esc(m)+'</div></div></div>';
+    if(!box) return;
+    var tl = detailTimelineData;
+    var parsed = detailParsedLogs;
+    parsed.forEach(function(l){ l.phase = detailLogPhaseFor(l, tl, t); });
+    var filtered = parsed.filter(function(l){
+      if(detailLogLevel !== 'ALL' && l.level !== detailLogLevel) return false;
+      if(detailLogPhase && l.phase !== detailLogPhase) return false;
+      return true;
+    });
+    detailVisibleLogs = filtered;
+    var countEl = $('detailLogCount');
+    if(countEl){
+      var narrowed = detailLogLevel !== 'ALL' || !!detailLogPhase;
+      countEl.textContent = narrowed ? ('显示 ' + filtered.length + ' / ' + parsed.length + ' 行') : ('共 ' + parsed.length + ' 行');
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('#detailLogLevels [data-log-level]'), function(b){
+      var on = b.getAttribute('data-log-level') === detailLogLevel;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    syncTimelineSelection();
+    var prevTop = box.scrollTop;
+    if(!filtered.length){
+      box.innerHTML = '<div class="log-empty">' + (parsed.length ? '当前筛选条件下暂无日志' : '暂无日志') + '</div>';
+    } else {
+      box.innerHTML = filtered.map(function(l){ return logLineHTML(l, l.phase); }).join('');
+    }
+    var pending = detailLogScroll;
+    detailLogScroll = null;
+    if(pending && typeof pending === 'object' && pending.phase){
+      var target = box.querySelector('.log-line[data-phase="' + pending.phase + '"]');
+      if(target){
+        markLogProgrammatic();
+        box.scrollTop = Math.max(0, target.offsetTop - 12);
+      } else {
+        box.scrollTop = 0;
+      }
+    } else if(pending === 'bottom' || detailFollow){
+      scrollDetailLogBottom(box);
+    } else {
+      markLogProgrammatic();
+      box.scrollTop = Math.min(prevTop, Math.max(0, box.scrollHeight - box.clientHeight));
+    }
+  }
+  function renderDetailProgress(t){
+    var box = $('detailProgress');
+    if(!box) return;
+    var pct = clampPct01(t.progress);
+    var running = isRunningState(t);
+    var done = t.state === 'done';
+    var queued = t.state === 'queued';
+    var bigText, bigCls, fillPct, fillCls = '';
+    if(queued){ bigText = '排队中'; bigCls = 'd-pct state'; fillPct = 0; fillCls = 'muted'; }
+    else if(done && t.result === 'cancelled'){ bigText = '已取消'; bigCls = 'd-pct state warn'; fillPct = 0; fillCls = 'muted'; }
+    else if(done && t.result === 'failed'){ bigText = stateText(t); bigCls = 'd-pct state err'; fillPct = pct; fillCls = 'err'; }
+    else {
+      bigText = pct + '%';
+      bigCls = 'd-pct';
+      fillPct = pct;
+      if(done) fillCls = 'ok';
+    }
+    var phaseText = queued ? '等待调度' : stateText(t);
+    if(done && (t.result === 'failed' || t.result === 'cancelled')) phaseText = '';
+    var readings = [];
+    if(!done || (t.result !== 'failed' && t.result !== 'cancelled')){
+      readings.push(['状态', stateText(t)]);
+    }
+    if(running){
+      var sp = fmtSpeed(t.speed);
+      readings.push(['速度', sp || '等待数据']);
+      if(t.total_bytes != null){
+        var doneBytes = t.transferred || 0;
+        readings.push(['已传输', fmtBytes(doneBytes) + ' / ' + fmtBytes(t.total_bytes)]);
+        var eta = (t.speed > 0 && t.total_bytes > doneBytes) ? fmtDur(Math.ceil((t.total_bytes - doneBytes) / t.speed)) : '--';
+        readings.push(['剩余约', eta]);
+      }
+      if(t.started_at){ readings.push(['已运行', fmtDur(Math.max(0, Math.floor(Date.now() / 1000) - t.started_at))]); }
+    } else if(done){
+      if(t.started_at && t.finished_at){ readings.push(['总耗时', fmtDur(t.finished_at - t.started_at)]); }
+      // 取消会让后端清零传输量, 失败在连接阶段时传输量无意义, 都不展示假读数
+      if(t.result !== 'cancelled' && (t.transferred || 0) > 0 && t.total_bytes != null){
+        readings.push(['已传输', fmtBytes(t.transferred || 0) + ' / ' + fmtBytes(t.total_bytes)]);
+      }
+      if(t.finished_at){ readings.push(['完成时间', fmtClockFull(t.finished_at)]); }
+    } else {
+      readings.push(['调度器', t.agent_id ? t.agent_id : '未分配']);
+      readings.push(['路由偏好', t.agent ? t.agent : '自动分配']);
+      readings.push(['创建时间', fmtClockFull(t.created_at)]);
+      readings.push(['已等待', fmtDur(Math.max(0, Math.floor(Date.now() / 1000) - (t.created_at || 0)))]);
+    }
+    var readingsHTML = readings.map(function(r){
+      return '<span class="r"><span class="k">' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) + '</span></span>';
     }).join('');
-    $('detailResult').innerHTML = t.result
-      ? '<div class="panel"><h2>结果</h2><div class="result '+((t.result==='failed')?'err':(t.result==='cancelled'?'warn':'pass'))+'">'+esc(t.result==='failed' ? stateText(t) : (t.result==='cancelled' ? '已取消' : (t.result==='verified' ? '成功 · 校验通过' : '成功')))+'</div></div>'
-      : '';
+    var ticks = '<span class="d-tick" style="left:25%"></span><span class="d-tick" style="left:50%"></span><span class="d-tick" style="left:75%"></span>';
+    box.innerHTML = '<div class="d-progress">'
+      + '<div class="d-pct-row"><span class="' + bigCls + '">' + esc(bigText) + '</span>' + (phaseText ? '<span class="d-phase">' + esc(phaseText) + '</span>' : '') + '</div>'
+      + '<div class="d-track" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + fillPct + '"><div class="d-track-fill ' + fillCls + '" style="width:' + fillPct + '%"></div>' + ticks + '</div>'
+      + '<div class="d-readings">' + readingsHTML + '</div>'
+      + '</div>';
+  }
+  function renderDetailModels(t){
+    var box = $('detailModels');
+    if(!box) return;
+    var labels = t.models || [];
+    var note = $('detailModelsNote');
+    if(note){
+      note.textContent = '共 ' + labels.length + ' 个模型' + (t.total_bytes != null ? ' · 合计 ' + fmtBytes(t.total_bytes) : '');
+    }
+    if(!labels.length){ box.innerHTML = '<div class="compact-empty">暂无模型信息</div>'; return; }
+    box.innerHTML = labels.map(function(label){
+      var m = null;
+      for(var i = 0; i < models.length; i++){ if(mkey(models[i]) === label){ m = models[i]; break; } }
+      var meta = [];
+      if(m){
+        meta.push(fmtBytes(m.size_bytes || 0));
+        if(m.files != null) meta.push(m.files + ' 文件');
+        meta.push(m.platform || '默认仓库');
+      } else {
+        meta.push(modelPlatform(label));
+        meta.push('大小 —');
+      }
+      return '<div class="d-model-row">' + coverHTML(label, 'cover-sm')
+        + '<div class="m-main"><div class="m-name">' + esc(label) + '</div><div class="m-meta">' + esc(meta.join(' · ')) + '</div></div></div>';
+    }).join('');
+  }
+  function failPhaseLabel(phase){
+    return ({connect:'连接', transfer:'传输', verify:'校验', remove_key:'清理'}[phase] || '校验');
+  }
+  function renderDetailResult(t){
+    var box = $('detailResult');
+    if(!box) return;
+    if(!t.result){ box.innerHTML = ''; return; }
+    var cls = t.result === 'failed' ? 'err' : (t.result === 'cancelled' ? 'warn' : 'pass');
+    var text = t.result === 'failed' ? stateText(t) : (t.result === 'cancelled' ? '已取消' : (t.result === 'verified' ? '成功 · 校验通过' : '成功'));
+    var html = '<div class="panel"><div class="d-panel-head"><div class="d-panel-title"><h2>结果</h2></div></div>'
+      + '<div class="result ' + cls + '">' + esc(text) + '</div>';
+    if(t.result === 'failed'){
+      html += '<div class="d-result-row"><span class="k">失败阶段</span><span class="v">' + esc(failPhaseLabel(t.fail_phase)) + '</span>'
+        + (t.fail_phase ? '<span class="code">' + esc(t.fail_phase) + '</span>' : '') + '</div>';
+    }
+    if(t.finished_at){
+      html += '<div class="d-result-row"><span class="k">完成时间</span><span class="v">' + esc(fmtClockFull(t.finished_at)) + '</span></div>';
+    }
+    if(t.result === 'failed'){
+      var errText = detailLastError(t);
+      if(errText){
+        html += '<div class="d-error-detail"><span class="k">最后错误</span>' + esc(errText) + '</div>';
+      }
+    }
+    html += '</div>';
+    box.innerHTML = html;
+  }
+  function renderDetail(t){
+    detailData = t;
+    if(detailLogTaskId !== t.id){
+      detailLogTaskId = t.id;
+      detailLogLevel = 'ALL';
+      detailLogPhase = null;
+      detailFollow = true;
+      detailLogScroll = 'bottom';
+      var sw = $('detailLogFollow');
+      if(sw) sw.checked = true;
+    }
+    $('detailTitle').innerHTML = '<span>' + esc(taskModelAll(t) || ('任务 ' + padId(t.id))) + '</span><span class="d-arrow"> → </span><span class="d-target">' + esc(t.ip || '—') + '</span>';
+    $('detailMeta').innerHTML = '<span class="m-item">' + padId(t.id) + '</span>'
+      + '<span class="m-item">' + stateBadge(t) + '</span>'
+      + '<span class="m-item"><span class="m-k">调度器</span> ' + esc(t.agent_id || '未分配') + '</span>'
+      + '<span class="m-item"><span class="m-k">创建</span> ' + esc(fmtClockFull(t.created_at)) + '</span>';
+    $('detailActions').innerHTML = (t.state === 'done'
+        ? '<button type="button" class="btn btn-danger" onclick="deleteTask(' + t.id + ')">删除</button>'
+        : '<button type="button" class="btn btn-danger" onclick="cancelTask(' + t.id + ')">取消任务</button>')
+      + '<button type="button" class="btn btn-ghost" onclick="goTo(\'dashboard\')">返回</button>';
+    detailParsedLogs = parseLogs(t.logs || []);
+    detailTimelineData = buildDetailTimeline(t, detailParsedLogs);
+    renderDetailProgress(t);
+    renderDetailTimeline(t, detailTimelineData);
+    renderDetailLogs(t);
+    renderDetailModels(t);
+    renderDetailResult(t);
   }
   function stateText(t){
     if(t.state==='queued') return '排队中';
@@ -3212,6 +3795,17 @@
     api('/api/logout', { method:'POST' }).catch(function(){}).then(function(){
       currentUser = null;
       detailId = null;
+      detailData = null;
+      detailTimelineData = null;
+      detailParsedLogs = [];
+      detailVisibleLogs = [];
+      detailLogLevel = 'ALL';
+      detailLogPhase = null;
+      detailFollow = true;
+      detailLogScroll = null;
+      detailLogTaskId = null;
+      detailLogProgrammatic = false;
+      if(detailLogProgTimer != null){ clearTimeout(detailLogProgTimer); detailLogProgTimer = null; }
       tasks = [];
       agentsList = [];
       statusInfo = null;
@@ -3613,9 +4207,10 @@
         refreshStatus();
       });
     }
-    // 图表 tooltip: 悬停/聚焦显示, 离开隐藏
+    // 图表/阶段 tooltip: 仅限定概览图表与详情时间轴, 侧栏收起态 nav data-tip 不参与全局 tooltip 委托
+    var tipSel = '#overviewCharts [data-tip], #detailTimeline [data-tip]';
     document.addEventListener('mouseover', function(e){
-      var el = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      var el = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(el){ showChartTip(el, e.clientX, e.clientY); }
     });
     document.addEventListener('mousemove', function(e){
@@ -3623,20 +4218,93 @@
       if(tip && !tip.hidden){ positionChartTip(tip, e.clientX, e.clientY); }
     });
     document.addEventListener('mouseout', function(e){
-      var from = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      var from = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(from && !(e.relatedTarget && from.contains(e.relatedTarget))){ hideChartTip(); }
     });
     document.addEventListener('focusin', function(e){
-      var el = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      var el = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(el){
         var r = el.getBoundingClientRect();
         showChartTip(el, r.left + Math.min(r.width, 80), r.bottom);
       }
     });
     document.addEventListener('focusout', function(e){
-      var from = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      var from = e.target && e.target.closest ? e.target.closest(tipSel) : null;
       if(from && !(e.relatedTarget && from.contains(e.relatedTarget))){ hideChartTip(); }
     });
+  }
+
+  // 详情页事件: 阶段过滤/日志级别/跟随滚动/复制; 全部使用事件委托与原生控件
+  function bindDetailEvents(){
+    var tl = $('detailTimeline');
+    if(tl){
+      tl.addEventListener('click', function(e){
+        var btn = e.target.closest('[data-phase]');
+        if(!btn) return;
+        var key = btn.getAttribute('data-phase');
+        if(detailLogPhase === key){
+          detailLogPhase = null;
+          detailLogScroll = detailFollow ? 'bottom' : null;
+        } else {
+          detailLogPhase = key;
+          detailFollow = false;
+          var sw0 = $('detailLogFollow');
+          if(sw0) sw0.checked = false;
+          detailLogScroll = { phase:key };
+        }
+        hideChartTip();
+        if(detailData) renderDetailLogs(detailData);
+      });
+    }
+    var levels = $('detailLogLevels');
+    if(levels){
+      levels.addEventListener('click', function(e){
+        var btn = e.target.closest('[data-log-level]');
+        if(!btn) return;
+        detailLogLevel = btn.getAttribute('data-log-level') || 'ALL';
+        if(detailData) renderDetailLogs(detailData);
+      });
+    }
+    var phaseChip = $('detailPhaseChip');
+    if(phaseChip){
+      phaseChip.addEventListener('click', function(){
+        detailLogPhase = null;
+        detailLogScroll = detailFollow ? 'bottom' : null;
+        if(detailData) renderDetailLogs(detailData);
+      });
+    }
+    var follow = $('detailLogFollow');
+    if(follow){
+      follow.addEventListener('change', function(){
+        detailFollow = !!follow.checked;
+        if(detailFollow){
+          detailLogScroll = 'bottom';
+          if(detailData) renderDetailLogs(detailData);
+        }
+      });
+    }
+    var logBox = $('detailLog');
+    if(logBox){
+      logBox.addEventListener('scroll', function(){
+        if(detailLogProgrammatic) return;
+        var atBottom = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 24;
+        if(atBottom !== detailFollow){
+          detailFollow = atBottom;
+          var sw1 = $('detailLogFollow');
+          if(sw1) sw1.checked = detailFollow;
+        }
+      });
+    }
+    var copyBtn = $('detailLogCopy');
+    if(copyBtn){
+      copyBtn.addEventListener('click', function(){
+        if(!detailVisibleLogs.length){ toast('暂无日志可复制'); return; }
+        var text = detailVisibleLogs.map(function(l){
+          return fmtHms(l.ts) + ' ' + l.level + ' ' + l.msg;
+        }).join('\n');
+        copyText(text, '已复制 ' + detailVisibleLogs.length + ' 行日志');
+      });
+    }
   }
 
   /* ================= 初始化 ================= */
@@ -3644,6 +4312,7 @@
     // 恢复任务视图偏好
     try{ taskView = localStorage.getItem('ims.taskView') === 'table' ? 'table' : 'board'; }catch(e){}
     bindOverviewEvents();
+    bindDetailEvents();
     // 绑定事件
     document.querySelectorAll('.nav-item').forEach(function(n){
       n.addEventListener('click', function(e){

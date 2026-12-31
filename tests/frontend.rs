@@ -652,6 +652,257 @@ async fn index_ships_overview_dashboard() {
     );
 }
 
+#[tokio::test]
+async fn index_ships_task_detail_timeline() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 详情页结构: 标题/元信息/进度/时间轴/日志控制/模型/结果
+    for id in [
+        "detailTitle",
+        "detailMeta",
+        "detailActions",
+        "detailProgress",
+        "detailTimeline",
+        "detailTimelineNote",
+        "detailLog",
+        "detailLogCount",
+        "detailLogLevels",
+        "detailPhaseChip",
+        "detailLogFollow",
+        "detailLogCopy",
+        "detailModels",
+        "detailModelsNote",
+        "detailResult",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "detail element {id} present"
+        );
+    }
+    for level in ["ALL", "INFO", "WARN", "ERROR"] {
+        assert!(
+            html.contains(&format!("data-log-level=\"{level}\"")),
+            "log level filter {level} present"
+        );
+    }
+    for text in [
+        "全部",
+        "跟随最新",
+        "复制",
+        "排队",
+        "连接",
+        "传输",
+        "校验",
+        "清理",
+    ] {
+        assert!(
+            html.contains(text),
+            "detail timeline/log copy {text} present"
+        );
+    }
+    assert!(
+        html.contains("该任务无阶段级日志"),
+        "legacy task fallback note present"
+    );
+    assert!(
+        html.contains("等待") && html.contains("执行"),
+        "legacy two-phase fallback labels present"
+    );
+    // 阶段时间轴: 宽度按真实耗时 (flex-grow), 填充按完成比例 (height), 状态类齐全
+    for cls in [
+        "phase-strip",
+        "phase-track",
+        "phase-seg",
+        "phase-fill",
+        "phase-label",
+        "phase-sub",
+        "completed",
+        "active",
+        "failed",
+        "cancelled",
+        "skipped",
+        "pending",
+        "selected",
+    ] {
+        assert!(html.contains(cls), "phase timeline class {cls} present");
+    }
+    for func in [
+        "function buildDetailTimeline(",
+        "function phaseMarkers(",
+        "function phaseRuleFromMsg(",
+        "function phaseSegmentHTML(",
+        "function renderDetailTimeline(",
+        "function renderDetailLogs(",
+        "function detailLogPhaseFor(",
+        "function syncTimelineSelection(",
+        "function renderDetailProgress(",
+        "function renderDetailResult(",
+        "function detailLastError(",
+        "function bindDetailEvents(",
+        "function parseLogs(",
+        "function fmtHms(",
+    ] {
+        assert!(html.contains(func), "detail function {func} present");
+    }
+    assert!(
+        html.contains("flex-grow:' + grow"),
+        "phase width proportional to real duration"
+    );
+    assert!(
+        html.contains("height:' + p.fill + '%"),
+        "phase fill height uses completion ratio"
+    );
+    assert!(
+        html.contains("data-tip=\"' + esc(tip)"),
+        "phase hover/focus tooltip wired"
+    );
+    assert!(
+        html.contains("aria-pressed"),
+        "phase/level filters expose pressed state"
+    );
+    // 进度读数: 真实速度/传输量/剩余约/已运行/总耗时; 不伪造进度
+    for key in [
+        "状态",
+        "速度",
+        "已传输",
+        "剩余约",
+        "已运行",
+        "总耗时",
+        "完成时间",
+    ] {
+        assert!(html.contains(key), "progress reading {key} present");
+    }
+    assert!(
+        html.contains("等待数据") && html.contains("fmtSpeed(t.speed)"),
+        "missing speed reads 等待数据 instead of 0"
+    );
+    assert!(
+        html.contains("total_bytes != null"),
+        "transferred/eta hidden when total_bytes is unknown"
+    );
+    assert!(
+        html.contains("d-track-fill") && html.contains("d-tick") && html.contains("d-readings"),
+        "progress track with quarter ticks and readings present"
+    );
+    assert!(
+        html.contains("排队中") && html.contains("等待调度") && html.contains("已取消"),
+        "non-running states show state text rather than fake percentages"
+    );
+    // 日志: 等级过滤计数/阶段过滤/跟随/复制
+    assert!(
+        html.contains("显示 ' + filtered.length + ' / ' + parsed.length + ' 行"),
+        "filtered log line count rendered"
+    );
+    assert!(
+        html.contains("detailLogLevel")
+            && html.contains("detailLogPhase")
+            && html.contains("detailFollow"),
+        "log filter/follow state present"
+    );
+    assert!(
+        html.contains("当前筛选条件下暂无日志") && html.contains("暂无日志"),
+        "log empty states present"
+    );
+    assert!(
+        html.contains("id=\"detailLog\" role=\"log\" aria-live=\"off\""),
+        "log stream does not auto-announce updates"
+    );
+    assert!(
+        html.contains("scrollTop")
+            && html.contains("scrollHeight")
+            && html.contains("clientHeight"),
+        "log auto-follow bottom logic present"
+    );
+    assert!(
+        html.contains("data-phase=\"' + esc(phase) + '\""),
+        "log lines carry phase for phase filtering"
+    );
+    assert!(
+        html.contains("copyText(text, '已复制 ' + detailVisibleLogs.length + ' 行日志')"),
+        "filtered logs copy action wired"
+    );
+    // 结果面板: 失败阶段 + 最后错误全文 + 完成时间
+    assert!(
+        html.contains("失败阶段") && html.contains("最后错误"),
+        "failure result shows phase and full last error"
+    );
+    assert!(
+        html.contains("remove_key") && html.contains("fail_phase"),
+        "cleanup failure phase mapped alongside documented fail phases"
+    );
+    assert!(
+        html.contains("d-error-detail") && html.contains("detailLastError(t)"),
+        "last error derived from detail logs when API omits it"
+    );
+    // 模型明细: 小封面 + 真实大小 (目录命中时)
+    assert!(
+        html.contains("d-model-row")
+            && html.contains("cover-sm")
+            && html.contains("coverHTML(label, 'cover-sm')"),
+        "model rows render 32px cover"
+    );
+    assert!(
+        html.contains("fmtBytes(m.size_bytes || 0)") && html.contains("大小 —"),
+        "model size from real catalog, unknown marked honestly"
+    );
+    assert!(
+        !html.contains("class=\"pbar\"") && !html.contains("class=\"dm-bar\""),
+        "legacy fake progress bars removed from detail"
+    );
+}
+
+#[tokio::test]
+async fn index_scopes_tooltip_delegation_away_from_sidebar() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 收起态侧栏导航依赖 data-tip 伪元素提示, 不能命中图表/时间轴 tooltip 委托
+    for tip in ["概览", "权重分发", "节点管理", "用户管理"] {
+        assert!(
+            html.contains(&format!("data-tip=\"{tip}\"")),
+            "collapsed nav item {tip} keeps its data-tip"
+        );
+    }
+    assert!(
+        html.contains("var tipSel = '#overviewCharts [data-tip], #detailTimeline [data-tip]'"),
+        "global tooltip delegation is scoped to overview charts and detail timeline"
+    );
+    assert_eq!(
+        html.matches("closest(tipSel)").count(),
+        4,
+        "all four tooltip event delegates use the scoped selector"
+    );
+    assert!(
+        !html.contains("closest('[data-tip]')"),
+        "no unscoped data-tip delegation remains (sidebar nav must not open chart tooltip)"
+    );
+    assert!(
+        html.contains("', 开始 ' + fmtHms(p.start) + ', 耗时 ' + fmtDur(p.dur)"),
+        "phase aria-label uses ASCII comma separators"
+    );
+    assert!(
+        !html.contains("，"),
+        "static page contains no full-width Chinese comma"
+    );
+}
+
 fn has_hex_color(line: &str) -> bool {
     let bytes = line.as_bytes();
     let mut i = 0;
