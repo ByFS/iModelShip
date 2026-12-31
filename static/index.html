@@ -55,7 +55,6 @@
     --error:var(--error-700); --error-solid:var(--error-600); --error-soft:var(--error-100);
     --warning:var(--warning-700); --warning-solid:var(--warning-700); --warning-soft:var(--warning-100);
     --chart-running:var(--brand-600); --chart-queued:var(--brand-500); --chart-success:var(--success-600); --chart-verified:var(--sky-600); --chart-failed:var(--error-500); --chart-cancelled:var(--neutral-300);
-    --cover-1:var(--brand-600); --cover-2:var(--brand-400); --cover-3:var(--brand-200); --cover-4:var(--brand-800);
     --series-1:var(--brand-600); --series-2:var(--sky-600); --series-3:var(--success-600); --series-4:var(--warning-600); --series-5:var(--error-600); --series-6:var(--violet-500);
     --on-solid:var(--white); --switch-knob:var(--white); --switch-knob-on:var(--white); --switch-track-off:var(--neutral-400);
     --log-warn:var(--warning-800);
@@ -75,7 +74,6 @@
     --error:var(--error-300); --error-solid:var(--error-400); --error-soft:var(--error-900);
     --warning:var(--warning-400); --warning-solid:var(--warning-400); --warning-soft:var(--warning-900);
     --chart-running:var(--brand-400); --chart-queued:var(--brand-500); --chart-success:var(--success-400); --chart-verified:var(--sky-400); --chart-failed:var(--error-400); --chart-cancelled:var(--neutral-300);
-    --cover-1:var(--brand-400); --cover-2:var(--brand-300); --cover-3:var(--brand-700); --cover-4:var(--brand-600);
     --series-1:var(--brand-400); --series-2:var(--sky-400); --series-3:var(--success-400); --series-4:var(--warning-400); --series-5:var(--error-400); --series-6:var(--violet-400);
     --on-solid:var(--neutral-900); --switch-knob:var(--neutral-100); --switch-knob-on:var(--neutral-900); --switch-track-off:var(--neutral-500);
     --log-warn:var(--warning-400);
@@ -472,23 +470,6 @@
   .hero-pager .icon-btn{width:32px;height:32px;}
   .hero-pager .pager-num{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--text-muted);min-width:44px;text-align:center;font-variant-numeric:tabular-nums;}
   .hero-body{display:flex;gap:24px;align-items:flex-start;}
-  .hero-cover{flex:none;display:flex;flex-direction:column;gap:8px;align-items:flex-start;}
-  .cover-grid{
-    display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(4,1fr);
-    width:128px;height:64px;border-radius:var(--radius-md);overflow:hidden;
-    border:1px solid var(--border);background:var(--surface-sunken);
-  }
-  .cover-grid span{display:block;}
-  .cov-0{background:var(--surface-sunken);}
-  .cov-1{background:var(--cover-1);}
-  .cov-2{background:var(--cover-2);}
-  .cov-3{background:var(--cover-3);}
-  .cov-4{background:var(--cover-4);}
-  .cover-tag{
-    font-family:var(--font-mono);font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);
-    background:var(--surface-sunken);border:1px solid var(--border);border-radius:var(--radius-sm);
-    padding:0 8px;max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  }
   .hero-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:8px;}
   .hero-model{font-size:var(--fs-title);line-height:30px;font-weight:700;color:var(--text-primary);word-break:break-all;}
   .hero-meta{font-size:var(--fs-caption);line-height:18px;color:var(--text-muted);display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
@@ -516,8 +497,6 @@
   @media (max-width:768px){
     .hero{padding:16px;}
     .hero-body{gap:16px;}
-    .cover-grid{width:96px;height:48px;}
-    .cover-tag{max-width:96px;}
   }
   @media (max-width:480px){
     .hero-body{flex-direction:column;}
@@ -919,7 +898,6 @@
   .d-model-row .m-main{min-width:0;flex:1;}
   .d-model-row .m-name{font-size:var(--fs-ui);line-height:20px;font-weight:700;color:var(--text-primary);word-break:break-all;}
   .d-model-row .m-meta{font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);margin-top:4px;font-family:var(--font-mono);display:flex;gap:8px;flex-wrap:wrap;}
-  .cover-grid.cover-sm{width:64px;height:32px;border-radius:var(--radius-sm);}
 
   /* ============================================================
      模型选择与已选列表 (分发向导)
@@ -973,7 +951,6 @@
   .model-row.focus{box-shadow:inset 0 0 0 2px var(--brand);}
   .model-check{display:flex;align-items:center;justify-content:flex-start;width:44px;height:44px;flex:none;cursor:pointer;}
   .model-row input[type=checkbox]{margin:0;flex:none;accent-color:var(--brand);width:16px;height:16px;cursor:pointer;}
-  .model-row .cover-grid{flex:none;}
   .model-row .mbody{min-width:0;flex:1;user-select:none;}
   .model-view{background:none;border:none;padding:4px;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:var(--radius-sm);}
   .model-view:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px;}
@@ -983,7 +960,6 @@
   .plat-tag{font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);white-space:nowrap;}
   .m-row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border);}
   .m-row:last-child{border-bottom:none;}
-  .m-row .cover-grid{flex:none;}
   .m-row .sw{flex:none;}
   .m-main{min-width:0;flex:1;}
   .m-name{font-size:var(--fs-ui);line-height:20px;font-weight:500;word-break:break-all;color:var(--text-primary);}
@@ -1030,7 +1006,6 @@
   .kv .k{color:var(--text-muted);flex:none;}
   .kv .val{font-family:var(--font-mono);font-size:var(--fs-num);font-weight:500;text-align:right;word-break:break-all;font-variant-numeric:tabular-nums;}
   .preview-head{display:flex;align-items:flex-start;gap:16px;margin-bottom:16px;}
-  .preview-head .cover-grid{flex:none;}
   .preview-head .preview-main{min-width:0;flex:1;}
   .preview-name{font-size:var(--fs-title);line-height:30px;font-weight:700;word-break:break-all;margin-bottom:4px;}
   .preview-author{font-size:var(--fs-num);font-weight:500;line-height:20px;color:var(--text-muted);font-family:var(--font-mono);margin-bottom:16px;}
@@ -2123,7 +2098,6 @@
         var rel = fmtRel(m.last_dispatch_at);
         html += '<div class="model-row'+(isSel?' sel':'')+(isFocus?' focus':'')+'" data-platform="'+esc(m.platform||'')+'" data-author="'+esc(m.author)+'" data-name="'+esc(m.name)+'">'
           + '<label class="model-check"><input type="checkbox" '+(isSel?'checked':'')+' aria-label="选择模型 '+esc(m.author)+'/'+esc(m.name)+'"></label>'
-          + coverHTML(k, 'cover-sm')
           + '<button type="button" class="mbody model-view" aria-label="查看模型详情 '+esc(m.author)+'/'+esc(m.name)+'"><span class="model-name">'+esc(m.name)+'</span>'
           + '<span class="model-meta"><span>'+fmtBytes(m.size_bytes)+'</span><span>·</span><span>'+m.files+' 文件</span>'
           + '<span class="plat-tag">'+(rel || '从未调度')+'</span>'
@@ -2139,7 +2113,7 @@
     if(!modelFocus){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
     var m = models.find(function(x){ return modelKey(modelFocus.platform, modelFocus.author, modelFocus.name) === mkey(x); });
     if(!m){ el.innerHTML = '<div class="empty">点击模型查看详情</div>'; return; }
-    el.innerHTML = '<div class="preview-head">' + coverHTML(mkey(m)) + '<div class="preview-main">'
+    el.innerHTML = '<div class="preview-head"><div class="preview-main">'
       + '<div class="preview-name">'+esc(m.name)+'</div>'
       + '<div class="preview-author">'+esc(m.author)+'/'+esc(m.name)+'</div></div></div>'
       + '<div class="preview-badges"><span class="badge '+(m.anchored?'ok':'warn')+'">'+(m.anchored?'支持校验':'不支持校验')+'</span>'
@@ -2203,7 +2177,7 @@
         ? '<label class="sw"><input type="checkbox" role="switch" '+(verifyMap[k]?'checked':'')+' aria-label="校验 '+esc(m.author)+'/'+esc(m.name)+'">'
           + '<span class="sw-track"><span class="sw-knob"></span></span><span class="sw-label">校验</span></label>'
         : '<span class="v-na">不支持自动校验</span>';
-      return '<div class="m-row" data-platform="'+esc(m.platform||'')+'" data-author="'+esc(m.author)+'" data-name="'+esc(m.name)+'">' + coverHTML(k, 'cover-sm') + '<div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
+      return '<div class="m-row" data-platform="'+esc(m.platform||'')+'" data-author="'+esc(m.author)+'" data-name="'+esc(m.name)+'">' + '<div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
         + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' 文件'
         + (m.platform ? ' · <span class="plat-tag">'+esc(m.platform)+'</span>' : '')+'</div></div>'+v+'</div>';
     }).join('');
@@ -2216,7 +2190,7 @@
     $('step3-models').innerHTML = sel.map(function(m){
       var k = mkey(m), willVerify = m.anchored && verifyMap[k];
       var badge = m.anchored ? (willVerify ? '<span class="badge ok">校验</span>' : '<span class="badge warn">跳过校验</span>') : '<span class="badge warn">不支持</span>';
-      return '<div class="m-row">' + coverHTML(k, 'cover-sm') + '<div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
+      return '<div class="m-row">' + '<div class="m-main"><div class="m-name">'+esc(m.author)+'/'+esc(m.name)+'</div>'
         + '<div class="m-meta">'+fmtBytes(m.size_bytes)+' · '+m.files+' 文件' + (m.platform ? ' · <span class="plat-tag">'+esc(m.platform)+'</span>' : '')+'</div></div>'+badge+'</div>';
     }).join('');
     var tr = $('target-root') ? $('target-root').value.trim() : '';
@@ -2403,29 +2377,6 @@
     if(t.state === 'done') return (t.started_at && t.finished_at) ? Math.max(0, t.finished_at - t.started_at) : null;
     return null;
   }
-  // 确定性封面: FNV-1a(模型标签) 驱动 8x4 权重马赛克, 同一模型全站一致
-  function fnv1a(str){
-    var h = 0x811c9dc5;
-    for(var i = 0; i < str.length; i++){
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    return h >>> 0;
-  }
-  function coverHTML(seedStr, extraCls){
-    var h = fnv1a(String(seedStr || ''));
-    var html = '<div class="cover-grid' + (extraCls ? ' ' + extraCls : '') + '" aria-hidden="true">';
-    for(var i = 0; i < 32; i++){
-      var v = (h >>> (i % 24)) ^ Math.imul(i + 1, 0x9e3779b1);
-      v = (v ^ (v >>> 15)) >>> 0;
-      var pick = v % 6;
-      var cls = pick === 0 ? 'cov-0' : (pick === 5 ? 'cov-1' : 'cov-' + pick);
-      html += '<span class="' + cls + '"></span>';
-    }
-    html += '</div>';
-    return html;
-  }
-
   /* ================= 概览: 当前分发 hero ================= */
   function heroRunningList(){
     return tasks.filter(isRunningState).sort(function(a, b){
@@ -2544,7 +2495,6 @@
     box.innerHTML = '<article class="hero" tabindex="0" data-task-id="' + t.id + '" aria-label="' + esc('当前分发 任务 ' + padId(t.id) + ' ' + label + ' ' + stateText(t)) + '">'
       + '<div class="hero-head"><div class="hero-title"><span class="hero-eyebrow">当前分发</span>' + stateBadge(t) + '</div>' + pagerHTML + '</div>'
       + '<div class="hero-body">'
-      + '<div class="hero-cover">' + coverHTML(label) + '<span class="cover-tag" title="' + esc(label) + '">' + esc(platform) + '</span></div>'
       + '<div class="hero-info">'
       + '<div class="hero-model" title="' + esc(full) + '">' + esc(label) + '</div>'
       + '<div class="hero-meta"><span>' + esc(platform) + '</span><span>·</span><span>' + modelCount + ' 模型</span><span>·</span><span>' + esc(sizeText) + '</span><span>·</span><span class="id">' + padId(t.id) + '</span></div>'
@@ -3626,8 +3576,7 @@
         meta.push(modelPlatform(label));
         meta.push('大小 —');
       }
-      return '<div class="d-model-row">' + coverHTML(label, 'cover-sm')
-        + '<div class="m-main"><div class="m-name">' + esc(label) + '</div><div class="m-meta">' + esc(meta.join(' · ')) + '</div></div></div>';
+      return '<div class="d-model-row"><div class="m-main"><div class="m-name">' + esc(label) + '</div><div class="m-meta">' + esc(meta.join(' · ')) + '</div></div></div>';
     }).join('');
   }
   function failPhaseLabel(phase){

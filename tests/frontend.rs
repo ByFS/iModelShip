@@ -603,8 +603,6 @@ async fn index_ships_overview_dashboard() {
         "function trendSVG(",
         "function donutSVG(",
         "function workloadHTML(",
-        "function coverHTML(",
-        "function fnv1a(",
         "function renderBoard(",
         "function renderTaskTable(",
         "function setTaskViewMode(",
@@ -866,12 +864,12 @@ async fn index_ships_task_detail_timeline() {
         html.contains("d-error-detail") && html.contains("detailLastError(t)"),
         "last error derived from detail logs when API omits it"
     );
-    // 模型明细: 小封面 + 真实大小 (目录命中时)
+    // 模型明细: 无装饰封面, 保留平台来源与真实大小 (目录命中时)
     assert!(
         html.contains("d-model-row")
-            && html.contains("cover-sm")
-            && html.contains("coverHTML(label, 'cover-sm')"),
-        "model rows render 32px cover"
+            && !html.contains("cover-sm")
+            && html.contains("meta.push(m.platform || '默认仓库');"),
+        "detail model rows drop decorative covers and keep platform meta"
     );
     assert!(
         html.contains("fmtBytes(m.size_bytes || 0)") && html.contains("大小 —"),
@@ -1202,8 +1200,9 @@ async fn index_ships_redesigned_pages_and_cleanup() {
         assert!(html.contains(func), "wizard function {func} present");
     }
     assert!(
-        html.contains("coverHTML(k, 'cover-sm')") && html.contains("coverHTML(mkey(m))"),
-        "model rows and preview reuse deterministic cover"
+        !html.contains("coverHTML(")
+            && html.contains("<div class=\"preview-head\"><div class=\"preview-main\">"),
+        "model rows and preview drop generated covers"
     );
     assert!(
         html.contains("aria-describedby=\"ip-error\"")
@@ -1530,6 +1529,87 @@ async fn index_ships_a11y_polish_and_terminology() {
             "unified dispatcher wording {visible} present"
         );
     }
+}
+
+#[tokio::test]
+async fn index_removes_decorative_model_covers() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 装饰性马赛克封面, 平台角标, 令牌与 CSS 全部移除
+    for banned in [
+        "function coverHTML(",
+        "function fnv1a(",
+        "cover-grid",
+        "cover-sm",
+        "hero-cover",
+        "cover-tag",
+        "cov-0",
+        "cov-1",
+        "cov-2",
+        "cov-3",
+        "cov-4",
+        "--cover-1",
+        "--cover-2",
+        "--cover-3",
+        "--cover-4",
+    ] {
+        assert!(
+            !html.contains(banned),
+            "decorative cover token or code {banned} removed"
+        );
+    }
+    for selector in [
+        ".hero-cover{",
+        ".cover-grid",
+        ".cover-tag",
+        ".cov-0",
+        ".model-row .cover-grid",
+        ".m-row .cover-grid",
+        ".preview-head .cover-grid",
+    ] {
+        assert!(
+            !html.contains(selector),
+            "decorative cover CSS selector {selector} removed"
+        );
+    }
+
+    // hero 保持 hero-body 单列 hero-info; 平台来源文本仍可见
+    assert!(
+        html.contains("<div class=\"hero-body\">")
+            && html.contains("<div class=\"hero-info\">")
+            && html.contains("'<div class=\"hero-meta\"><span>' + esc(platform) + '</span>"),
+        "hero body keeps info column and platform meta without cover"
+    );
+    // 向导模型行, 详情卡与已选/复核列表保留平台来源文字
+    assert!(
+        html.contains("(m.platform ? '<span class=\"plat-tag\">'+esc(m.platform)+'</span>' : '')"),
+        "tree model meta keeps platform tag"
+    );
+    assert!(
+        html.contains(
+            "(m.platform ? '<span class=\"badge brand\">来源: '+esc(m.platform)+'</span>' : '')"
+        ),
+        "preview keeps source badge"
+    );
+    assert!(
+        html.contains(
+            "(m.platform ? ' · <span class=\"plat-tag\">'+esc(m.platform)+'</span>' : '')"
+        ),
+        "step 2 and step 3 meta keep platform tag"
+    );
+    assert!(
+        html.contains("meta.push(m.platform || '默认仓库');"),
+        "task detail model meta keeps platform text"
+    );
 }
 
 fn has_hex_color(line: &str) -> bool {
