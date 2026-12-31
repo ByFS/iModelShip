@@ -903,6 +903,394 @@ async fn index_scopes_tooltip_delegation_away_from_sidebar() {
     );
 }
 
+fn raw_px_font_sizes(css: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in css.lines() {
+        let mut bad = false;
+        for (idx, _) in line.match_indices("font-size:") {
+            let rest = &line[idx + "font-size:".len()..];
+            let value = rest.split([';', '}']).next().unwrap_or("").trim();
+            if value.ends_with("px") {
+                bad = true;
+            }
+        }
+        if bad {
+            out.push(line.trim().to_string());
+        }
+    }
+    out
+}
+
+fn split_css_values(value: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut depth = 0i32;
+    for (i, ch) in value.char_indices() {
+        match ch {
+            '(' => {
+                depth += 1;
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+            ')' => {
+                depth -= 1;
+            }
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&value[st..i]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(&value[st..]);
+    }
+    out
+}
+
+fn off_scale_spacing_lines(css: &str) -> Vec<String> {
+    let props = [
+        "margin",
+        "margin-top",
+        "margin-right",
+        "margin-bottom",
+        "margin-left",
+        "padding",
+        "padding-top",
+        "padding-right",
+        "padding-bottom",
+        "padding-left",
+        "gap",
+        "row-gap",
+        "column-gap",
+    ];
+    let scale = [0.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0];
+    let mut bad = Vec::new();
+    for line in css.lines() {
+        let mut buf = String::new();
+        for ch in line.chars() {
+            match ch {
+                '{' => buf.clear(),
+                ';' | '}' => {
+                    let decl = buf.trim().to_string();
+                    buf.clear();
+                    let Some((prop, value)) = decl.split_once(':') else {
+                        continue;
+                    };
+                    let prop = prop.trim();
+                    if !props.contains(&prop) {
+                        continue;
+                    }
+                    let mut line_bad = false;
+                    for tok in split_css_values(value.trim()) {
+                        if tok.contains("var(")
+                            || tok.contains("calc(")
+                            || tok.contains('%')
+                            || tok.contains("auto")
+                            || tok.contains("em")
+                            || tok.contains("inherit")
+                        {
+                            continue;
+                        }
+                        if let Some(num) = tok.strip_suffix("px") {
+                            if let Ok(v) = num.parse::<f64>() {
+                                if !scale.contains(&v.abs()) && v.abs() > 2.0 {
+                                    line_bad = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if line_bad {
+                        bad.push(line.trim().to_string());
+                    }
+                }
+                _ => buf.push(ch),
+            }
+        }
+    }
+    bad
+}
+
+#[tokio::test]
+async fn index_ships_redesigned_pages_and_cleanup() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    let style_start = html.find("<style>").expect("style block");
+    let style_end = html.find("</style>").expect("style close");
+    let css = &html[style_start..style_end];
+
+    // 静态清理: 字号只走阶梯令牌, 间距按八级 (sr-only -1px 与 segmented 2px 视觉校正除外)
+    let raw_fonts = raw_px_font_sizes(css);
+    assert!(
+        raw_fonts.is_empty(),
+        "font-size must use scale tokens, raw px found: {raw_fonts:?}"
+    );
+    let bad_spacing = off_scale_spacing_lines(css);
+    assert!(
+        bad_spacing.is_empty(),
+        "spacing must use 4/8/12/16/24/32/48/64, off-scale lines: {bad_spacing:?}"
+    );
+    for alias in [
+        "--fg",
+        "--fg-muted",
+        "--surface-2",
+        "--accent",
+        "--accent-soft",
+        "--accent-ink",
+        "--ok",
+        "--ok-soft",
+        "--warn",
+        "--warn-soft",
+        "--err",
+        "--err-soft",
+        "--run",
+        "--run-soft",
+        "--mono",
+        "--sans",
+    ] {
+        assert!(
+            !html.contains(&format!("var({alias})")),
+            "legacy alias {alias} must not be used"
+        );
+        assert!(
+            !html.contains(&format!("{alias}:")),
+            "legacy alias {alias} definition must be removed"
+        );
+    }
+    assert!(
+        !html.contains("var(--radius)"),
+        "legacy --radius alias must not remain"
+    );
+    assert!(
+        !html.contains("旧页面兼容别名"),
+        "legacy alias comment removed"
+    );
+    assert!(
+        !html.contains("font-weight:600")
+            && !html.contains("font-weight: 600")
+            && !html.contains("fontWeight = '600'")
+            && !html.contains("fontWeight='600'")
+            && !html.contains("style.fontWeight"),
+        "font weight 600 must not appear in CSS or JS"
+    );
+    for dead in [
+        ".mini-badge",
+        ".user-row",
+        ".admin-grid",
+        ".d-sec",
+        ".m-sub",
+    ] {
+        assert!(!html.contains(dead), "legacy style {dead} removed");
+    }
+    assert!(
+        !html.contains("style=\"color:#") && !html.contains("style=\"background:#"),
+        "no inline component hex colors"
+    );
+
+    // 登录页: 新 primitives + 错误提示 aria + loading 态
+    assert!(
+        html.contains("id=\"loginError\" role=\"alert\"")
+            && html.contains("aria-describedby=\"loginError\""),
+        "login error associated with inputs and announced"
+    );
+    assert!(
+        html.contains("loginSubmitting") && html.contains("登录中…"),
+        "login submit has guarded loading state"
+    );
+
+    // 分发向导: 既有 id/流程保留, 新布局/封面/校验/loading 全部接线
+    for id in [
+        "view-dispatch",
+        "wizard",
+        "wstep-1",
+        "wstep-2",
+        "wstep-3",
+        "wizActions",
+        "backStep1",
+        "backStep2",
+        "toStep2",
+        "toStep3",
+        "launchBtn",
+        "dstep-1",
+        "dstep-2",
+        "dstep-3",
+        "search",
+        "chips",
+        "tree",
+        "preview",
+        "step1-count",
+        "step2-models",
+        "step2-total",
+        "ip",
+        "agentSel",
+        "user",
+        "keyless",
+        "pass",
+        "keyless-hint",
+        "target-root",
+        "step3-models",
+        "step3-target",
+        "step3-total",
+        "ip-error",
+        "user-error",
+        "pass-error",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "wizard control {id} preserved"
+        );
+    }
+    for text in [
+        "dispatch-grid",
+        "dispatch-side",
+        "picker-search",
+        "switch-row",
+        "field-error",
+        "step-summary",
+        "preview-head",
+    ] {
+        assert!(html.contains(text), "wizard class {text} present");
+    }
+    for func in [
+        "function renderTree(",
+        "function renderPreview(",
+        "function renderStep2List(",
+        "function renderStep3(",
+        "function setFieldError(",
+        "function validate(",
+        "function submit(",
+    ] {
+        assert!(html.contains(func), "wizard function {func} present");
+    }
+    assert!(
+        html.contains("coverHTML(k, 'cover-sm')") && html.contains("coverHTML(mkey(m))"),
+        "model rows and preview reuse deterministic cover"
+    );
+    assert!(
+        html.contains("aria-describedby=\"ip-error\"")
+            && html.contains("aria-describedby=\"user-error\"")
+            && html.contains("aria-describedby=\"pass-error\"")
+            && html.contains("role=\"alert\""),
+        "target form errors are associated and announced"
+    );
+    assert!(
+        html.contains("$('keyless-hint').hidden = !k")
+            && html.contains("$('field-pass').hidden = k"),
+        "keyless hides only password field and hint toggles via hidden"
+    );
+    assert!(
+        html.contains("setFieldError('ip'")
+            && html.contains("setFieldError('user'")
+            && html.contains("setFieldError('pass'"),
+        "inline validation drives field errors"
+    );
+    assert!(
+        html.contains("登录方式") && html.contains("校验 ' + verifyCount + ' 项"),
+        "review step and selected totals render real values"
+    );
+    assert!(
+        html.contains("btn.setAttribute('aria-busy', 'true')") && html.contains("发起中…"),
+        "launch button exposes loading state"
+    );
+
+    // 节点管理: 统一表 + 状态徽标 + 一次性 reveal + 复制
+    assert!(
+        html.contains("class=\"inline-form\"")
+            && html.contains("class=\"token-reveal\" id=\"tokenReveal\"")
+            && html.contains("class=\"admin-table\""),
+        "node form, reveal and table containers present"
+    );
+    assert!(
+        html.contains("function renderTokens(")
+            && html.contains("statusCell")
+            && html.contains("tbl-static")
+            && html.contains("confirm('吊销 "),
+        "node table uses shared table, status badges and confirm actions"
+    );
+    assert!(
+        html.contains("reveal-title")
+            && html.contains("reveal-token")
+            && html.contains("复制凭据")
+            && html.contains("复制启动命令"),
+        "token reveal has one-time code block and copy actions"
+    );
+
+    // 用户管理: 表格 + 角色徽标 + 新建用户
+    assert!(
+        html.contains("function renderUserList(")
+            && html.contains("'badge' + (u.role === 'admin' ? ' brand' : '')")
+            && html.contains("<th>用户名</th><th>角色</th>"),
+        "users table uses brand/neutral role badges"
+    );
+    for id in ["userList", "new-user", "new-pass", "addUserBtn"] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "users control {id} preserved"
+        );
+    }
+
+    // 个人设置弹窗: 焦点陷阱/Esc 归还焦点 + aria 错误提示
+    assert!(
+        html.contains("modalReturnFocus = $('userBtn')")
+            && html.contains("function trapFocus(")
+            && html.contains("function closeAccount("),
+        "modal retains focus trap and returns focus to avatar trigger"
+    );
+    for id in [
+        "accountModal",
+        "old-pass",
+        "new-pass2",
+        "confirm-pass",
+        "accountError",
+        "accountCancel",
+        "accountSave",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "account modal control {id} preserved"
+        );
+    }
+    assert!(
+        html.contains("aria-describedby=\"accountError\"")
+            && html.contains("id=\"accountError\" role=\"alert\"")
+            && html.contains("setAccountError")
+            && html.contains("aria-invalid"),
+        "account modal error uses role=alert and aria-invalid/describedby"
+    );
+
+    // 统一口径: 徽标 12/700, 步骤圆点 24, 表格行可点击修饰符, 字号全走令牌
+    assert!(
+        html.contains("font-size:var(--fs-caption);font-weight:700")
+            && html.contains(".badge.brand")
+            && html.contains(".stepper .s-dot{width:24px;height:24px")
+            && html.contains(".tbl-clickable tbody tr{cursor:pointer;}"),
+        "shared badge, stepper and table modifiers follow the new scale"
+    );
+    assert!(
+        html.contains("font-size:var(--fs-num)")
+            && html.contains("font-size:var(--fs-h1)")
+            && html.contains("font-size:var(--fs-title)")
+            && html.contains("font-size:var(--fs-display)"),
+        "typography consumes scale tokens"
+    );
+}
+
 fn has_hex_color(line: &str) -> bool {
     let bytes = line.as_bytes();
     let mut i = 0;
