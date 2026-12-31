@@ -1419,6 +1419,13 @@ async fn index_ships_a11y_polish_and_terminology() {
         ".phase-seg.completed::before,.phase-seg.active::before{background:var(--brand);}"
     ));
     assert!(html.contains("height:2px"));
+    assert!(html.contains(
+        ".phase-seg.selected{border-color:var(--brand);box-shadow:inset 0 0 0 2px var(--brand);}"
+    ));
+    assert!(
+        !css.contains(".phase-seg.selected .phase-label"),
+        "selected phase keeps primary label contrast instead of overriding to brand"
+    );
 
     // 点击态与可点击表修饰: 静态表无 hover 高亮, :active 反馈只在可点卡片
     assert!(html.contains(".tbl-clickable tbody tr:hover{background:var(--surface-sunken);}"));
@@ -1435,6 +1442,10 @@ async fn index_ships_a11y_polish_and_terminology() {
     assert!(html.contains("id=\"detailLogFollow\" role=\"switch\""));
     assert!(html.contains("<input type=\"checkbox\" role=\"switch\" "));
     assert!(html.contains("id=\"searchDrop\" role=\"listbox\""));
+    assert!(html.contains("role=\"option\" aria-selected=\"false\" id=\"search-opt-'"));
+    assert!(html.contains("setAttribute('aria-selected', active ? 'true' : 'false')"));
+    assert!(html.contains("gs.setAttribute('aria-activedescendant', current.id)"));
+    assert!(html.contains("gs.removeAttribute('aria-activedescendant')"));
     assert!(html.contains("'<button type=\"button\" class=\"notif-item linkable\" data-task=\"'"));
     assert!(html
         .contains(".notif-item.linkable{cursor:pointer;width:100%;background:none;border:none;"));
