@@ -1614,6 +1614,8 @@
   var statusTimer = null;  // 侧栏状态轮询, 每个登录会话只注册一次
   var agentsList = [];     // GET /api/agents 的最近结果, 供消息面板推导离线调度器
   var statusInfo = null;   // 最近一次 GET /api/status 结果, 供消息面板与侧栏状态展示
+  var notifRead = {};      // 已读告警 key -> true, 持久化在 localStorage ims.notifRead
+  var notifLoaded = { tasks:false, agents:false, status:false }; // 各数据源已加载标记, 防刷新时序误清已读
   var searchResults = [];  // 全局搜索当前结果 (任务在前, 模型在后)
   var searchIndex = -1;    // 键盘上下选择的当前项
   var searchOpen = false;  // 全局搜索下拉是否展开
@@ -1786,6 +1788,7 @@
   function loadTasks(){
     return api('/api/tasks').then(function(list){
       tasks = list || [];
+      notifLoaded.tasks = true;
       renderOverview();
       renderNotifications();
     }).catch(function(e){ toast('加载任务失败: '+e.message); });
@@ -1956,10 +1959,82 @@
   }
 
   /* ================= 消息: 仅真实信号 (失败任务 / 仓库不可达 / 离线调度器) ================= */
+  /* notif-read pure helpers start */
+  var NOTIF_READ_KEY = 'ims.notifRead';
+  function notifReadLoad(storage, key){
+    try {
+      var raw = storage && storage.getItem ? storage.getItem(key) : null;
+      var parsed = raw ? JSON.parse(raw) : [];
+      var read = {};
+      if(Array.isArray(parsed)){
+        parsed.forEach(function(k){ if(typeof k === 'string' && k){ read[k] = true; } });
+      }
+      return read;
+    } catch(e){ return {}; }
+  }
+  function notifReadSave(storage, key, read){
+    try {
+      if(storage && storage.setItem){ storage.setItem(key, JSON.stringify(Object.keys(read || {}))); }
+    } catch(e){}
+  }
+  function notifReadPrune(read, activeKeys, loaded){
+    var active = {};
+    (activeKeys || []).forEach(function(k){ active[k] = true; });
+    var changed = false;
+    Object.keys(read || {}).forEach(function(k){
+      var kind = k.split(':')[0];
+      // 数据源尚未加载时保留已读键, 防刷新时序或退出登录误清
+      if(kind === 'task' && !(loaded && loaded.tasks)){ return; }
+      if(kind === 'agent' && !(loaded && loaded.agents)){ return; }
+      if(kind === 'repo' && !(loaded && loaded.status)){ return; }
+      if(!active[k]){ delete read[k]; changed = true; }
+    });
+    return changed;
+  }
+  function notifReadUnread(read, keys){
+    var n = 0;
+    (keys || []).forEach(function(k){ if(!(read && read[k])){ n++; } });
+    return n;
+  }
+  function notifReadMark(read, keys){
+    var changed = false;
+    (keys || []).forEach(function(k){ if(!read[k]){ read[k] = true; changed = true; } });
+    return changed;
+  }
+  /* notif-read pure helpers end */
+  function saveNotifRead(){
+    notifReadSave(window.localStorage, NOTIF_READ_KEY, notifRead);
+  }
+  function pruneNotifRead(keys){
+    if(notifReadPrune(notifRead, keys, notifLoaded)){ saveNotifRead(); }
+  }
+  function updateNotifBadge(keys){
+    var badge = $('notifCount');
+    if(!badge){ return; }
+    var unread = notifReadUnread(notifRead, keys);
+    if(unread > 0){
+      badge.textContent = unread > 99 ? '99+' : String(unread);
+      badge.classList.remove('hidden');
+    } else {
+      badge.textContent = '0';
+      badge.classList.add('hidden');
+    }
+  }
+  function markNotificationsRead(){
+    var data = notifData();
+    if(notifReadMark(notifRead, data.keys)){ saveNotifRead(); }
+    updateNotifBadge(data.keys);
+  }
   function notifData(){
     var failed = tasks.filter(function(t){ return t.state === 'done' && t.result === 'failed'; })
       .sort(function(a,b){ return (b.created_at || 0) - (a.created_at || 0); });
     var items = [];
+    var keys = [];
+    var seen = {};
+    function addKey(k){
+      if(!seen[k]){ seen[k] = true; keys.push(k); }
+    }
+    failed.forEach(function(t){ addKey('task:' + t.id); });
     failed.slice(0,5).forEach(function(t){
       items.push({
         kind: 'task',
@@ -1972,6 +2047,7 @@
     });
     var repoDown = !!(statusInfo && statusInfo.source && statusInfo.source.reachable === false);
     if(repoDown){
+      addKey('repo:unreachable');
       items.push({
         kind: 'repo',
         tone: 'warn',
@@ -1981,6 +2057,7 @@
     }
     var offline = agentsList.filter(function(a){ return a.online === false; });
     if(offline.length){
+      offline.forEach(function(a){ addKey('agent:' + a.agent); });
       items.push({
         kind: 'agents',
         tone: 'warn',
@@ -1988,21 +2065,15 @@
         text: offline.map(function(a){ return a.agent; }).join(', ')
       });
     }
-    var count = failed.length + (repoDown ? 1 : 0) + offline.length;
-    return {items: items, count: count, moreFailed: failed.length > 5 ? failed.length - 5 : 0};
+    return {items: items, count: keys.length, keys: keys, moreFailed: failed.length > 5 ? failed.length - 5 : 0};
   }
   function renderNotifications(){
     var badge = $('notifCount');
     var drop = $('notifDrop');
     if(!badge || !drop){ return; }
     var data = notifData();
-    if(data.count > 0){
-      badge.textContent = data.count > 99 ? '99+' : String(data.count);
-      badge.classList.remove('hidden');
-    } else {
-      badge.textContent = '0';
-      badge.classList.add('hidden');
-    }
+    pruneNotifRead(data.keys);
+    updateNotifBadge(data.keys);
     if(!data.items.length){
       drop.innerHTML = '<div class="notif-head">消息</div><div class="notif-empty">暂无异常</div>';
       return;
@@ -2342,6 +2413,7 @@
     // the selector just keeps its "any agent" default
     return api('/api/agents').then(function(list){
       agentsList = list || [];
+      notifLoaded.agents = true;
       renderNotifications();
       var sel = $('agentSel');
       if(!sel){ return; }
@@ -3800,6 +3872,7 @@
   function refreshStatus(){
     api('/api/status').then(function(s){
       statusInfo = s;
+      notifLoaded.status = true;
       var dspDot = $('dspDot'), dspVal = $('dspVal');
       dspDot.className = 'dot ok';
       dspVal.textContent = '运行 ' + (s.tasks.running || 0) + ' · 排队 ' + (s.tasks.pending || 0);
@@ -3816,6 +3889,7 @@
       renderNotifications();
     }).catch(function(){
       statusInfo = null;
+      notifLoaded.status = false;
       $('dspDot').className = 'dot err';
       $('dspVal').textContent = '不可用';
       $('srcDot').className = 'dot';
@@ -3828,6 +3902,8 @@
   // 保证 SSE / 模型 / 任务 / 侧栏状态在任何入口都完整启动
   function afterAuth(u){
     currentUser = u;
+    notifRead = notifReadLoad(window.localStorage, NOTIF_READ_KEY);
+    notifLoaded = { tasks:false, agents:false, status:false };
     showApp();
     closeDrops();
     var gs = $('globalSearch');
@@ -3837,7 +3913,10 @@
     connectSSE();
     goTo('dashboard');
     refreshStatus();
-    if(statusTimer == null){ statusTimer = setInterval(refreshStatus, 30000); }
+    // 离线调度器告警与恢复也在状态轮询中刷新, 便于已读键随告警消失而清理
+    if(statusTimer == null){
+      statusTimer = setInterval(function(){ refreshStatus(); loadAgents(); }, 30000);
+    }
   }
 
   /* ================= 认证 ================= */
@@ -3919,6 +3998,7 @@
       tasks = [];
       agentsList = [];
       statusInfo = null;
+      notifLoaded = { tasks:false, agents:false, status:false };
       heroTaskId = null;
       chartSel = null;
       chartTable = { trend:false, outcome:false, workload:false };
@@ -4450,6 +4530,7 @@
         connectSSE();
         loadTasks();
         refreshStatus();
+        loadAgents();
       });
     }
     // 图表/阶段 tooltip: 仅限定概览图表与详情时间轴, 侧栏收起态 nav data-tip 不参与全局 tooltip 委托
@@ -4556,6 +4637,8 @@
   function init(){
     // 恢复任务视图偏好
     try{ taskView = localStorage.getItem('ims.taskView') === 'table' ? 'table' : 'board'; }catch(e){}
+    // 恢复通知已读状态; 刷新后保留已读键, 新告警仍从未读开始
+    notifRead = notifReadLoad(window.localStorage, NOTIF_READ_KEY);
     bindOverviewEvents();
     bindDetailEvents();
     // 绑定事件
@@ -4615,6 +4698,7 @@
       closeDrops();
       if(willOpen){
         renderNotifications();
+        markNotificationsRead();
         drop.classList.remove('hidden');
         $('notifBtn').setAttribute('aria-expanded', 'true');
       }
