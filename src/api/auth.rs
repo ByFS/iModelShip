@@ -152,7 +152,17 @@ pub async fn login(
 
 /// `POST /api/logout`
 pub async fn logout(jar: PrivateCookieJar) -> Response {
-    let jar = jar.remove(Cookie::from("session"));
+    // The removal cookie must carry the same attributes login wrote —
+    // above all Path=/: to the browser a cookie without Path is a
+    // different cookie, so the stored session stays behind and a reload
+    // restores the login state
+    let jar = jar.remove(
+        Cookie::build(("session", ""))
+            .path("/")
+            .http_only(true)
+            .same_site(SameSite::Lax)
+            .build(),
+    );
     commit(jar, StatusCode::NO_CONTENT)
 }
 
