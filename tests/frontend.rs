@@ -351,6 +351,195 @@ async fn root_serves_index_with_title() {
 }
 
 #[tokio::test]
+async fn index_ships_design_system_and_shell() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 调色板 + 语义令牌: 十六进制只出现在 :root 调色板层
+    assert!(html.contains("--brand-500:#6366F1"), "indigo brand ramp");
+    assert!(html.contains("--neutral-900:#0D1218"), "neutral ramp");
+    assert!(
+        html.contains("html[data-theme=\"light\"]") && html.contains("html[data-theme=\"dark\"]"),
+        "both theme token blocks exist"
+    );
+    assert!(
+        html.contains("--text-primary:var(--neutral-800)")
+            && html.contains("--brand:var(--brand-600)"),
+        "semantic tokens map to palette"
+    );
+    assert!(
+        html.contains("--chart-running:") && html.contains("--chart-verified:"),
+        "chart tokens defined"
+    );
+    let style_start = html.find("<style>").expect("style block");
+    let style_end = html.find("</style>").expect("style close");
+    let css = &html[style_start..style_end];
+    let root_start = css.find(":root{").expect("palette root");
+    let root_end = root_start + css[root_start..].find("}\n").expect("palette end");
+    let outside_palette = format!("{}{}", &css[..root_start], &css[root_end..]);
+    let mut hex_outside = Vec::new();
+    for (i, line) in outside_palette.lines().enumerate() {
+        if has_hex_color(line) {
+            hex_outside.push(i);
+        }
+    }
+    assert!(
+        hex_outside.is_empty(),
+        "hex colors only live in the :root palette: {hex_outside:?}"
+    );
+    assert!(!html.contains("#0d7f8a"), "legacy teal palette removed");
+
+    // 字号/圆角/动效令牌与 reduced-motion
+    assert!(html.contains("--fs-h1:36px"), "display scale token");
+    assert!(html.contains("--radius-md:8px"), "radius token");
+    assert!(
+        html.contains("--dur-1:120ms") && html.contains("--ease-out:cubic-bezier(0,0,.2,1)"),
+        "motion tokens defined"
+    );
+    assert!(
+        html.contains("@media (prefers-reduced-motion: reduce)"),
+        "reduced motion honoured"
+    );
+    assert!(
+        !html.contains("font-weight:600") && !html.contains("font-weight:300"),
+        "type weights limited to 400/500/700/800"
+    );
+
+    // 组件状态: 按钮/输入/开关/浮层/弹窗/提示
+    assert!(
+        html.contains(".btn-primary:hover") && html.contains(".btn:disabled"),
+        "button states styled"
+    );
+    assert!(html.contains(".btn-ghost"), "ghost button primitive");
+    assert!(
+        html.contains("input[type=text]:focus") && html.contains("input.invalid"),
+        "field focus and error states"
+    );
+    assert!(
+        html.contains(".sw input:checked + .sw-track"),
+        "switch primitive"
+    );
+    assert!(html.contains(":focus-visible"), "keyboard focus ring");
+    assert!(
+        html.contains("box-shadow:var(--shadow-modal)"),
+        "modal elevation token"
+    );
+    assert!(
+        html.contains(".toast.show") && html.contains(".dropdown.hidden"),
+        "toast and overlay primitives"
+    );
+
+    // 应用外壳: 分组侧栏 + 收起 + 滑块 + 顶栏面包屑/搜索/消息/头像
+    assert!(
+        html.contains("id=\"sidebarToggle\""),
+        "sidebar collapse toggle"
+    );
+    assert!(html.contains("id=\"navPill\""), "sliding nav pill");
+    assert!(html.contains("id=\"adminNavGroup\""), "admin nav group");
+    assert!(
+        html.contains("工作台") && html.contains("管理"),
+        "nav groups present"
+    );
+    assert!(
+        html.contains("data-view=\"dashboard\"") && html.contains(">概览<"),
+        "dashboard renamed to 概览"
+    );
+    assert!(
+        !html.contains("仪表盘") && !html.contains("源节点"),
+        "legacy 仪表盘/源节点 terms removed"
+    );
+    assert!(html.contains("模型仓库"), "repo status label");
+    assert!(
+        html.contains("id=\"breadcrumbs\"") && html.contains("aria-label=\"面包屑\""),
+        "breadcrumb landmark"
+    );
+    assert!(
+        html.contains("id=\"globalSearch\"")
+            && html.contains("placeholder=\"搜索任务、模型…\"")
+            && html.contains("id=\"searchDrop\""),
+        "topbar global search"
+    );
+    assert!(
+        html.contains("id=\"notifBtn\"")
+            && html.contains("id=\"notifCount\"")
+            && html.contains("id=\"notifDrop\""),
+        "notification bell with real-signal dropdown"
+    );
+    assert!(
+        html.contains("id=\"menuToggle\"")
+            && html.contains("id=\"drawerMask\"")
+            && html.contains("side-open"),
+        "mobile drawer wiring"
+    );
+    assert!(
+        html.contains("class=\"skip-link\"") && html.contains("id=\"mainContent\""),
+        "skip link targets main content"
+    );
+
+    // 交互逻辑: 主题/侧栏持久化, 面包屑, 搜索, 消息, 焦点陷阱
+    assert!(
+        html.contains("localStorage.getItem('ims.theme')")
+            && html.contains("localStorage.setItem('ims.theme'"),
+        "theme choice persisted"
+    );
+    assert!(
+        html.contains("localStorage.getItem('ims.sidebar')")
+            && html.contains("localStorage.setItem('ims.sidebar'"),
+        "sidebar state persisted"
+    );
+    assert!(
+        html.contains("function renderBreadcrumbs")
+            && html.contains("function renderSearch")
+            && html.contains("function renderNotifications")
+            && html.contains("function pickSearchResult")
+            && html.contains("function trapFocus"),
+        "shell behaviours implemented"
+    );
+    assert!(
+        html.contains("setAttribute('aria-current', 'page')"),
+        "active nav item marks aria-current"
+    );
+
+    // 登录页: 品牌区 + 360px 登录卡 + 主题切换
+    assert!(html.contains("class=\"login-panel\""), "login split panel");
+    assert!(html.contains("class=\"login-hero\""), "login brand area");
+    assert!(html.contains("id=\"loginThemeBtn\""), "login theme toggle");
+    for id in ["login-user", "login-pass", "login-btn", "loginError"] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "login control {id} kept"
+        );
+    }
+    assert!(html.contains("默认管理员"), "default password hint kept");
+}
+
+fn has_hex_color(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            if j - i - 1 >= 3 {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+#[tokio::test]
 async fn list_models_returns_shape() {
     let app = test_app(test_state());
     report_catalog(&app).await;
