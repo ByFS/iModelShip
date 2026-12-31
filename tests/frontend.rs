@@ -542,10 +542,10 @@ async fn index_ships_overview_dashboard() {
         .unwrap();
     let html = String::from_utf8_lossy(&body);
 
-    // 概览页骨架: 四统计块 + hero + 三图 + 任务区
+    // 概览页骨架: hero + 三图 + 任务区, 关键统计并入趋势卡头部摘要
     for id in [
-        "statGrid",
         "heroCard",
+        "trendSummary",
         "overviewCharts",
         "workloadCard",
         "trendCard",
@@ -598,7 +598,7 @@ async fn index_ships_overview_dashboard() {
     for func in [
         "function renderOverview(",
         "function renderHero(",
-        "function renderStats(",
+        "function renderTrendSummary(",
         "function renderOverviewCharts(",
         "function trendSVG(",
         "function donutSVG(",
@@ -633,6 +633,21 @@ async fn index_ships_overview_dashboard() {
     assert!(
         html.contains("成功 + 校验通过") && html.contains("取消不计入"),
         "7-day success rate definition documented and implemented"
+    );
+    assert!(
+        !html.contains("id=\"statGrid\"")
+            && !html.contains("class=\"stat-grid\"")
+            && !html.contains("function renderStats(")
+            && !html.contains(".stat-grid{")
+            && !html.contains(".stat .num{"),
+        "four overview stat tiles removed (moved into trend header summary)"
+    );
+    assert!(
+        html.contains("function renderTrendSummary(")
+            && html.contains("今日完成 ' + doneToday + ' · 近 7 天成功率 ")
+            && html.contains("(成功 ' + succ + ' / 失败 ' + failed + ')")
+            && html.contains("renderTrendSummary();"),
+        "trend header summary renders today completed and 7-day success rate"
     );
     assert!(
         html.contains("tasks = snapshot"),
@@ -712,6 +727,14 @@ async fn index_ships_task_detail_timeline() {
     assert!(
         html.contains("该任务无阶段级日志"),
         "legacy task fallback note present"
+    );
+    assert!(
+        html.contains("任务尚未开始, 显示等待/执行两段"),
+        "queued task fallback uses not-started copy"
+    );
+    assert!(
+        html.contains("进行中 ' + clampPct01(t.progress) + '% · ' + fmtDur(p.dur)"),
+        "active phase sub-line shows explicit progress and duration"
     );
     assert!(
         html.contains("等待") && html.contains("执行"),
@@ -1300,6 +1323,213 @@ async fn index_ships_redesigned_pages_and_cleanup() {
             && html.contains("font-size:var(--fs-display)"),
         "typography consumes scale tokens"
     );
+}
+
+#[tokio::test]
+async fn index_ships_a11y_polish_and_terminology() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+    let style_start = html.find("<style>").expect("style block");
+    let style_end = html.find("</style>").expect("style close");
+    let css = &html[style_start..style_end];
+
+    // 对比度令牌: 亮色图元用 600/700, 暗色错误文本提亮到 error-300, 暗色开关滑块用 neutral-900
+    for token in [
+        "--sky-700:#0369A1;",
+        "--sky-600:#0284C7;",
+        "--success-solid:var(--success-700);",
+        "--error-solid:var(--error-600);",
+        "--warning-solid:var(--warning-700);",
+        "--chart-queued:var(--brand-500); --chart-success:var(--success-600); --chart-verified:var(--sky-600); --chart-failed:var(--error-500); --chart-cancelled:var(--neutral-300);",
+        "--switch-knob-on:var(--white);",
+        "--switch-track-off:var(--neutral-400);",
+        "--log-warn:var(--warning-800);",
+        "--error:var(--error-300);",
+        "--error-solid:var(--error-400);",
+        "--switch-knob-on:var(--neutral-900);",
+        "--switch-track-off:var(--neutral-500);",
+        "--log-warn:var(--warning-400);",
+    ] {
+        assert!(html.contains(token), "contrast token {token} present");
+    }
+    for rule in [
+        ".dot.ok{background:var(--success-solid);}",
+        ".dot.err{background:var(--error-solid);}",
+        ".dot.warn{background:var(--warning-solid);}",
+        ".hero-fill.ok{background:var(--success-solid);}",
+        ".d-track-fill.err{background:var(--error-solid);}",
+        ".sw input:checked + .sw-track .sw-knob{left:14px;background:var(--switch-knob-on);}",
+        ".log-warn .log-lv,.log-warn .log-msg{color:var(--log-warn);}",
+        "input::placeholder,textarea::placeholder{color:var(--text-subtle);}",
+        ".wl-track{flex:1;height:12px;border-radius:var(--radius-pill);background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);overflow:hidden;min-width:40px;}",
+    ] {
+        assert!(html.contains(rule), "contrast wiring {rule} present");
+    }
+    let rule_uses = |selector: &str, token: &str| -> bool {
+        css.match_indices(selector).any(|(i, _)| {
+            let rest = &css[i..];
+            let end = rest.find('}').unwrap_or(rest.len());
+            rest[..end].contains(token)
+        })
+    };
+    for selector in [
+        ".login-foot",
+        ".nav-group-label",
+        ".srow .s-label",
+        ".ver",
+        ".search-group-label",
+        ".notif-time",
+        ".notif-more",
+        ".hero-exec .k",
+        ".legend-pct",
+        ".compact-row .c-meta",
+        ".kcard-foot",
+    ] {
+        assert!(
+            rule_uses(selector, "color:var(--text-muted)"),
+            "information text {selector} uses text-muted instead of text-subtle"
+        );
+    }
+
+    // 详情日志工具条统一 chip-sm, 阶段 chip 用 hidden 属性, 时间轴只保留顶栏色条 + 主文本
+    assert!(html.contains(".chip-sm{height:28px;padding:0 12px;font-size:var(--fs-caption);}"));
+    assert!(!css.contains(".d-log-tools .chip"));
+    assert!(!css.contains(".d-phase-chip"));
+    assert!(html.contains("id=\"detailPhaseChip\" title=\"清除阶段过滤\" hidden"));
+    assert!(html.contains("chip.hidden = false") && html.contains("chip.hidden = true"));
+    assert!(
+        html.contains(
+            ".d-readings{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-family:var(--font-mono);font-size:var(--fs-num);font-weight:500;line-height:20px;color:var(--text-muted);"
+        ),
+        "detail readings use 13px/500 num size"
+    );
+    assert!(html.contains(".phase-seg.completed .phase-sub{color:var(--text-primary);}"));
+    assert!(html.contains(
+        ".phase-seg.active .phase-label,.phase-seg.active .phase-sub{color:var(--text-primary);font-weight:700;}"
+    ));
+    assert!(html.contains(
+        ".phase-seg.completed::before,.phase-seg.active::before{background:var(--brand);}"
+    ));
+    assert!(html.contains("height:2px"));
+    assert!(html.contains(
+        ".phase-seg.selected{border-color:var(--brand);box-shadow:inset 0 0 0 2px var(--brand);}"
+    ));
+    assert!(
+        !css.contains(".phase-seg.selected .phase-label"),
+        "selected phase keeps primary label contrast instead of overriding to brand"
+    );
+
+    // 点击态与可点击表修饰: 静态表无 hover 高亮, :active 反馈只在可点卡片
+    assert!(html.contains(".tbl-clickable tbody tr:hover{background:var(--surface-sunken);}"));
+    assert!(!css.contains(".tbl tbody tr:hover"));
+    assert!(html.contains(".tbl-static tbody tr{cursor:default;}"));
+    assert!(html.contains(".hero:active{background:var(--surface-sunken);}"));
+    assert!(html.contains(".kcard:active{background:var(--surface-sunken);}"));
+    assert!(html.contains(".segmented button:disabled{"));
+    assert!(html.contains(".segmented button[aria-pressed=\"true\"]:disabled{"));
+
+    // 语义角色: toast 状态区, 开关 role=switch, 搜索下拉 listbox, 模型树原生按钮排序与查看
+    assert!(html.contains("id=\"toast\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\""));
+    assert!(html.contains("id=\"keyless\" role=\"switch\""));
+    assert!(html.contains("id=\"detailLogFollow\" role=\"switch\""));
+    assert!(html.contains("<input type=\"checkbox\" role=\"switch\" "));
+    assert!(html.contains("id=\"searchDrop\" role=\"listbox\""));
+    assert!(html.contains("role=\"option\" aria-selected=\"false\" id=\"search-opt-'"));
+    assert!(html.contains("setAttribute('aria-selected', active ? 'true' : 'false')"));
+    assert!(html.contains("gs.setAttribute('aria-activedescendant', current.id)"));
+    assert!(html.contains("gs.removeAttribute('aria-activedescendant')"));
+    assert!(html.contains("'<button type=\"button\" class=\"notif-item linkable\" data-task=\"'"));
+    assert!(html
+        .contains(".notif-item.linkable{cursor:pointer;width:100%;background:none;border:none;"));
+    assert!(html.contains("class=\"tree-head\""));
+    assert!(html.contains("class=\"th-sort\" data-sort=\"'") && html.contains("aria-label=\"按"));
+    assert!(html.contains("class=\"model-check\""));
+    assert!(html.contains("class=\"mbody model-view\""));
+    assert!(html.contains(
+        ".model-check{display:flex;align-items:center;justify-content:flex-start;width:44px;height:44px;flex:none;cursor:pointer;}"
+    ));
+    assert!(html.contains("if(e.target.closest('.model-check') || e.target.closest('input[type=\"checkbox\"]')){ return; }"));
+
+    // 表单校验: 输入时不显红字, blur/下一步才显; 新建用户与生成凭据走字段级 alert + 提交中禁用
+    assert!(html.contains("$('ip').addEventListener('input', validate);"));
+    assert!(html.contains(
+        "$('ip').addEventListener('blur', function(){ targetTouched.ip = true; validate(); });"
+    ));
+    assert!(
+        html.contains("targetTouched.ip = true;") && html.contains("targetTouched.user = true;")
+    );
+    assert!(!html.contains("$('ip').addEventListener('input', function(){ targetTouched"));
+    for id in ["new-user-error", "new-pass-error", "genTokenError"] {
+        assert!(
+            html.contains(&format!("id=\"{id}\" role=\"alert\" hidden")),
+            "inline error container {id} is an alert"
+        );
+    }
+    for attr in [
+        "aria-describedby=\"new-user-error\"",
+        "aria-describedby=\"new-pass-error\"",
+        "aria-describedby=\"genTokenError\"",
+    ] {
+        assert!(
+            html.contains(attr),
+            "field error association {attr} present"
+        );
+    }
+    assert!(html.contains("setFieldError('new-user', 'new-user-error', !name, '请填写用户名')"));
+    assert!(html.contains(
+        "setFieldError('genTokenAgent', 'genTokenError', true, '请填写该凭据绑定的调度器 ID')"
+    ));
+    assert!(
+        html.contains("btn.textContent = '添加中…'")
+            && html.contains("btn.textContent = '生成中…'")
+    );
+    assert!(html.contains("userSubmitting = false") && html.contains("tokenSubmitting = false"));
+    assert!(html.contains("void err.offsetWidth;") && html.contains("void e.offsetWidth;"));
+
+    // Esc 焦点归还触发钮 (搜索框/铃铛/头像); 搜索下拉 Tab 不逃逸
+    assert!(html.contains("closeDrops(); $('userBtn').focus();"));
+    assert!(html.contains("closeDrops(); $('notifBtn').focus();"));
+    assert!(html.contains(
+        "if(window.innerWidth <= 768 && gsToggle){ gsToggle.focus(); } else { gs.focus(); }"
+    ));
+    assert!(html.contains("id=\"globalSearchToggle\""));
+    assert!(html.contains(".gs-toggle{display:none;}"));
+    assert!(!html.contains("closeDrops(); gs.blur();"));
+    assert!(html.contains("if(e.key === 'Tab' && searchDropOpen){"));
+
+    // 术语统一: 用户可见文案不再出现 agent 字样, 统一为调度器/调度器 ID
+    for banned in [
+        "Agent ID",
+        "调度器 (agent)",
+        "为每个 agent",
+        "agent 机器",
+        "该 agent",
+        "源节点",
+    ] {
+        assert!(
+            !html.contains(banned),
+            "banned visible term {banned} absent"
+        );
+    }
+    for visible in [
+        "调度器 ID",
+        "为每个调度器生成一个后, 调度器只认这些凭据",
+        "在调度器所在机器上执行 (IMS_MODEL_ROOT 在调度器所在机器上按实际路径填写):",
+        "该调度器将立即失去接入权限",
+    ] {
+        assert!(
+            html.contains(visible),
+            "unified dispatcher wording {visible} present"
+        );
+    }
 }
 
 fn has_hex_color(line: &str) -> bool {

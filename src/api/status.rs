@@ -28,10 +28,10 @@ pub async fn status(
                 json!({"reachable": true, "error": null, "updated_at": e.updated_at})
             }
             Some(e) => {
-                json!({"reachable": false, "error": "repository unreachable per latest agent report", "updated_at": e.updated_at})
+                json!({"reachable": false, "error": "最近一次调度器上报显示仓库不可达", "updated_at": e.updated_at})
             }
             None => {
-                json!({"reachable": false, "error": "no agent report yet", "updated_at": 0})
+                json!({"reachable": false, "error": "尚未收到调度器上报", "updated_at": 0})
             }
         }
     };
