@@ -453,32 +453,296 @@
   /* ============================================================
      统计卡片
      ============================================================ */
-  .stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px;}
-  @media (max-width:960px){.stat-grid{grid-template-columns:repeat(2,1fr);}}
+  .stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:16px;}
+  @media (max-width:768px){.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}}
   .stat{
     background:var(--surface);border:1px solid var(--border);
-    border-radius:var(--radius-md);padding:16px;
+    border-radius:var(--radius-md);padding:16px;min-width:0;
   }
-  .stat .lbl{font-size:var(--fs-caption);color:var(--text-muted);}
-  .stat .num{font-family:var(--font-mono);font-size:28px;font-weight:700;margin-top:8px;line-height:1;font-variant-numeric:tabular-nums;}
-  .stat .num.ok{color:var(--ok);}
-  .stat .num.run{color:var(--run);}
-  .stat .num.warn{color:var(--warn);}
-  .stat .sub{font-size:11.5px;color:var(--fg-muted);margin-top:7px;}
+  .stat .lbl{font-size:var(--fs-caption);line-height:16px;font-weight:500;color:var(--text-muted);}
+  .stat .num{font-family:var(--font-mono);font-size:28px;line-height:36px;font-weight:700;margin-top:8px;font-variant-numeric:tabular-nums;}
+  .stat .num.ok{color:var(--success);}
+  .stat .num.run{color:var(--brand);}
+  .stat .num.warn{color:var(--warning);}
+  .stat .sub{font-size:var(--fs-caption);line-height:16px;color:var(--text-subtle);margin-top:4px;}
 
   /* ============================================================
-     工具栏与筛选 chip
+     概览: 当前分发 hero / 图表 / 看板
      ============================================================ */
-  .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;}
-  .search{position:relative;flex:1;min-width:200px;max-width:340px;}
-  .search input[type="text"]{
-    width:100%;padding:9px 11px 9px 34px;
-    border:1px solid var(--border);border-radius:var(--radius-sm);
-    background:var(--surface);color:var(--fg);
-    font-family:var(--sans);font-size:13px;
+  .ov-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:16px;margin-bottom:16px;align-items:start;}
+  .ov-grid:last-child{margin-bottom:0;}
+  @media (max-width:1024px){.ov-grid{grid-template-columns:minmax(0,1fr);}}
+
+  .hero{
+    position:relative;background:var(--surface);border:1px solid var(--border);
+    border-radius:var(--radius-lg);padding:24px;display:flex;flex-direction:column;gap:16px;
+    cursor:pointer;min-width:0;
+    transition:border-color var(--dur-1) var(--ease-out),background var(--dur-1) var(--ease-out);
   }
-  .search .s-ic{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--fg-muted);}
-  .search .s-ic svg{width:15px;height:15px;}
+  .hero:hover{border-color:var(--border-strong);}
+  .hero-empty{cursor:default;align-items:center;text-align:center;padding:48px 24px;}
+  .hero-empty:hover{border-color:var(--border);}
+  .hero-empty-art{width:200px;max-width:60%;color:var(--border-strong);}
+  .hero-empty-art svg{width:100%;height:auto;}
+  .hero-empty h2{font-size:var(--fs-title);line-height:30px;font-weight:700;margin:0;color:var(--text-primary);}
+  .hero-empty p{margin:0;color:var(--text-muted);font-size:var(--fs-ui);line-height:20px;max-width:420px;}
+  .hero-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;}
+  .hero-title{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap;}
+  .hero-eyebrow{font-size:var(--fs-caption);line-height:16px;font-weight:700;color:var(--text-muted);}
+  .hero-pager{display:inline-flex;align-items:center;gap:4px;margin-left:auto;flex:none;}
+  .hero-pager .icon-btn{width:32px;height:32px;}
+  .hero-pager .pager-num{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--text-muted);min-width:44px;text-align:center;font-variant-numeric:tabular-nums;}
+  .hero-body{display:flex;gap:24px;align-items:flex-start;}
+  .hero-cover{flex:none;display:flex;flex-direction:column;gap:8px;align-items:flex-start;}
+  .cover-grid{
+    display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(4,1fr);
+    width:128px;height:64px;border-radius:var(--radius-md);overflow:hidden;
+    border:1px solid var(--border);background:var(--surface-sunken);
+  }
+  .cover-grid span{display:block;}
+  .cov-0{background:var(--surface-sunken);}
+  .cov-1{background:var(--cover-1);}
+  .cov-2{background:var(--cover-2);}
+  .cov-3{background:var(--cover-3);}
+  .cov-4{background:var(--cover-4);}
+  .cover-tag{
+    font-family:var(--font-mono);font-size:11px;line-height:16px;color:var(--text-muted);
+    background:var(--surface-sunken);border:1px solid var(--border);border-radius:var(--radius-sm);
+    padding:1px 6px;max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .hero-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:8px;}
+  .hero-model{font-size:var(--fs-title);line-height:30px;font-weight:700;color:var(--text-primary);word-break:break-all;}
+  .hero-meta{font-size:var(--fs-caption);line-height:18px;color:var(--text-muted);display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  .hero-meta .id{font-family:var(--font-mono);}
+  .hero-exec{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:var(--fs-ui);line-height:20px;color:var(--text-muted);}
+  .hero-exec .k{font-size:var(--fs-caption);color:var(--text-subtle);flex:none;}
+  .hero-exec .v{color:var(--text-primary);font-weight:700;}
+  .hero-exec .mono{font-family:var(--font-mono);font-size:13px;color:var(--text-primary);}
+  .hero-exec .arrow{color:var(--text-subtle);font-family:var(--font-mono);}
+  .hero-progress{display:flex;flex-direction:column;gap:8px;}
+  .hero-pct-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
+  .hero-pct{font-family:var(--font-mono);font-size:var(--fs-display);line-height:56px;font-weight:800;color:var(--text-primary);font-variant-numeric:tabular-nums;}
+  .hero-pct.queued{font-family:var(--font-sans);font-size:var(--fs-h2);line-height:36px;font-weight:700;}
+  .hero-phase{font-size:var(--fs-caption);line-height:18px;font-weight:700;color:var(--text-muted);}
+  .hero-track{position:relative;height:10px;border-radius:var(--radius-pill);background:var(--surface-sunken);overflow:hidden;}
+  .hero-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--brand);border-radius:var(--radius-pill);transition:width var(--dur-3) var(--ease-out);z-index:1;}
+  .hero-fill.ok{background:var(--success-solid);}
+  .hero-fill.err{background:var(--error-solid);}
+  .hero-fill.warn{background:var(--warning-solid);}
+  .hero-fill.muted{background:var(--border-strong);}
+  .hero-tick{position:absolute;top:0;bottom:0;width:1px;background:var(--border-strong);z-index:2;pointer-events:none;}
+  .hero-readings{display:flex;flex-wrap:wrap;gap:16px;font-size:var(--fs-caption);line-height:18px;color:var(--text-muted);font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
+  .hero-readings .v{color:var(--text-primary);font-weight:700;}
+  .hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  @media (max-width:768px){
+    .hero{padding:16px;}
+    .hero-body{gap:16px;}
+    .cover-grid{width:96px;height:48px;}
+    .cover-tag{max-width:96px;}
+  }
+  @media (max-width:480px){
+    .hero-body{flex-direction:column;}
+  }
+
+  .chart-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:24px;min-width:0;container-type:inline-size;}
+  .chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap;}
+  .chart-title{font-size:var(--fs-ui);line-height:20px;font-weight:700;margin:0;color:var(--text-primary);}
+  .chart-hint{font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);margin-top:4px;}
+  .chart-tools{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;}
+  .chart-tools .btn{height:32px;padding:0 12px;font-size:var(--fs-caption);}
+  .chart-tools .segmented button{height:28px;padding:0 10px;font-size:11px;}
+  .chart-body{position:relative;}
+  .chart-svg{width:100%;height:auto;display:block;overflow:visible;}
+  .chart-svg text{font-family:var(--font-sans);font-size:12px;fill:var(--text-muted);}
+  .chart-svg .grid{stroke:var(--border);stroke-width:1;}
+  .chart-svg .axis{stroke:var(--border-strong);stroke-width:1;}
+  .chart-svg .trend-line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  .chart-svg .trend-line.success{stroke:var(--chart-success);}
+  .chart-svg .trend-line.failed{stroke:var(--chart-failed);}
+  .chart-svg .trend-pt{stroke:var(--surface);stroke-width:1.5;}
+  .chart-svg .trend-pt.success{fill:var(--chart-success);}
+  .chart-svg .trend-pt.failed{fill:var(--chart-failed);}
+  .chart-svg .chart-hit{fill:transparent;pointer-events:all;cursor:pointer;outline:none;}
+  .chart-svg .chart-hit:hover,.chart-svg .chart-hit.active{fill:var(--brand-soft);opacity:.55;}
+  .chart-svg .chart-hit:focus-visible{stroke:var(--focus-ring);stroke-width:2;}
+  .chart-svg .donut-bg{fill:none;stroke:var(--surface-sunken);stroke-width:22;}
+  .chart-svg .donut-seg{cursor:pointer;outline:none;transition:opacity var(--dur-1) var(--ease-out);}
+  .chart-svg .donut-seg:hover{opacity:.82;}
+  .chart-svg .donut-seg:focus-visible{stroke-width:26;}
+  .chart-svg .donut-total{font-family:var(--font-mono);font-size:22px;font-weight:800;fill:var(--text-primary);}
+  .chart-svg .donut-sub{font-size:12px;fill:var(--text-muted);}
+  .donut-layout{display:flex;align-items:center;justify-content:center;gap:24px;flex-wrap:wrap;}
+  .donut-svg{width:160px;flex:none;}
+  .donut-legend-list{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:0;}
+  .chart-legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:12px;}
+  .legend-item{
+    display:inline-flex;align-items:center;gap:6px;padding:4px 6px;border:1px solid transparent;
+    border-radius:var(--radius-sm);background:none;color:var(--text-muted);font-family:inherit;
+    font-size:var(--fs-caption);line-height:16px;cursor:pointer;
+    transition:background var(--dur-1) var(--ease-out),border-color var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out);
+  }
+  .legend-item:hover{background:var(--surface-sunken);color:var(--text-primary);}
+  .legend-item.active{border-color:var(--brand);background:var(--brand-soft);color:var(--brand);font-weight:700;}
+  .legend-dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block;}
+  .legend-name{white-space:nowrap;}
+  .legend-val{font-family:var(--font-mono);color:var(--text-primary);font-weight:700;}
+  .legend-pct{font-family:var(--font-mono);color:var(--text-subtle);}
+  .chart-legend .plain{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);}
+  .chart-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:180px;text-align:center;color:var(--text-muted);font-size:var(--fs-caption);line-height:18px;padding:16px;}
+  .chart-empty .empty-art{width:160px;max-width:50%;color:var(--border-strong);}
+  .chart-empty svg{width:100%;height:auto;}
+  .chart-empty p{margin:0;}
+  .chart-data table{width:100%;border-collapse:collapse;font-size:var(--fs-caption);}
+  .chart-data th{text-align:left;font-weight:700;color:var(--text-muted);padding:8px 8px;border-bottom:1px solid var(--border);background:var(--surface-sunken);white-space:nowrap;}
+  .chart-data td{padding:8px 8px;border-bottom:1px solid var(--border);font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text-primary);}
+  .chart-data tr:last-child td{border-bottom:none;}
+
+  .wl-rows{display:flex;flex-direction:column;gap:8px;}
+  .wl-row{
+    display:flex;align-items:center;gap:12px;width:100%;min-height:40px;padding:4px;
+    border:1px solid transparent;border-radius:var(--radius-sm);background:none;text-align:left;
+    font-family:inherit;cursor:pointer;color:var(--text-primary);
+    transition:background var(--dur-1) var(--ease-out),border-color var(--dur-1) var(--ease-out);
+  }
+  .wl-row:hover{background:var(--surface-sunken);}
+  .wl-row.active{background:var(--brand-soft);border-color:var(--brand);}
+  .wl-name{width:96px;flex:none;font-family:var(--font-mono);font-size:13px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-primary);}
+  .wl-track{flex:1;height:12px;border-radius:var(--radius-pill);background:var(--surface-sunken);overflow:hidden;min-width:40px;}
+  .wl-stack{display:flex;height:100%;border-radius:var(--radius-pill);overflow:hidden;}
+  .wl-seg{height:100%;}
+  .wl-val{width:64px;flex:none;text-align:right;font-family:var(--font-mono);font-size:12px;line-height:16px;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+  .wl-row.active .wl-val{color:var(--brand);font-weight:700;}
+  @media (max-width:480px){.wl-name{width:76px;}.wl-val{width:56px;}}
+
+  .chart-expand{
+    max-height:0;opacity:0;visibility:hidden;overflow:hidden;margin-top:0;
+    transition:max-height var(--dur-2) var(--ease-in),opacity var(--dur-2) var(--ease-in),margin-top var(--dur-2) var(--ease-in),visibility 0s linear var(--dur-2);
+  }
+  .chart-expand.open{
+    max-height:420px;opacity:1;visibility:visible;margin-top:16px;
+    transition:max-height var(--dur-3) var(--ease-out),opacity var(--dur-3) var(--ease-out),margin-top var(--dur-3) var(--ease-out),visibility 0s;
+  }
+  .chart-expand-inner{border-top:1px solid var(--border);padding-top:12px;}
+  .expand-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;}
+  .expand-title{font-size:var(--fs-caption);font-weight:700;color:var(--text-muted);}
+  .expand-head .btn{height:28px;padding:0 8px;font-size:11px;}
+  .compact-list{display:flex;flex-direction:column;max-height:280px;overflow:auto;}
+  .compact-row{
+    display:flex;align-items:center;gap:8px;flex-wrap:nowrap;
+    padding:8px 4px;border-bottom:1px solid var(--border);cursor:pointer;
+    font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);border-radius:var(--radius-sm);
+  }
+  .compact-row:last-child{border-bottom:none;}
+  .compact-row:hover{background:var(--surface-sunken);}
+  .compact-row .c-id{flex:none;width:40px;font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap;}
+  .compact-row .c-model{flex:1 1 80px;min-width:0;color:var(--text-primary);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .compact-row .c-state{flex:none;}
+  .compact-row .c-meta{flex:none;display:flex;gap:8px;font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--text-muted);}
+  .compact-row .c-ip{width:104px;overflow:hidden;text-overflow:ellipsis;}
+  .compact-row .c-dur{width:72px;text-align:right;}
+  .compact-row .c-time{width:66px;text-align:right;}
+  .compact-row .c-act{flex:none;height:28px;padding:0 8px;font-size:11px;margin-left:auto;}
+  .compact-empty{padding:16px 8px;text-align:center;color:var(--text-muted);font-size:var(--fs-caption);}
+  @container (max-width:540px){
+    .compact-row{flex-wrap:wrap;row-gap:4px;}
+    .compact-row .c-meta{order:5;flex-basis:100%;padding-left:48px;gap:12px;color:var(--text-subtle);}
+    .compact-row .c-ip,.compact-row .c-dur,.compact-row .c-time{width:auto;text-align:left;}
+    .expand-head .btn{height:32px;}
+  }
+  @media (max-width:768px){
+    .chart-card{padding:16px;}
+  }
+
+  .ov-tasks{margin-top:24px;}
+  .ov-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;}
+  .ov-title{font-size:var(--fs-ui);line-height:20px;font-weight:700;margin:0;color:var(--text-primary);}
+  .ov-toolbar .filters{display:flex;gap:8px;flex-wrap:wrap;}
+  .ov-toolbar .prune{margin-left:auto;}
+
+  .board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start;}
+  .board-col{background:var(--surface-sunken);border:1px solid var(--border);border-radius:var(--radius-md);padding:12px;display:flex;flex-direction:column;gap:12px;min-width:0;}
+  .bcol-head{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:36px;padding:0 4px;
+    border:none;background:none;color:var(--text-primary);font-family:inherit;font-size:var(--fs-ui);line-height:20px;font-weight:700;
+    cursor:pointer;text-align:left;border-radius:var(--radius-sm);transition:background var(--dur-1) var(--ease-out);
+  }
+  .bcol-head:hover{background:var(--surface);}
+  .bcol-title{display:inline-flex;align-items:center;gap:8px;min-width:0;}
+  .bcol-caret{display:inline-flex;color:var(--text-muted);transition:transform var(--dur-2) var(--ease-out);}
+  .bcol-caret svg{width:16px;height:16px;}
+  .board-col.collapsed .bcol-caret{transform:rotate(-90deg);}
+  .bcol-count{
+    display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;
+    border-radius:var(--radius-pill);background:var(--surface);border:1px solid var(--border);
+    font-family:var(--font-mono);font-size:11px;line-height:16px;font-weight:700;color:var(--text-muted);
+  }
+  .board-col.collapsed .kcol-body{display:none;}
+  .kcol-body{display:flex;flex-direction:column;gap:12px;}
+  .kcol-empty{padding:24px 8px;text-align:center;color:var(--text-muted);font-size:var(--fs-caption);line-height:16px;}
+  .kcard{
+    position:relative;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);
+    padding:16px;display:flex;flex-direction:column;gap:8px;cursor:pointer;min-width:0;
+    transition:border-color var(--dur-1) var(--ease-out),background var(--dur-1) var(--ease-out);
+  }
+  .kcard:hover{border-color:var(--border-strong);}
+  .kcard.changed{animation:kcard-changed var(--dur-3) var(--ease-out);}
+  @keyframes kcard-changed{from{background:var(--brand-soft);border-color:var(--brand);}to{background:var(--surface);border-color:var(--border);}}
+  .kcard-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-right:36px;min-width:0;}
+  .kcard-model{font-size:var(--fs-body);line-height:24px;font-weight:700;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;}
+  .kcard-head .badge{flex:none;}
+  .kcard-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;font-family:var(--font-mono);font-size:13px;line-height:20px;color:var(--text-muted);}
+  .kcard-target{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .kcard-size{flex:none;font-variant-numeric:tabular-nums;}
+  .kcard-bar{height:4px;border-radius:var(--radius-pill);background:var(--surface-sunken);overflow:hidden;}
+  .kcard-bar span{display:block;height:100%;background:var(--brand);border-radius:var(--radius-pill);transition:width var(--dur-3) var(--ease-out);}
+  .kcard-read{display:flex;justify-content:space-between;gap:8px;font-family:var(--font-mono);font-size:11px;line-height:16px;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+  .kcard-err{font-size:var(--fs-caption);line-height:16px;color:var(--error);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;}
+  .kcard-note{font-size:var(--fs-caption);line-height:16px;color:var(--text-muted);}
+  .kcard-foot{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    font-family:var(--font-mono);font-size:11px;line-height:16px;color:var(--text-subtle);
+    border-top:1px solid var(--border);padding-top:8px;margin-top:2px;
+  }
+  .kcard-foot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .kcard-act{position:absolute;top:8px;right:8px;width:40px;height:40px;opacity:0;pointer-events:none;color:var(--text-muted);}
+  .kcard:hover .kcard-act,.kcard:focus .kcard-act,.kcard:focus-within .kcard-act{opacity:1;pointer-events:auto;}
+  .kcard-act:hover{background:var(--surface-sunken);color:var(--text-primary);}
+  .kcard-act.danger:hover{background:var(--error-soft);color:var(--error);}
+  .kcard-act svg{width:16px;height:16px;}
+  @media (hover:none),(max-width:768px){
+    .kcard-act{opacity:1;pointer-events:auto;}
+    .kcard-head{padding-right:44px;}
+  }
+  @media (max-width:1199px){
+    .board{display:flex;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:4px;}
+    .board-col{flex:0 0 280px;min-width:280px;scroll-snap-align:start;}
+  }
+  @media (max-width:767px){
+    .board{flex-direction:column;overflow-x:visible;scroll-snap-type:none;}
+    .board-col{flex:none;width:100%;min-width:0;}
+    .kcard-act{width:44px;height:44px;}
+    .kcard-head{padding-right:48px;}
+    .ov-toolbar .prune{margin-left:0;}
+  }
+
+  /* ============================================================
+     SSE 断线提示 / 图表 tooltip
+     ============================================================ */
+  .sse-banner{
+    display:flex;align-items:center;gap:12px;padding:8px 24px;
+    background:var(--warning-soft);color:var(--warning);border-bottom:1px solid var(--border);
+    font-size:var(--fs-caption);line-height:18px;font-weight:500;
+  }
+  .sse-banner .btn{margin-left:auto;height:32px;padding:0 12px;border-color:var(--warning);color:var(--warning);background:var(--surface);}
+  .sse-banner .btn:hover{background:var(--warning-soft);color:var(--warning);border-color:var(--warning);}
+  @media (max-width:960px){.sse-banner{padding:8px 16px;}}
+  .chart-tip{
+    position:fixed;z-index:400;left:0;top:0;pointer-events:none;max-width:280px;
+    background:var(--surface-raised);color:var(--text-primary);border:1px solid var(--border);
+    border-radius:var(--radius-sm);box-shadow:var(--shadow-overlay);padding:8px 12px;
+    font-size:var(--fs-caption);line-height:18px;white-space:pre-line;
+  }
+
   .filters{display:flex;gap:8px;flex-wrap:wrap;}
   .chip{
     display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:var(--radius-pill);
@@ -496,7 +760,7 @@
      ============================================================ */
   .tbl-wrap{
     background:var(--surface);border:1px solid var(--border);
-    border-radius:var(--radius);overflow:hidden;
+    border-radius:var(--radius-md);overflow:hidden;
   }
   .tbl{width:100%;border-collapse:collapse;font-size:13px;}
   .tbl thead th{
@@ -945,19 +1209,83 @@
       </div>
     </header>
 
+    <div class="sse-banner" id="sseBanner" role="status" hidden>
+      <span id="sseBannerText">实时连接已断开, 数据可能不是最新</span>
+      <button class="btn btn-sm" id="sseRetryBtn" type="button">重试</button>
+    </div>
+
     <main class="content" id="mainContent" tabindex="-1">
       <!-- 概览 -->
       <section class="section" id="view-dashboard">
-        <div class="stat-grid" id="statGrid"></div>
-        <div class="toolbar">
-          <div class="search">
-            <span class="s-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
-            <input id="taskSearch" type="text" placeholder="搜索模型 / 目标机 IP">
+        <div class="stat-grid" id="statGrid" aria-label="关键指标"></div>
+
+        <div id="overviewCharts">
+          <div class="ov-grid">
+            <div id="heroCard"></div>
+            <section class="chart-card" id="workloadCard" aria-labelledby="workloadTitle">
+              <div class="chart-head">
+                <div>
+                  <h2 class="chart-title" id="workloadTitle">调度器工作量</h2>
+                  <div class="chart-hint">按实际执行调度器 · 未领取归未分配</div>
+                </div>
+                <div class="chart-tools">
+                  <div class="segmented" role="group" aria-label="工作量口径">
+                    <button type="button" data-wl-metric="count" aria-pressed="true">数量</button>
+                    <button type="button" data-wl-metric="bytes" aria-pressed="false">大小</button>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-sm" data-table-toggle="workload" aria-pressed="false">数据表</button>
+                </div>
+              </div>
+              <div id="workloadChart"></div>
+              <div class="chart-data" id="workloadTable" hidden></div>
+              <div class="chart-expand" id="workloadExpand" aria-hidden="true"><div class="chart-expand-inner" id="workloadExpandBody"></div></div>
+            </section>
           </div>
-          <div class="filters" id="filters"></div>
-          <button class="btn btn-sm" id="pruneDoneBtn" style="margin-left:auto;" onclick="pruneDone()">清理已完成</button>
+
+          <div class="ov-grid">
+            <section class="chart-card" id="trendCard" aria-labelledby="trendTitle">
+              <div class="chart-head">
+                <div>
+                  <h2 class="chart-title" id="trendTitle">分发趋势 · 近 7 天</h2>
+                  <div class="chart-hint">按创建日 · 成功/失败 · 取消不计入</div>
+                </div>
+                <div class="chart-tools">
+                  <button type="button" class="btn btn-ghost btn-sm" data-table-toggle="trend" aria-pressed="false">数据表</button>
+                </div>
+              </div>
+              <div id="trendChart"></div>
+              <div class="chart-data" id="trendTable" hidden></div>
+              <div class="chart-expand" id="trendExpand" aria-hidden="true"><div class="chart-expand-inner" id="trendExpandBody"></div></div>
+            </section>
+            <section class="chart-card" id="outcomeCard" aria-labelledby="outcomeTitle">
+              <div class="chart-head">
+                <div>
+                  <h2 class="chart-title" id="outcomeTitle">任务构成</h2>
+                  <div class="chart-hint">全部任务按状态与结果</div>
+                </div>
+                <div class="chart-tools">
+                  <button type="button" class="btn btn-ghost btn-sm" data-table-toggle="outcome" aria-pressed="false">数据表</button>
+                </div>
+              </div>
+              <div id="outcomeChart"></div>
+              <div class="chart-data" id="outcomeTable" hidden></div>
+              <div class="chart-expand" id="outcomeExpand" aria-hidden="true"><div class="chart-expand-inner" id="outcomeExpandBody"></div></div>
+            </section>
+          </div>
         </div>
-        <div id="taskList"></div>
+
+        <div class="ov-tasks" id="ovTasks">
+          <div class="ov-toolbar">
+            <h2 class="ov-title">任务</h2>
+            <div class="segmented" role="group" aria-label="任务视图">
+              <button type="button" data-task-view="board" aria-pressed="true">看板</button>
+              <button type="button" data-task-view="table" aria-pressed="false">表格</button>
+            </div>
+            <div class="filters" id="filters"></div>
+            <button class="btn btn-sm prune" id="pruneDoneBtn" type="button">清理已完成</button>
+          </div>
+          <div id="taskList"></div>
+        </div>
       </section>
 
       <!-- 权重分发 -->
@@ -1146,6 +1474,7 @@
 </div>
 
 <div class="toast" id="toast"></div>
+<div class="chart-tip" id="chartTip" role="tooltip" hidden></div>
 
 <script>
 (function(){
@@ -1175,6 +1504,15 @@
   var searchResults = [];  // 全局搜索当前结果 (任务在前, 模型在后)
   var searchIndex = -1;    // 键盘上下选择的当前项
   var searchOpen = false;  // 全局搜索下拉是否展开
+  var taskView = 'board';  // 任务视图: board | table, 持久化 ims.taskView
+  var boardCollapsed = {}; // 看板三列折叠状态
+  var heroTaskId = null;   // 当前分发卡选中的运行中任务
+  var chartTable = { trend:false, outcome:false, workload:false };
+  var chartMetric = 'count'; // 调度器工作量口径: count | bytes
+  var chartSel = null;     // 图表展开项 {type, key}
+  var prevTaskSig = {};    // 任务状态签名, 用于 SSE 变化卡片高亮
+  var changedFlash = {};   // 任务 id -> 高亮到期时间 (短暂保留, 防并发刷新立刻抹掉)
+  var tasksReloadTimer = null;
 
   /* ================= 工具 ================= */
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -1236,7 +1574,7 @@
   function setTaskSort(key){
     if(taskSort.key === key){ taskSort.dir = taskSort.dir === 'asc' ? 'desc' : 'asc'; }
     else { taskSort.key = key; taskSort.dir = (key === 'time' || key === 'id') ? 'desc' : 'asc'; }
-    renderTasks();
+    renderTaskSection({});
   }
   // null 值无论升降序都置后, 避免排队任务在"用时升序"里霸占最前
   function cmpNullable(a, b, dir){
@@ -1323,7 +1661,7 @@
   function loadTasks(){
     return api('/api/tasks').then(function(list){
       tasks = list || [];
-      renderTasks();
+      renderOverview();
       renderNotifications();
     }).catch(function(e){ toast('加载任务失败: '+e.message); });
   }
@@ -1828,50 +2166,796 @@
     if(s !== 'queued') return 'run';
     return '';
   }
-  function renderTasks(){
-    var stats = { total: tasks.length, running: 0, queued: 0, done: 0, pass: 0 };
-    // 用户视角: 分发成功即成功 (success/verified 都算), failed 才算失败
-    tasks.forEach(function(t){ if(t.state==='queued') stats.queued++; else if(t.state==='done'){ if(t.result==='cancelled') return; stats.done++; if(t.result!=='failed') stats.pass++; } else stats.running++; });
-    var rate = stats.done ? Math.round(stats.pass/stats.done*100) : null;
-    $('statGrid').innerHTML =
-      '<div class="stat"><div class="lbl">总分发</div><div class="num">'+stats.total+'</div></div>'
-      + '<div class="stat"><div class="lbl">运行中</div><div class="num run">'+stats.running+'</div></div>'
-      + '<div class="stat"><div class="lbl">排队中</div><div class="num warn">'+stats.queued+'</div></div>'
-      + '<div class="stat"><div class="lbl">成功率</div><div class="num">'+(rate==null?'--':rate+'%')+'</div></div>';
-    var list = tasks.filter(function(t){
-      if(taskFilter === 'running') return t.state!=='queued' && t.state!=='done';
-      if(taskFilter === 'queued') return t.state==='queued';
-      if(taskFilter === 'done') return t.state==='done';
-      return true;
+  /* ================= 概览: 数据口径与基础工具 ================= */
+  function padId(id){ return '#' + String(id).padStart(3,'0'); }
+  function isRunningState(t){ return t.state === 'connect' || t.state === 'transfer' || t.state === 'verify'; }
+  function isDoneState(t){ return t.state === 'done'; }
+  // 用户视角: 分发成功 = success/verified; 取消与失败都不算成功
+  function isTaskSuccess(t){ return t.state === 'done' && t.result !== 'cancelled' && t.result !== 'failed'; }
+  function outcomeKey(t){
+    if(t.state === 'queued') return 'queued';
+    if(t.state !== 'done') return 'running';
+    if(t.result === 'verified') return 'verified';
+    if(t.result === 'failed') return 'failed';
+    if(t.result === 'cancelled') return 'cancelled';
+    return 'success';
+  }
+  var OUTCOME_DEFS = [
+    {key:'running', label:'进行中', color:'var(--chart-running)'},
+    {key:'queued', label:'排队中', color:'var(--chart-queued)'},
+    {key:'success', label:'成功', color:'var(--chart-success)'},
+    {key:'verified', label:'校验通过', color:'var(--chart-verified)'},
+    {key:'failed', label:'失败', color:'var(--chart-failed)'},
+    {key:'cancelled', label:'取消', color:'var(--chart-cancelled)'}
+  ];
+  function taskModelFirst(t){ return (t.models && t.models.length) ? t.models[0] : ('任务 ' + padId(t.id)); }
+  function taskModelAll(t){ return (t.models || []).join(', '); }
+  function modelPlatform(label){
+    var parts = String(label || '').split('/');
+    return parts.length >= 3 ? parts[0] : '默认仓库';
+  }
+  function taskEtaSeconds(t){
+    if(!isRunningState(t)) return null;
+    if(!(t.speed > 0) || t.total_bytes == null) return null;
+    var remaining = t.total_bytes - (t.transferred || 0);
+    if(remaining <= 0) return 0;
+    return Math.ceil(remaining / t.speed);
+  }
+  function taskElapsedSeconds(t){
+    var now = Math.floor(Date.now() / 1000);
+    if(isRunningState(t)) return t.started_at ? Math.max(0, now - t.started_at) : null;
+    if(t.state === 'done') return (t.started_at && t.finished_at) ? Math.max(0, t.finished_at - t.started_at) : null;
+    return null;
+  }
+  // 确定性封面: FNV-1a(模型标签) 驱动 8x4 权重马赛克, 同一模型全站一致
+  function fnv1a(str){
+    var h = 0x811c9dc5;
+    for(var i = 0; i < str.length; i++){
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+  }
+  function coverHTML(seedStr){
+    var h = fnv1a(String(seedStr || ''));
+    var html = '<div class="cover-grid" aria-hidden="true">';
+    for(var i = 0; i < 32; i++){
+      var v = (h >>> (i % 24)) ^ Math.imul(i + 1, 0x9e3779b1);
+      v = (v ^ (v >>> 15)) >>> 0;
+      var pick = v % 6;
+      var cls = pick === 0 ? 'cov-0' : (pick === 5 ? 'cov-1' : 'cov-' + pick);
+      html += '<span class="' + cls + '"></span>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  /* ================= 概览: 当前分发 hero ================= */
+  function heroRunningList(){
+    return tasks.filter(isRunningState).sort(function(a, b){
+      return (b.started_at || 0) - (a.started_at || 0) || b.id - a.id;
     });
-    // 列头可点排序: 编号 / 大小 / 用时 / 时间 (模型与目标机保持自然序)
+  }
+  function heroPick(){
+    var running = heroRunningList();
+    if(running.length){
+      var idx = 0;
+      if(heroTaskId != null){
+        for(var i = 0; i < running.length; i++){ if(running[i].id === heroTaskId){ idx = i; break; } }
+      }
+      return {task: running[idx], list: running, index: idx};
+    }
+    var queued = tasks.filter(function(t){ return t.state === 'queued'; }).sort(function(a, b){
+      return (a.created_at || 0) - (b.created_at || 0) || a.id - b.id;
+    });
+    if(queued.length){ return {task: queued[0], list: [queued[0]], index: 0}; }
+    var done = tasks.filter(isDoneState).sort(function(a, b){
+      return ((b.finished_at || b.created_at || 0) - (a.finished_at || a.created_at || 0)) || b.id - a.id;
+    });
+    if(done.length){ return {task: done[0], list: [done[0]], index: 0}; }
+    return {task: null, list: [], index: 0};
+  }
+  function heroStepper(delta){
+    var running = heroRunningList();
+    if(running.length < 2) return;
+    var cur = 0;
+    for(var i = 0; i < running.length; i++){ if(running[i].id === heroTaskId){ cur = i; break; } }
+    var next = (cur + delta + running.length) % running.length;
+    heroTaskId = running[next].id;
+    renderHero();
+  }
+  function renderHero(){
+    var box = $('heroCard');
+    if(!box){ return; }
+    var pick = heroPick();
+    var t = pick.task;
+    if(!t){
+      box.innerHTML = '<div class="hero hero-empty">'
+        + '<div class="hero-empty-art" aria-hidden="true"><svg viewBox="0 0 200 80" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        + '<path d="M8 52h52"/><circle cx="66" cy="52" r="4" fill="currentColor" stroke="none"/><path d="M78 52h44" stroke-dasharray="4 6"/>'
+        + '<rect x="126" y="40" width="24" height="24" rx="4"/><path d="M138 46v12M132 52h12"/><path d="M156 52h36"/><circle cx="196" cy="52" r="3" fill="currentColor" stroke="none"/>'
+        + '<path d="M8 28h28" opacity=".5"/><path d="M8 20h16" opacity=".35"/></svg></div>'
+        + '<h2>暂无分发任务</h2>'
+        + '<p>选择模型并填写目标机, 发起第一次内网权重分发.</p>'
+        + '<button type="button" class="btn-primary" data-go="dispatch">发起权重分发</button>'
+        + '</div>';
+      return;
+    }
+    heroTaskId = t.id;
+    var running = isRunningState(t), done = t.state === 'done', queued = t.state === 'queued';
+    var pct = Math.max(0, Math.min(100, Math.round((t.progress || 0) * 100)));
+    var label = taskModelFirst(t);
+    var full = taskModelAll(t);
+    var platform = modelPlatform(label);
+    var modelCount = (t.models || []).length || 1;
+    var sizeText = (t.total_bytes == null) ? '大小未知' : fmtBytes(t.total_bytes);
+    var agent = t.agent_id ? t.agent_id : '未分配';
+    var execTarget = (t.user ? t.user + '@' : '') + (t.ip || '—');
+    var bigText = queued ? '排队中' : (pct + '%');
+    var bigCls = queued ? 'hero-pct queued' : 'hero-pct';
+    var phaseText = queued ? '等待调度' : stateText(t);
+    var expectLabel, expectVal;
+    if(running){
+      var eta = taskEtaSeconds(t);
+      expectLabel = '预计完成';
+      expectVal = eta == null ? '等待数据' : fmtClock(Math.floor(Date.now() / 1000) + eta);
+    } else if(queued){
+      expectLabel = '预计完成';
+      expectVal = '待调度';
+    } else {
+      expectLabel = '完成时间';
+      expectVal = fmtClock(t.finished_at || t.created_at);
+    }
+    var fillCls = '';
+    if(done){
+      var ok = outcomeKey(t);
+      fillCls = (ok === 'success' || ok === 'verified') ? ' ok' : (ok === 'failed' ? ' err' : (ok === 'cancelled' ? ' muted' : ''));
+    } else if(queued){
+      fillCls = ' muted';
+    }
+    var readings = [];
+    if(running){
+      readings.push(['速度', fmtSpeed(t.speed) || '等待数据']);
+      if(t.total_bytes != null){
+        readings.push(['已传输', fmtBytes(t.transferred || 0) + ' / ' + fmtBytes(t.total_bytes)]);
+        var rem = (t.speed > 0 && t.total_bytes > (t.transferred || 0))
+          ? fmtDur(Math.ceil((t.total_bytes - (t.transferred || 0)) / t.speed)) : '--';
+        readings.push(['剩余约', rem]);
+      }
+      if(t.started_at){ readings.push(['已运行', fmtDur(Math.max(0, Math.floor(Date.now() / 1000) - t.started_at))]); }
+    } else if(done){
+      var dur = taskElapsedSeconds(t);
+      readings.push(['用时', dur == null ? '—' : fmtDur(dur)]);
+      if(t.total_bytes != null){ readings.push(['已传输', fmtBytes(t.transferred || 0) + ' / ' + fmtBytes(t.total_bytes)]); }
+      readings.push(['执行方', agent]);
+    } else {
+      readings.push(['创建', fmtClock(t.created_at)]);
+      readings.push(['调度偏好', t.agent ? t.agent : '自动分配']);
+    }
+    var readingsHTML = readings.map(function(r){
+      return '<span>' + esc(r[0]) + ' <span class="v">' + esc(r[1]) + '</span></span>';
+    }).join('');
+    var pagerHTML = '';
+    if(running && pick.list.length > 1){
+      pagerHTML = '<div class="hero-pager">'
+        + '<button type="button" class="icon-btn" data-hero-step="-1" aria-label="上一个运行中任务"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>'
+        + '<span class="pager-num">' + (pick.index + 1) + ' / ' + pick.list.length + '</span>'
+        + '<button type="button" class="icon-btn" data-hero-step="1" aria-label="下一个运行中任务"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>'
+        + '</div>';
+    }
+    var ticks = '<span class="hero-tick" style="left:25%"></span><span class="hero-tick" style="left:50%"></span><span class="hero-tick" style="left:75%"></span>';
+    var fillPct = queued ? 0 : pct;
+    box.innerHTML = '<article class="hero" tabindex="0" data-task-id="' + t.id + '" aria-label="' + esc('当前分发 任务 ' + padId(t.id) + ' ' + label + ' ' + stateText(t)) + '">'
+      + '<div class="hero-head"><div class="hero-title"><span class="hero-eyebrow">当前分发</span>' + stateBadge(t) + '</div>' + pagerHTML + '</div>'
+      + '<div class="hero-body">'
+      + '<div class="hero-cover">' + coverHTML(label) + '<span class="cover-tag" title="' + esc(label) + '">' + esc(platform) + '</span></div>'
+      + '<div class="hero-info">'
+      + '<div class="hero-model" title="' + esc(full) + '">' + esc(label) + '</div>'
+      + '<div class="hero-meta"><span>' + esc(platform) + '</span><span>·</span><span>' + modelCount + ' 模型</span><span>·</span><span>' + esc(sizeText) + '</span><span>·</span><span class="id">' + padId(t.id) + '</span></div>'
+      + '<div class="hero-exec"><span class="k">执行方</span><span class="v">' + esc(agent) + '</span><span class="arrow">→</span><span class="mono">' + esc(execTarget) + '</span></div>'
+      + '<div class="hero-exec"><span class="k">' + esc(expectLabel) + '</span><span class="v">' + esc(expectVal) + '</span></div>'
+      + '</div></div>'
+      + '<div class="hero-progress">'
+      + '<div class="hero-pct-row"><span class="' + bigCls + '">' + esc(bigText) + '</span><span class="hero-phase">' + esc(phaseText) + '</span></div>'
+      + '<div class="hero-track" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + fillPct + '"><div class="hero-fill' + fillCls + '" style="width:' + fillPct + '%"></div>' + ticks + '</div>'
+      + '<div class="hero-readings">' + readingsHTML + '</div>'
+      + '</div>'
+      + '<div class="hero-actions">'
+      + '<button type="button" class="btn-primary" data-action="view" data-task-id="' + t.id + '">查看详情</button>'
+      + (!done ? '<button type="button" class="btn btn-danger" data-action="cancel" data-task-id="' + t.id + '">取消任务</button>' : '')
+      + '</div></article>';
+  }
+
+  /* ================= 概览: 四统计块 ================= */
+  function renderStats(){
+    var box = $('statGrid');
+    if(!box){ return; }
+    var now = new Date();
+    var todayStart = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+    var weekStart = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime() / 1000);
+    var running = 0, queued = 0, doneToday = 0, succ = 0, failed = 0;
+    tasks.forEach(function(t){
+      if(isRunningState(t)) running++;
+      else if(t.state === 'queued') queued++;
+      else if(t.state === 'done'){
+        var ft = t.finished_at || t.created_at || 0;
+        if(ft >= todayStart) doneToday++;
+      }
+      if((t.created_at || 0) >= weekStart && t.state === 'done'){
+        if(isTaskSuccess(t)) succ++;
+        else if(t.result === 'failed') failed++;
+      }
+    });
+    var denom = succ + failed;
+    var rate = denom ? Math.round(succ / denom * 100) : null;
+    box.innerHTML =
+      '<div class="stat"><div class="lbl">运行中</div><div class="num run">' + running + '</div><div class="sub">正在执行的任务</div></div>'
+      + '<div class="stat"><div class="lbl">排队中</div><div class="num warn">' + queued + '</div><div class="sub">等待调度器领取</div></div>'
+      + '<div class="stat"><div class="lbl">今日完成</div><div class="num">' + doneToday + '</div><div class="sub">本地日期统计</div></div>'
+      + '<div class="stat"><div class="lbl">7 天成功率</div><div class="num' + (rate != null && rate >= 80 ? ' ok' : '') + '" title="(成功 + 校验通过) / (成功 + 校验通过 + 失败), 取消不计入">' + (rate == null ? '--' : rate + '%') + '</div><div class="sub">' + (denom ? (succ + ' 成功 / ' + failed + ' 失败') : '近 7 天暂无终态任务') + '</div></div>';
+  }
+
+  /* ================= 概览: 图表数据 ================= */
+  function dayKeyOf(ts){
+    if(!ts) return '';
+    var d = new Date(ts * 1000);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function last7DayDefs(){
+    var out = [];
+    var now = new Date();
+    for(var i = 6; i >= 0; i--){
+      var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      out.push({
+        key: d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()),
+        label: pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+      });
+    }
+    return out;
+  }
+  function trendRows(){
+    var days = last7DayDefs();
+    var map = {};
+    days.forEach(function(d){ map[d.key] = {key:d.key, label:d.label, success:0, failed:0, total:0}; });
+    tasks.forEach(function(t){
+      var k = dayKeyOf(t.created_at);
+      if(!map[k]) return;
+      map[k].total++;
+      if(t.state === 'done' && (t.result === 'success' || t.result === 'verified')) map[k].success++;
+      else if(t.state === 'done' && t.result === 'failed') map[k].failed++;
+    });
+    return days.map(function(d){ return map[d.key]; });
+  }
+  function outcomeRows(){
+    var counts = {};
+    OUTCOME_DEFS.forEach(function(d){ counts[d.key] = 0; });
+    tasks.forEach(function(t){ counts[outcomeKey(t)]++; });
+    var total = tasks.length;
+    return OUTCOME_DEFS.map(function(d){
+      return {key:d.key, label:d.label, color:d.color, count:counts[d.key], pct: total ? Math.round(counts[d.key] / total * 100) : 0};
+    });
+  }
+  function workloadGroupKey(t){ return t.agent_id ? 'a:' + t.agent_id : 'u'; }
+  function workloadGroups(){
+    var map = {};
+    tasks.forEach(function(t){
+      var key = workloadGroupKey(t);
+      var g = map[key];
+      if(!g){
+        g = map[key] = {key:key, name: t.agent_id || '未分配', unassigned: !t.agent_id,
+          running:0, queued:0, success:0, verified:0, failed:0, cancelled:0,
+          bRunning:0, bQueued:0, bSuccess:0, bVerified:0, bFailed:0, bCancelled:0,
+          count:0, bytes:0};
+      }
+      g.count++;
+      var bytes = t.total_bytes || 0;
+      g.bytes += bytes;
+      var ok = outcomeKey(t);
+      if(ok === 'running'){ g.running++; g.bRunning += bytes; }
+      else if(ok === 'queued'){ g.queued++; g.bQueued += bytes; }
+      else if(ok === 'success'){ g.success++; g.bSuccess += bytes; }
+      else if(ok === 'verified'){ g.verified++; g.bVerified += bytes; }
+      else if(ok === 'failed'){ g.failed++; g.bFailed += bytes; }
+      else if(ok === 'cancelled'){ g.cancelled++; g.bCancelled += bytes; }
+    });
+    var list = [];
+    for(var k in map){ if(Object.prototype.hasOwnProperty.call(map, k)){ list.push(map[k]); } }
+    list.sort(function(a, b){
+      var av = chartMetric === 'bytes' ? a.bytes : a.count;
+      var bv = chartMetric === 'bytes' ? b.bytes : b.count;
+      if(bv !== av) return bv - av;
+      return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
+    });
+    return list;
+  }
+  function tasksForChart(type, key){
+    var list;
+    if(type === 'trend'){
+      list = tasks.filter(function(t){ return dayKeyOf(t.created_at) === key; }).sort(function(a, b){
+        return (isDoneState(a) ? 1 : 0) - (isDoneState(b) ? 1 : 0) || (b.created_at || 0) - (a.created_at || 0) || b.id - a.id;
+      });
+    } else if(type === 'outcome'){
+      list = tasks.filter(function(t){ return outcomeKey(t) === key; }).sort(function(a, b){
+        return (isDoneState(a) ? 1 : 0) - (isDoneState(b) ? 1 : 0) || (b.created_at || 0) - (a.created_at || 0) || b.id - a.id;
+      });
+    } else if(type === 'workload'){
+      list = tasks.filter(function(t){ return workloadGroupKey(t) === key; }).sort(function(a, b){
+        return (b.created_at || 0) - (a.created_at || 0) || b.id - a.id;
+      });
+    } else {
+      list = [];
+    }
+    return list;
+  }
+  function miniTable(headers, rows){
+    return '<table><thead><tr>' + headers.map(function(h){ return '<th scope="col">' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>'
+      + rows.map(function(r){
+        return '<tr>' + r.map(function(c){ return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
+      }).join('')
+      + '</tbody></table>';
+  }
+
+  /* ================= 概览: 图表 SVG ================= */
+  function trendSVG(rows){
+    var hasAny = rows.some(function(r){ return r.total > 0; });
+    if(!hasAny){
+      return '<div class="chart-empty"><div class="empty-art" aria-hidden="true"><svg viewBox="0 0 200 70" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 56h184"/><path d="M8 20h184" opacity=".45"/><path d="M8 38h184" opacity=".3"/><path d="M18 46l28-10 28 8 28-18 28 12 28-8 24 6" stroke-dasharray="4 6"/><circle cx="46" cy="36" r="3" fill="currentColor" stroke="none"/><circle cx="130" cy="18" r="3" fill="currentColor" stroke="none"/></svg></div><p>近 7 天暂无分发记录</p></div>';
+    }
+    var W = 640, H = 220, L = 40, R = 16, T = 16, B = 34;
+    var plotW = W - L - R, plotH = H - T - B;
+    var maxVal = 0;
+    rows.forEach(function(r){
+      if(r.success > maxVal) maxVal = r.success;
+      if(r.failed > maxVal) maxVal = r.failed;
+    });
+    var step = Math.max(1, Math.ceil(maxVal / 4));
+    var yMax = step * 4;
+    function colX(i){ return L + plotW * (i + 0.5) / rows.length; }
+    function yOf(v){ return T + plotH * (1 - v / yMax); }
+    var svg = '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="group" aria-label="近 7 天完成与失败趋势">';
+    for(var g = 0; g <= 4; g++){
+      var val = step * g;
+      var gy = yOf(val);
+      svg += '<line class="' + (g === 0 ? 'axis' : 'grid') + '" x1="' + L + '" y1="' + gy + '" x2="' + (W - R) + '" y2="' + gy + '"/>';
+      svg += '<text x="' + (L - 8) + '" y="' + (gy + 4) + '" text-anchor="end">' + val + '</text>';
+    }
+    rows.forEach(function(r, i){
+      svg += '<text x="' + colX(i) + '" y="' + (H - 10) + '" text-anchor="middle">' + esc(r.label) + '</text>';
+    });
+    rows.forEach(function(r, i){
+      var cw = plotW / rows.length;
+      var x0 = L + cw * i;
+      var tip = r.label + '\n成功 ' + r.success + ' · 失败 ' + r.failed;
+      svg += '<rect class="chart-hit" x="' + x0 + '" y="' + T + '" width="' + cw + '" height="' + plotH + '" data-chart="trend" data-key="' + esc(r.key) + '" data-tip="' + esc(tip) + '" tabindex="0" role="button" aria-label="' + esc(r.label + ': 成功 ' + r.success + ', 失败 ' + r.failed) + '" aria-expanded="false"></rect>';
+    });
+    function poly(key){
+      return rows.map(function(r, i){ return colX(i) + ',' + yOf(r[key]); }).join(' ');
+    }
+    svg += '<polyline class="trend-line success" points="' + poly('success') + '" pointer-events="none"/>';
+    svg += '<polyline class="trend-line failed" points="' + poly('failed') + '" pointer-events="none"/>';
+    rows.forEach(function(r, i){
+      svg += '<circle class="trend-pt success" cx="' + colX(i) + '" cy="' + yOf(r.success) + '" r="3.5" pointer-events="none"/>';
+      svg += '<circle class="trend-pt failed" cx="' + colX(i) + '" cy="' + yOf(r.failed) + '" r="3.5" pointer-events="none"/>';
+    });
+    svg += '</svg>';
+    var succTotal = rows.reduce(function(a, r){ return a + r.success; }, 0);
+    var failTotal = rows.reduce(function(a, r){ return a + r.failed; }, 0);
+    svg += '<div class="chart-legend">'
+      + '<span class="plain"><span class="legend-dot" style="background:var(--chart-success)"></span>成功 <span class="legend-val">' + succTotal + '</span></span>'
+      + '<span class="plain"><span class="legend-dot" style="background:var(--chart-failed)"></span>失败 <span class="legend-val">' + failTotal + '</span></span>'
+      + '</div>';
+    return svg;
+  }
+  function donutSVG(rows, total){
+    if(!total){
+      return '<div class="chart-empty"><div class="empty-art" aria-hidden="true"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="44" fill="none" stroke="currentColor" stroke-width="14" opacity=".4"/></svg></div><p>暂无任务数据</p></div>';
+    }
+    var R = 54, C = 2 * Math.PI * R;
+    var gap = rows.filter(function(r){ return r.count > 0; }).length > 1 ? 1.5 : 0;
+    var segs = '<svg class="chart-svg donut-svg" viewBox="0 0 140 140" role="group" aria-label="全部任务状态构成">'
+      + '<circle class="donut-bg" cx="70" cy="70" r="' + R + '"/>';
+    var acc = 0;
+    rows.forEach(function(r){
+      if(r.count <= 0) return;
+      var len = C * r.count / total;
+      var visible = Math.max(0.5, len - gap);
+      var tip = r.label + ' ' + r.count + ' 个 · ' + r.pct + '%';
+      segs += '<circle class="donut-seg" cx="70" cy="70" r="' + R + '" fill="none" stroke="' + r.color + '" stroke-width="22" '
+        + 'stroke-dasharray="' + visible.toFixed(2) + ' ' + (C - visible).toFixed(2) + '" stroke-dashoffset="' + (-acc).toFixed(2) + '" '
+        + 'transform="rotate(-90 70 70)" data-chart="outcome" data-key="' + esc(r.key) + '" data-tip="' + esc(tip) + '" '
+        + 'tabindex="0" role="button" aria-label="' + esc(tip) + '" aria-expanded="false"></circle>';
+      acc += len;
+    });
+    segs += '<text class="donut-total" x="70" y="66" text-anchor="middle">' + total + '</text>'
+      + '<text class="donut-sub" x="70" y="84" text-anchor="middle">任务</text></svg>';
+    var legend = rows.filter(function(r){ return r.count > 0; }).map(function(r){
+      var tip = r.label + ' ' + r.count + ' 个 · ' + r.pct + '%';
+      return '<button type="button" class="legend-item" data-chart="outcome" data-key="' + esc(r.key) + '" data-tip="' + esc(tip) + '" aria-expanded="false">'
+        + '<span class="legend-dot" style="background:' + r.color + '"></span>'
+        + '<span class="legend-name">' + esc(r.label) + '</span>'
+        + '<span class="legend-val">' + r.count + '</span>'
+        + '<span class="legend-pct">' + r.pct + '%</span></button>';
+    }).join('');
+    return '<div class="donut-layout">' + segs + '<div class="chart-legend donut-legend-list">' + legend + '</div></div>';
+  }
+  function workloadHTML(){
+    var groups = workloadGroups();
+    if(!tasks.length || !groups.length){
+      return '<div class="chart-empty"><div class="empty-art" aria-hidden="true"><svg viewBox="0 0 160 72" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 16h144" opacity=".4"/><path d="M8 34h96"/><path d="M8 52h56"/></svg></div><p>尚无调度器执行记录</p></div>';
+    }
+    function metricVal(g){ return chartMetric === 'bytes' ? g.bytes : g.count; }
+    var max = 1;
+    groups.forEach(function(g){ if(metricVal(g) > max) max = metricVal(g); });
+    var rows = groups.map(function(g){
+      var val = metricVal(g);
+      var widthPct = Math.max(0, Math.min(100, val / max * 100));
+      var segs = [];
+      if(g.unassigned){
+        segs = [{label:'未分配', pct:100, color:'var(--chart-cancelled)'}];
+      } else {
+        var raw = [
+          {label:'运行中', v: chartMetric === 'bytes' ? g.bRunning : g.running, color:'var(--chart-running)'},
+          {label:'成功', v: chartMetric === 'bytes' ? (g.bSuccess + g.bVerified) : (g.success + g.verified), color:'var(--chart-success)'},
+          {label:'失败', v: chartMetric === 'bytes' ? g.bFailed : g.failed, color:'var(--chart-failed)'},
+          {label:'取消', v: chartMetric === 'bytes' ? g.bCancelled : g.cancelled, color:'var(--chart-cancelled)'}
+        ];
+        var segTotal = raw.reduce(function(a, s){ return a + s.v; }, 0);
+        if(segTotal > 0){
+          segs = raw.filter(function(s){ return s.v > 0; }).map(function(s){
+            return {label:s.label, pct: s.v / segTotal * 100, color:s.color};
+          });
+        } else {
+          segs = [{label:'运行中', pct:100, color:'var(--chart-running)'}];
+        }
+      }
+      var segHTML = segs.map(function(s){
+        return '<span class="wl-seg" style="width:' + s.pct.toFixed(2) + '%;background:' + s.color + '"></span>';
+      }).join('');
+      var valueText = chartMetric === 'bytes' ? fmtBytes(g.bytes) : String(g.count);
+      var tip = g.name + '\n任务 ' + g.count + ' 个 · ' + fmtBytes(g.bytes)
+        + '\n运行中 ' + g.running + ' · 成功 ' + (g.success + g.verified) + ' · 失败 ' + g.failed
+        + (g.cancelled ? ' · 取消 ' + g.cancelled : '');
+      return '<button type="button" class="wl-row" data-chart="workload" data-key="' + esc(g.key) + '" data-tip="' + esc(tip) + '" aria-expanded="false">'
+        + '<span class="wl-name" title="' + esc(g.name) + '">' + esc(g.name) + '</span>'
+        + '<span class="wl-track"><span class="wl-stack" style="width:' + widthPct.toFixed(2) + '%">' + segHTML + '</span></span>'
+        + '<span class="wl-val">' + esc(valueText) + '</span></button>';
+    }).join('');
+    var legend = '<div class="chart-legend">'
+      + '<span class="plain"><span class="legend-dot" style="background:var(--chart-running)"></span>运行中</span>'
+      + '<span class="plain"><span class="legend-dot" style="background:var(--chart-success)"></span>成功</span>'
+      + '<span class="plain"><span class="legend-dot" style="background:var(--chart-failed)"></span>失败</span>'
+      + '<span class="plain"><span class="legend-dot" style="background:var(--chart-cancelled)"></span>未分配 / 取消</span>'
+      + '</div>';
+    return '<div class="wl-rows">' + rows + '</div>' + legend;
+  }
+  function workloadTableHTML(){
+    var groups = workloadGroups();
+    if(!groups.length) return '<div class="compact-empty">暂无任务</div>';
+    return miniTable(['调度器','运行中','成功','失败','取消','任务数','大小'], groups.map(function(g){
+      return [g.name, String(g.running), String(g.success + g.verified), String(g.failed), String(g.cancelled), String(g.count), fmtBytes(g.bytes)];
+    }));
+  }
+
+  /* ================= 概览: 图表渲染与展开清单 ================= */
+  function renderOverviewCharts(){
+    var trend = trendRows();
+    $('trendChart').innerHTML = trendSVG(trend);
+    $('trendTable').innerHTML = miniTable(['日期','成功','失败'], trend.map(function(r){
+      return [r.label, String(r.success), String(r.failed)];
+    }));
+    var outcome = outcomeRows();
+    $('outcomeChart').innerHTML = donutSVG(outcome, tasks.length);
+    $('outcomeTable').innerHTML = miniTable(['状态','数量','占比'], outcome.map(function(r){
+      return [r.label, String(r.count), r.pct + '%'];
+    }));
+    $('workloadChart').innerHTML = workloadHTML();
+    $('workloadTable').innerHTML = workloadTableHTML();
+    ['trend','outcome','workload'].forEach(function(type){
+      var showTable = !!chartTable[type];
+      var chartEl = $(type + 'Chart');
+      var tableEl = $(type + 'Table');
+      if(chartEl){ chartEl.hidden = showTable; }
+      if(tableEl){ tableEl.hidden = !showTable; }
+      var btn = document.querySelector('[data-table-toggle="' + type + '"]');
+      if(btn){
+        btn.setAttribute('aria-pressed', showTable ? 'true' : 'false');
+        btn.textContent = showTable ? '图表' : '数据表';
+      }
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-wl-metric]'), function(b){
+      b.setAttribute('aria-pressed', b.getAttribute('data-wl-metric') === chartMetric ? 'true' : 'false');
+    });
+    if(chartSel){
+      if(chartSel.type === 'outcome' && !outcome.some(function(r){ return r.key === chartSel.key && r.count > 0; })){ chartSel = null; }
+      if(chartSel.type === 'workload' && !workloadGroups().some(function(g){ return g.key === chartSel.key; })){ chartSel = null; }
+    }
+    syncChartExpand();
+    applyChartSelectionUI();
+  }
+  function chartExpandTitle(type, key, count){
+    if(type === 'trend'){ return '当日任务 · ' + key + ' · ' + count + ' 个'; }
+    if(type === 'outcome'){
+      var def = OUTCOME_DEFS.filter(function(d){ return d.key === key; })[0];
+      return '任务清单 · ' + (def ? def.label : key) + ' · ' + count + ' 个';
+    }
+    var name = key === 'u' ? '未分配' : key.replace(/^a:/, '');
+    return '调度器 ' + name + ' · ' + count + ' 个';
+  }
+  function compactListHTML(list, title){
+    if(!list.length) return '<div class="expand-head"><span class="expand-title">' + esc(title) + '</span><button type="button" class="btn btn-ghost btn-sm" data-expand-close="1">关闭</button></div><div class="compact-empty">暂无任务</div>';
+    var rows = list.map(function(t){
+      var act = !isDoneState(t)
+        ? '<button type="button" class="btn btn-sm c-act" data-action="cancel" data-task-id="' + t.id + '">取消</button>'
+        : '';
+      return '<div class="compact-row" tabindex="0" data-task-id="' + t.id + '">'
+        + '<span class="c-id">' + padId(t.id) + '</span>'
+        + '<span class="c-model" title="' + esc(taskModelAll(t)) + '">' + esc(taskModelFirst(t)) + '</span>'
+        + '<span class="c-state">' + stateBadge(t) + '</span>'
+        + '<span class="c-meta"><span class="c-ip">' + esc(t.ip || '—') + '</span>'
+        + '<span class="c-dur">' + taskDurText(t) + '</span>'
+        + '<span class="c-time" title="' + esc(fmtClockFull(t.created_at)) + '">' + fmtClock(t.created_at) + '</span></span>'
+        + act + '</div>';
+    }).join('');
+    return '<div class="expand-head"><span class="expand-title">' + esc(title) + '</span><button type="button" class="btn btn-ghost btn-sm" data-expand-close="1">关闭</button></div><div class="compact-list">' + rows + '</div>';
+  }
+  function syncChartExpand(){
+    ['trend','outcome','workload'].forEach(function(type){
+      var wrap = $(type + 'Expand');
+      var body = $(type + 'ExpandBody');
+      if(!wrap || !body){ return; }
+      var active = !!(chartSel && chartSel.type === type);
+      if(active){
+        var list = tasksForChart(type, chartSel.key);
+        body.innerHTML = compactListHTML(list, chartExpandTitle(type, chartSel.key, list.length));
+        wrap.classList.add('open');
+        wrap.setAttribute('aria-hidden', 'false');
+      } else {
+        wrap.classList.remove('open');
+        wrap.setAttribute('aria-hidden', 'true');
+      }
+    });
+  }
+  function applyChartSelectionUI(){
+    var nodes = document.querySelectorAll('#overviewCharts [data-chart]');
+    Array.prototype.forEach.call(nodes, function(el){
+      var active = !!(chartSel && el.getAttribute('data-chart') === chartSel.type && el.getAttribute('data-key') === chartSel.key);
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-expanded', active ? 'true' : 'false');
+    });
+  }
+  function selectChart(type, key){
+    if(chartSel && chartSel.type === type && chartSel.key === key){ chartSel = null; }
+    else { chartSel = {type:type, key:key}; }
+    hideChartTip();
+    syncChartExpand();
+    applyChartSelectionUI();
+  }
+  function closeChartExpand(){
+    chartSel = null;
+    hideChartTip();
+    syncChartExpand();
+    applyChartSelectionUI();
+  }
+  function toggleChartTable(type){
+    chartTable[type] = !chartTable[type];
+    hideChartTip();
+    renderOverviewCharts();
+  }
+  function showChartTip(el, x, y){
+    var tip = $('chartTip');
+    if(!tip){ return; }
+    var text = el.getAttribute('data-tip') || '';
+    if(!text){ hideChartTip(); return; }
+    tip.textContent = text;
+    tip.hidden = false;
+    positionChartTip(tip, x, y);
+  }
+  function positionChartTip(tip, x, y){
+    var margin = 8;
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = Math.max(margin, Math.min(window.innerWidth - w - margin, x + 12));
+    var top = y + 16;
+    if(top + h > window.innerHeight - margin){ top = Math.max(margin, y - h - 12); }
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+  function hideChartTip(){
+    var tip = $('chartTip');
+    if(tip){ tip.hidden = true; }
+  }
+
+  /* ================= 概览: 任务看板 / 表格 ================= */
+  var BOARD_COLS = [
+    {key:'queued', title:'待处理'},
+    {key:'running', title:'进行中'},
+    {key:'done', title:'已完成'}
+  ];
+  function taskMatchesFilter(t, f){
+    if(f === 'queued') return t.state === 'queued';
+    if(f === 'running') return isRunningState(t);
+    if(f === 'done') return t.state === 'done';
+    return true;
+  }
+  function isTaskInCol(t, key){
+    if(key === 'queued') return t.state === 'queued';
+    if(key === 'running') return isRunningState(t);
+    return t.state === 'done';
+  }
+  function sortBoardCol(list, key){
+    return list.slice().sort(function(a, b){
+      if(key === 'queued'){ return (a.created_at || 0) - (b.created_at || 0) || a.id - b.id; }
+      if(key === 'running'){ return (b.started_at || 0) - (a.started_at || 0) || b.id - a.id; }
+      return ((b.finished_at || b.created_at || 0) - (a.finished_at || a.created_at || 0)) || b.id - a.id;
+    });
+  }
+  function boardCardHTML(t, changed){
+    var label = taskModelFirst(t);
+    var full = taskModelAll(t);
+    var size = t.total_bytes == null ? '—' : fmtBytes(t.total_bytes);
+    var running = isRunningState(t), done = isDoneState(t), failed = done && t.result === 'failed';
+    var body = '';
+    var footLeft, footRight;
+    if(running){
+      var pct = Math.max(0, Math.min(100, Math.round((t.progress || 0) * 100)));
+      var speed = fmtSpeed(t.speed) || '等待数据';
+      var eta = taskEtaSeconds(t);
+      var etaText = eta == null ? '--' : fmtDur(eta);
+      body += '<div class="kcard-bar"><span style="width:' + pct + '%"></span></div>'
+        + '<div class="kcard-read"><span>' + esc(speed) + '</span><span>剩余约 ' + esc(etaText) + '</span></div>';
+      footLeft = '调度器 ' + (t.agent_id || '未分配');
+      footRight = '创建 ' + fmtClock(t.created_at);
+    } else if(failed){
+      body += '<div class="kcard-err" title="' + esc(t.last_error || '') + '">' + esc(t.last_error || stateText(t)) + '</div>';
+      footLeft = '调度器 ' + (t.agent_id || '未分配');
+      footRight = '完成 ' + fmtClock(t.finished_at || t.created_at);
+    } else if(done){
+      var dur = taskElapsedSeconds(t);
+      body += '<div class="kcard-note">' + esc(dur == null ? '—' : '用时 ' + fmtDur(dur)) + ' · 完成 ' + esc(fmtClock(t.finished_at || t.created_at)) + '</div>';
+      footLeft = '调度器 ' + (t.agent_id || '未分配');
+      footRight = padId(t.id);
+    } else {
+      body += '<div class="kcard-note">等待调度器领取 · 创建 ' + esc(fmtClock(t.created_at)) + '</div>';
+      footLeft = '调度偏好 ' + (t.agent || '自动分配');
+      footRight = padId(t.id);
+    }
+    var action = done
+      ? '<button type="button" class="icon-btn kcard-act danger" data-action="delete" data-task-id="' + t.id + '" title="删除任务" aria-label="删除任务 ' + padId(t.id) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg></button>'
+      : '<button type="button" class="icon-btn kcard-act" data-action="cancel" data-task-id="' + t.id + '" title="取消任务" aria-label="取消任务 ' + padId(t.id) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg></button>';
+    return '<article class="kcard' + (changed ? ' changed' : '') + '" tabindex="0" data-task-id="' + t.id + '" aria-label="' + esc('任务 ' + padId(t.id) + ' ' + label + ' ' + stateText(t)) + '">'
+      + action
+      + '<div class="kcard-head"><div class="kcard-model" title="' + esc(full) + '">' + esc(label) + '</div>' + stateBadge(t) + '</div>'
+      + '<div class="kcard-sub"><span class="kcard-target">→ ' + esc(t.ip || '—') + '</span><span class="kcard-size">' + esc(size) + '</span></div>'
+      + body
+      + '<div class="kcard-foot"><span>' + esc(footLeft) + '</span><span>' + esc(footRight) + '</span></div>'
+      + '</article>';
+  }
+  function renderBoard(changed){
+    var visible = tasks.filter(function(t){ return taskMatchesFilter(t, taskFilter); });
+    var html = '<div class="board" role="list" aria-label="任务看板">';
+    BOARD_COLS.forEach(function(col){
+      var list = sortBoardCol(visible.filter(function(t){ return isTaskInCol(t, col.key); }), col.key);
+      var collapsed = !!boardCollapsed[col.key];
+      html += '<section class="board-col' + (collapsed ? ' collapsed' : '') + '" data-col="' + col.key + '" role="listitem" aria-labelledby="bcol-' + col.key + '">'
+        + '<button type="button" class="bcol-head" data-col-toggle="' + col.key + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '">'
+        + '<span class="bcol-title"><span class="bcol-caret" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span><span id="bcol-' + col.key + '">' + esc(col.title) + '</span></span>'
+        + '<span class="bcol-count" aria-live="polite">' + list.length + '</span>'
+        + '</button>'
+        + '<div class="kcol-body">' + (list.length ? list.map(function(t){ return boardCardHTML(t, changed && changed[t.id]); }).join('') : '<div class="kcol-empty">暂无任务</div>') + '</div>'
+        + '</section>';
+    });
+    html += '</div>';
+    $('taskList').innerHTML = html;
+  }
+  function renderTaskTable(){
+    var list = tasks.filter(function(t){ return taskMatchesFilter(t, taskFilter); });
     var arrow = function(k){ return taskSort.key === k ? (taskSort.dir === 'asc' ? ' ↑' : ' ↓') : ''; };
-    var sorted = sortTasks(list);
+    var sortAttr = function(k){ return taskSort.key === k ? (taskSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'; };
     var html = '<div class="tbl-wrap"><table class="tbl"><thead><tr>'
-      + '<th class="th-sort" data-sort="id">编号'+arrow('id')+'</th>'
+      + '<th class="th-sort" data-sort="id" tabindex="0" aria-sort="' + sortAttr('id') + '">编号' + arrow('id') + '</th>'
       + '<th>模型</th><th>目标机</th>'
-      + '<th class="th-sort" data-sort="size">大小'+arrow('size')+'</th>'
+      + '<th class="th-sort" data-sort="size" tabindex="0" aria-sort="' + sortAttr('size') + '">大小' + arrow('size') + '</th>'
       + '<th>状态</th>'
-      + '<th class="th-sort" data-sort="dur">用时'+arrow('dur')+'</th>'
-      + '<th class="th-sort" data-sort="time">时间'+arrow('time')+'</th>'
+      + '<th class="th-sort" data-sort="dur" tabindex="0" aria-sort="' + sortAttr('dur') + '">用时' + arrow('dur') + '</th>'
+      + '<th class="th-sort" data-sort="time" tabindex="0" aria-sort="' + sortAttr('time') + '">时间' + arrow('time') + '</th>'
       + '</tr></thead><tbody>';
+    var sorted = sortTasks(list);
     html += sorted.map(function(t){
-      var label = (t.models||[]).join(', ');
+      var label = taskModelAll(t);
       var dot = dotClass(t);
       var size = (t.total_bytes == null) ? '—' : fmtBytes(t.total_bytes);
-      return '<tr onclick="openDetail('+t.id+')"><td class="num">#'+String(t.id).padStart(3,'0')+'</td>'
-        + '<td class="model-cell">'+esc(label)+'</td>'
-        + '<td class="time">'+esc(t.ip)+'</td>'
-        + '<td class="time">'+size+'</td>'
-        + '<td><span class="status-cell"><span class="dot'+(dot?' '+dot:'')+'"></span>'+stateBadge(t)+'</span></td>'
-        + '<td class="time">'+taskDurText(t)+'</td>'
-        + '<td class="time" title="'+esc(fmtClockFull(t.created_at))+'">'+fmtClock(t.created_at)+'</td></tr>';
+      return '<tr tabindex="0" data-task-id="' + t.id + '"><td class="num">' + padId(t.id) + '</td>'
+        + '<td class="model-cell">' + esc(label) + '</td>'
+        + '<td class="time">' + esc(t.ip) + '</td>'
+        + '<td class="time">' + size + '</td>'
+        + '<td><span class="status-cell"><span class="dot' + (dot ? ' ' + dot : '') + '"></span>' + stateBadge(t) + '</span></td>'
+        + '<td class="time">' + taskDurText(t) + '</td>'
+        + '<td class="time" title="' + esc(fmtClockFull(t.created_at)) + '">' + fmtClock(t.created_at) + '</td></tr>';
     }).join('');
     if(!list.length) html += '<tr><td colspan="7" class="tbl-empty">暂无任务, 前往"权重分发"发起一次分发</td></tr>';
     html += '</tbody></table></div>';
     $('taskList').innerHTML = html;
   }
-  function setTaskFilter(k){ taskFilter = k; renderTasks(); }
+  function renderTaskSection(changed){
+    var counts = {all: tasks.length, queued:0, running:0, done:0};
+    tasks.forEach(function(t){
+      if(t.state === 'queued') counts.queued++;
+      else if(t.state === 'done') counts.done++;
+      else counts.running++;
+    });
+    var filterDefs = [{key:'all', label:'全部'}, {key:'queued', label:'排队中'}, {key:'running', label:'进行中'}, {key:'done', label:'已完成'}];
+    var fbox = $('filters');
+    if(fbox){
+      fbox.innerHTML = filterDefs.map(function(f){
+        var on = taskFilter === f.key;
+        return '<button type="button" class="chip' + (on ? ' active' : '') + '" data-filter="' + f.key + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(f.label) + '<span class="cnt">' + counts[f.key] + '</span></button>';
+      }).join('');
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('[data-task-view]'), function(b){
+      b.setAttribute('aria-pressed', b.getAttribute('data-task-view') === taskView ? 'true' : 'false');
+    });
+    var prune = $('pruneDoneBtn');
+    if(prune){
+      prune.disabled = counts.done === 0;
+      prune.title = counts.done ? ('清理 ' + counts.done + ' 个已完成任务') : '暂无已完成任务';
+    }
+    if(taskView === 'table'){ renderTaskTable(); }
+    else { renderBoard(changed || {}); }
+  }
+  function computeChangedIds(){
+    var now = Date.now();
+    var next = {};
+    var changed = {};
+    tasks.forEach(function(t){
+      var sig = t.state + '|' + (t.result || '') + '|' + (t.fail_phase || '');
+      next[t.id] = sig;
+      if(prevTaskSig[t.id] != null && prevTaskSig[t.id] !== sig){ changedFlash[t.id] = now + 260; }
+      if(changedFlash[t.id] && changedFlash[t.id] > now){ changed[t.id] = true; }
+    });
+    for(var k in changedFlash){
+      if(!Object.prototype.hasOwnProperty.call(changedFlash, k)) continue;
+      if(!next[k] || changedFlash[k] <= now){ delete changedFlash[k]; }
+    }
+    prevTaskSig = next;
+    return changed;
+  }
+  function renderOverview(){
+    var changed = computeChangedIds();
+    renderStats();
+    renderHero();
+    renderOverviewCharts();
+    renderTaskSection(changed);
+  }
+  function setTaskFilter(k){
+    taskFilter = (k === 'queued' || k === 'running' || k === 'done') ? k : 'all';
+    renderTaskSection({});
+  }
+  function setTaskViewMode(mode){
+    var next = mode === 'table' ? 'table' : 'board';
+    if(taskView === next) return;
+    taskView = next;
+    try{ localStorage.setItem('ims.taskView', taskView); }catch(e){}
+    renderTaskSection({});
+  }
+  function toggleBoardCol(key){
+    var col = document.querySelector('.board-col[data-col="' + key + '"]');
+    if(!col) return;
+    boardCollapsed[key] = !boardCollapsed[key];
+    col.classList.toggle('collapsed', !!boardCollapsed[key]);
+    var btn = col.querySelector('[data-col-toggle]');
+    if(btn){ btn.setAttribute('aria-expanded', boardCollapsed[key] ? 'false' : 'true'); }
+  }
+  function findTaskById(id){
+    for(var i = 0; i < tasks.length; i++){ if(tasks[i].id === id){ return tasks[i]; } }
+    return null;
+  }
+  function handleTaskAction(el){
+    var action = el.getAttribute('data-action');
+    var id = parseInt(el.getAttribute('data-task-id'), 10);
+    if(isNaN(id)) return;
+    if(action === 'cancel'){ cancelTask(id); }
+    else if(action === 'delete'){ deleteTask(id); }
+    else if(action === 'view'){ openDetail(id); }
+  }
   function openDetail(id){ detailId = id; goTo('detail'); }
 
   /* ================= 详情 ================= */
@@ -1947,23 +3031,52 @@
     if(t.result==='verified') return '校验通过';
     return '成功';
   }
+  // 取消任务: 二次确认后乐观更新为已取消, 失败回滚并提示
   function cancelTask(id){
-    api('/api/tasks/'+id+'/cancel', { method:'POST' }).then(function(){ loadDetail(id); }).catch(function(e){ toast('取消失败: '+e.message); });
+    var t = findTaskById(id);
+    if(!t || t.state === 'done') return;
+    if(!confirm('取消任务 ' + padId(id) + '? 已传输的进度不会保留')){ return; }
+    var snapshot = tasks.slice();
+    tasks = tasks.map(function(x){
+      if(x.id !== id) return x;
+      return Object.assign({}, x, {state:'done', result:'cancelled'});
+    });
+    renderOverview();
+    api('/api/tasks/' + id + '/cancel', { method:'POST' }).then(function(){
+      toast('任务已取消');
+      loadTasks();
+      if(view === 'detail' && detailId === id){ loadDetail(id); }
+    }).catch(function(e){
+      tasks = snapshot;
+      renderOverview();
+      toast('取消失败: ' + e.message);
+    });
   }
-  // 删除终态任务: 二次确认, 成功后回看板 (列表随 goTo 的 loadTasks 刷新)
+  // 删除终态任务: 二次确认后乐观移除, 失败回滚; 详情页删除成功后回看板
   function deleteTask(id){
-    if(!confirm('删除任务 #'+String(id).padStart(3,'0')+'? 删除后不可恢复')){ return; }
-    api('/api/tasks/'+id, { method:'DELETE' })
-      .then(function(){
-        toast('任务已删除');
+    var t = findTaskById(id);
+    if(!t) return;
+    if(!confirm('删除任务 ' + padId(id) + '? 删除后不可恢复')){ return; }
+    var snapshot = tasks.slice();
+    tasks = tasks.filter(function(x){ return x.id !== id; });
+    renderOverview();
+    api('/api/tasks/' + id, { method:'DELETE' }).then(function(){
+      toast('任务已删除');
+      if(view === 'detail' && detailId === id){
         detailId = null;
         goTo('dashboard');
-      })
-      .catch(function(e){ toast('删除失败: '+e.message); });
+      } else {
+        loadTasks();
+      }
+    }).catch(function(e){
+      tasks = snapshot;
+      renderOverview();
+      toast('删除失败: ' + e.message);
+    });
   }
   // 批量清理已完成任务: 数量取当前列表里的 done 计数, 确认后调用 prune
   function pruneDone(){
-    var n = tasks.filter(function(t){ return t.state==='done'; }).length;
+    var n = tasks.filter(function(t){ return t.state === 'done'; }).length;
     if(!n){ toast('没有已完成的任务'); return; }
     if(!confirm('将删除 ' + n + ' 个已完成任务, 删除后不可恢复. 继续?')){ return; }
     api('/api/tasks/prune', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({scope:'done'}) })
@@ -1976,6 +3089,25 @@
     $('dspVal').textContent = '运行 ' + (running||0) + ' · 排队 ' + (pending||0);
     $('dspDot').className = 'dot ok';
   }
+  // SSE 事件常在毫秒内成串到达 (task/log/status), 合并为一次列表刷新
+  function scheduleLoadTasks(){
+    if(tasksReloadTimer != null) return;
+    tasksReloadTimer = setTimeout(function(){
+      tasksReloadTimer = null;
+      loadTasks();
+    }, 60);
+  }
+  function setSseBanner(show, text){
+    var b = $('sseBanner');
+    if(!b) return;
+    if(show){
+      var t = $('sseBannerText');
+      if(t){ t.textContent = text || '实时连接已断开, 数据可能不是最新'; }
+      b.hidden = false;
+    } else {
+      b.hidden = true;
+    }
+  }
   function connectSSE(){
     // 幂等: 已连且未关闭就复用, 避免登录/恢复重复开流
     if(es && es.readyState !== EventSource.CLOSED){ return; }
@@ -1985,17 +3117,19 @@
         var msg = JSON.parse(ev.data);
         if(msg.type === 'status'){ updateTaskStatus(msg.running, msg.pending); }
         // 任务/状态事件都刷新列表, 消息面板与概览共用同一份 tasks
-        if(msg.type !== 'log'){ loadTasks(); }
+        if(msg.type !== 'log'){ scheduleLoadTasks(); }
         if(view === 'detail' && msg.id === detailId) loadDetail(detailId);
       } catch(e){}
     }
     es.addEventListener('task', onSse);
     es.addEventListener('log', onSse);
     es.addEventListener('status', onSse);
-    es.onerror = function(){ /* EventSource 自动重连 */ };
+    es.onopen = function(){ setSseBanner(false); };
+    es.onerror = function(){ setSseBanner(true); };
   }
   function closeSSE(){
     if(es){ es.close(); es = null; }
+    setSseBanner(false);
   }
   /* 侧栏状态: 本机心跳 / 模型仓库 / 队列 */
   function refreshStatus(){
@@ -2081,9 +3215,19 @@
       tasks = [];
       agentsList = [];
       statusInfo = null;
+      heroTaskId = null;
+      chartSel = null;
+      chartTable = { trend:false, outcome:false, workload:false };
+      chartMetric = 'count';
+      prevTaskSig = {};
+      changedFlash = {};
+      if(tasksReloadTimer != null){ clearTimeout(tasksReloadTimer); tasksReloadTimer = null; }
+      boardCollapsed = {};
+      hideChartTip();
       closeSSE();
       if(statusTimer != null){ clearInterval(statusTimer); statusTimer = null; }
       closeDrops();
+      renderOverview();
       renderNotifications();
       showLogin();
     });
@@ -2366,8 +3510,140 @@
   window.closeAccount = closeAccount;
   window.saveAccount = saveAccount;
 
+  /* ================= 概览事件委托 (看板 / 图表 / hero / tooltip) ================= */
+  function bindOverviewEvents(){
+    var heroBox = $('heroCard');
+    if(heroBox){
+      heroBox.addEventListener('click', function(e){
+        var go = e.target.closest('[data-go]');
+        if(go){ goTo(go.getAttribute('data-go')); return; }
+        var step = e.target.closest('[data-hero-step]');
+        if(step){ e.stopPropagation(); heroStepper(parseInt(step.getAttribute('data-hero-step'), 10)); return; }
+        var act = e.target.closest('[data-action]');
+        if(act){ e.stopPropagation(); handleTaskAction(act); return; }
+        var card = e.target.closest('.hero[data-task-id]');
+        if(card){ openDetail(parseInt(card.getAttribute('data-task-id'), 10)); }
+      });
+      heroBox.addEventListener('keydown', function(e){
+        if(e.key !== 'Enter' && e.key !== ' ') return;
+        var t = e.target;
+        if(t.closest('button')) return;
+        if(t.classList && t.classList.contains('hero') && t.getAttribute('data-task-id')){
+          e.preventDefault();
+          openDetail(parseInt(t.getAttribute('data-task-id'), 10));
+        }
+      });
+    }
+    var charts = $('overviewCharts');
+    if(charts){
+      charts.addEventListener('click', function(e){
+        var metric = e.target.closest('[data-wl-metric]');
+        if(metric){
+          chartMetric = metric.getAttribute('data-wl-metric') === 'bytes' ? 'bytes' : 'count';
+          hideChartTip();
+          renderOverviewCharts();
+          return;
+        }
+        var tbl = e.target.closest('[data-table-toggle]');
+        if(tbl){ toggleChartTable(tbl.getAttribute('data-table-toggle')); return; }
+        var close = e.target.closest('[data-expand-close]');
+        if(close){ closeChartExpand(); return; }
+        var act = e.target.closest('[data-action]');
+        if(act){ e.stopPropagation(); handleTaskAction(act); return; }
+        var c = e.target.closest('[data-chart]');
+        if(c){ selectChart(c.getAttribute('data-chart'), c.getAttribute('data-key')); return; }
+        var row = e.target.closest('.compact-row[data-task-id]');
+        if(row){ openDetail(parseInt(row.getAttribute('data-task-id'), 10)); }
+      });
+      charts.addEventListener('keydown', function(e){
+        if(e.key !== 'Enter' && e.key !== ' ') return;
+        var t = e.target;
+        if(!t || t.closest('button')) return;
+        var row = t.closest('.compact-row[data-task-id]');
+        if(row){ e.preventDefault(); openDetail(parseInt(row.getAttribute('data-task-id'), 10)); return; }
+        var c = t.closest('[data-chart]');
+        if(c){ e.preventDefault(); selectChart(c.getAttribute('data-chart'), c.getAttribute('data-key')); }
+      });
+    }
+    var tasksBox = $('ovTasks');
+    if(tasksBox){
+      tasksBox.addEventListener('click', function(e){
+        var act = e.target.closest('[data-action]');
+        if(act){ e.stopPropagation(); handleTaskAction(act); return; }
+        var colBtn = e.target.closest('[data-col-toggle]');
+        if(colBtn){ toggleBoardCol(colBtn.getAttribute('data-col-toggle')); return; }
+        var viewBtn = e.target.closest('[data-task-view]');
+        if(viewBtn){ setTaskViewMode(viewBtn.getAttribute('data-task-view')); return; }
+        var filterBtn = e.target.closest('[data-filter]');
+        if(filterBtn){ setTaskFilter(filterBtn.getAttribute('data-filter')); return; }
+        var th = e.target.closest('.th-sort');
+        if(th && th.getAttribute('data-sort')){ setTaskSort(th.getAttribute('data-sort')); return; }
+        var row = e.target.closest('[data-task-id]');
+        if(row){ openDetail(parseInt(row.getAttribute('data-task-id'), 10)); }
+      });
+      tasksBox.addEventListener('keydown', function(e){
+        if(e.key !== 'Enter' && e.key !== ' ') return;
+        var t = e.target;
+        if(!t || t.closest('button')) return;
+        if(t.classList && (t.classList.contains('kcard') || t.classList.contains('compact-row')) && t.getAttribute('data-task-id')){
+          e.preventDefault();
+          openDetail(parseInt(t.getAttribute('data-task-id'), 10));
+          return;
+        }
+        if(t.tagName === 'TR' && t.getAttribute('data-task-id')){
+          e.preventDefault();
+          openDetail(parseInt(t.getAttribute('data-task-id'), 10));
+          return;
+        }
+        if(t.classList && t.classList.contains('th-sort') && t.getAttribute('data-sort')){
+          e.preventDefault();
+          setTaskSort(t.getAttribute('data-sort'));
+        }
+      });
+    }
+    var pruneBtn = $('pruneDoneBtn');
+    if(pruneBtn){ pruneBtn.addEventListener('click', pruneDone); }
+    var retryBtn = $('sseRetryBtn');
+    if(retryBtn){
+      retryBtn.addEventListener('click', function(){
+        closeSSE();
+        setSseBanner(true, '正在重新连接实时更新…');
+        connectSSE();
+        loadTasks();
+        refreshStatus();
+      });
+    }
+    // 图表 tooltip: 悬停/聚焦显示, 离开隐藏
+    document.addEventListener('mouseover', function(e){
+      var el = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      if(el){ showChartTip(el, e.clientX, e.clientY); }
+    });
+    document.addEventListener('mousemove', function(e){
+      var tip = $('chartTip');
+      if(tip && !tip.hidden){ positionChartTip(tip, e.clientX, e.clientY); }
+    });
+    document.addEventListener('mouseout', function(e){
+      var from = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      if(from && !(e.relatedTarget && from.contains(e.relatedTarget))){ hideChartTip(); }
+    });
+    document.addEventListener('focusin', function(e){
+      var el = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      if(el){
+        var r = el.getBoundingClientRect();
+        showChartTip(el, r.left + Math.min(r.width, 80), r.bottom);
+      }
+    });
+    document.addEventListener('focusout', function(e){
+      var from = e.target && e.target.closest ? e.target.closest('#view-dashboard [data-tip]') : null;
+      if(from && !(e.relatedTarget && from.contains(e.relatedTarget))){ hideChartTip(); }
+    });
+  }
+
   /* ================= 初始化 ================= */
   function init(){
+    // 恢复任务视图偏好
+    try{ taskView = localStorage.getItem('ims.taskView') === 'table' ? 'table' : 'board'; }catch(e){}
+    bindOverviewEvents();
     // 绑定事件
     document.querySelectorAll('.nav-item').forEach(function(n){
       n.addEventListener('click', function(e){
@@ -2529,11 +3805,6 @@
       if(!box){ return; }
       var row = box.closest('.m-row');
       if(row){ toggleVerify(row.dataset.platform, row.dataset.author, row.dataset.name); }
-    });
-    // 看板列头排序: 数据只在 data-sort 属性里, 事件委托
-    $('taskList').addEventListener('click', function(e){
-      var th = e.target.closest('.th-sort');
-      if(th && th.dataset.sort){ setTaskSort(th.dataset.sort); }
     });
     $('search').addEventListener('input', function(e){ searchVal = e.target.value; renderTree(); renderChips(); });
     $('ip').addEventListener('input', validate);

@@ -296,8 +296,8 @@ async fn root_serves_index_with_title() {
         "the confusing 未校验 badge is gone"
     );
     assert!(
-        html.contains("t.result!=='failed'"),
-        "success rate counts every non-fail done task"
+        html.contains("t.result !== 'cancelled' && t.result !== 'failed'"),
+        "success rate counts success/verified and excludes cancelled/failed"
     );
     assert!(
         html.contains("r==='failed' ? 'err' : (r==='cancelled' ? 'warn' : 'ok')"),
@@ -527,6 +527,129 @@ async fn index_ships_design_system_and_shell() {
         );
     }
     assert!(html.contains("默认管理员"), "default password hint kept");
+}
+
+#[tokio::test]
+async fn index_ships_overview_dashboard() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 概览页骨架: 四统计块 + hero + 三图 + 任务区
+    for id in [
+        "statGrid",
+        "heroCard",
+        "overviewCharts",
+        "workloadCard",
+        "trendCard",
+        "outcomeCard",
+        "workloadChart",
+        "trendChart",
+        "outcomeChart",
+        "workloadTable",
+        "trendTable",
+        "outcomeTable",
+        "workloadExpand",
+        "trendExpand",
+        "outcomeExpand",
+        "filters",
+        "taskList",
+        "pruneDoneBtn",
+        "chartTip",
+        "sseBanner",
+        "sseRetryBtn",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "overview element {id} present"
+        );
+    }
+    assert!(
+        html.contains("data-task-view=\"board\"") && html.contains("data-task-view=\"table\""),
+        "board/table segmented toggle present"
+    );
+    assert!(
+        html.contains("data-wl-metric=\"count\"") && html.contains("data-wl-metric=\"bytes\""),
+        "workload count/bytes toggle present"
+    );
+    for chart in ["trend", "outcome", "workload"] {
+        assert!(
+            html.contains(&format!("data-table-toggle=\"{chart}\"")),
+            "data table toggle for {chart}"
+        );
+    }
+    assert!(
+        !html.contains("id=\"taskSearch\""),
+        "task search removed from overview toolbar (global search is the only search)"
+    );
+    assert!(
+        !html.contains("draggable") && !html.contains("ondragstart"),
+        "board intentionally has no drag interactions"
+    );
+
+    // 当前分发 hero / 封面 / 统计口径 / 看板 / 图表逻辑均在页面内
+    for func in [
+        "function renderOverview(",
+        "function renderHero(",
+        "function renderStats(",
+        "function renderOverviewCharts(",
+        "function trendSVG(",
+        "function donutSVG(",
+        "function workloadHTML(",
+        "function coverHTML(",
+        "function fnv1a(",
+        "function renderBoard(",
+        "function renderTaskTable(",
+        "function setTaskViewMode(",
+        "function computeChangedIds(",
+        "function setSseBanner(",
+        "function showChartTip(",
+        "function bindOverviewEvents(",
+    ] {
+        assert!(html.contains(func), "overview function {func} present");
+    }
+    assert!(
+        html.contains("agent_id") && html.contains("未分配"),
+        "hero and board use claimed dispatcher id with unassigned fallback"
+    );
+    assert!(
+        html.contains("data-chart=\"trend\"")
+            && html.contains("data-chart=\"outcome\"")
+            && html.contains("data-chart=\"workload\""),
+        "chart elements carry data-chart keys"
+    );
+    assert!(
+        html.contains("localStorage.setItem('ims.taskView'")
+            && html.contains("localStorage.getItem('ims.taskView')"),
+        "task view choice persisted"
+    );
+    assert!(
+        html.contains("成功 + 校验通过") && html.contains("取消不计入"),
+        "7-day success rate definition documented and implemented"
+    );
+    assert!(
+        html.contains("tasks = snapshot"),
+        "optimistic cancel/delete has rollback snapshot"
+    );
+    assert!(
+        html.contains("kcard-changed") && html.contains("var(--chart-verified)"),
+        "changed-card highlight and chart tokens wired"
+    );
+    assert!(
+        html.contains("data-go=\"dispatch\""),
+        "empty overview offers the dispatch CTA"
+    );
+    assert!(
+        html.contains("sseRetryBtn") && html.contains("正在重新连接实时更新"),
+        "SSE disconnect banner offers retry"
+    );
 }
 
 fn has_hex_color(line: &str) -> bool {
