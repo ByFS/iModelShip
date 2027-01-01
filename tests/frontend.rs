@@ -1763,6 +1763,116 @@ console.log('notif read state logic ok');
     );
 }
 
+#[tokio::test]
+async fn index_ships_notification_unread_inbox() {
+    let app = test_app(test_state());
+    let resp = app
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = String::from_utf8_lossy(&body);
+
+    // 未读收件箱: 仅渲染未读, 打开快照当前未读批次, 关闭清空快照, 空态带提示
+    for needle in [
+        "var notifOpenSnapshot = null;",
+        "function notifData(onlyUnread){",
+        "if(onlyUnread){",
+        "!notifRead['task:' + t.id]",
+        "!notifRead['repo:unreachable']",
+        "!notifRead['agent:' + a.agent]",
+        "function notifMergeOpen(",
+        "notifOpenSnapshot = { items: unread.items, keys: unread.keys, moreFailed: unread.moreFailed };",
+        "notifMergeOpen(notifOpenSnapshot.items, unread.items)",
+        "notifOpenSnapshot = null;",
+        "暂无未读消息",
+        "已读告警仍在任务看板 / 节点管理 / 侧栏状态可见",
+        "keys: ['task:' + t.id]",
+        "keys: ['repo:unreachable']",
+        "agents: offline.map(function(a){ return {name:a.agent, key:'agent:' + a.agent}; })",
+    ] {
+        assert!(
+            html.contains(needle),
+            "notification unread inbox wiring {needle} present"
+        );
+    }
+
+    // 面板打开期间的视图合并纯逻辑在 node 中执行 (提取页面同一份函数)
+    let start_marker = "/* notif-read pure helpers start */";
+    let end_marker = "/* notif-read pure helpers end */";
+    let start = html.find(start_marker).expect("helper block start");
+    let end = html.find(end_marker).expect("helper block end") + end_marker.len();
+    let block = &html[start..end];
+    let script = format!(
+        r#"
+{block}
+function assert(c, m) {{ if(!c) throw new Error(m); }}
+const snapTask = {{ kind:'task', id:1, keys:['task:1'], title:'old task' }};
+const snapRepo = {{ kind:'repo', keys:['repo:unreachable'], title:'old repo' }};
+const newTask = {{ kind:'task', id:2, keys:['task:2'], title:'new task' }};
+
+// closed/reopened panels use unread-only items; open panel keeps snapshot batch visible
+assert(notifMergeOpen([], []).length === 0, 'empty snapshot + no unread is empty');
+assert(notifMergeOpen([], [newTask]).length === 1, 'empty snapshot shows new unread');
+assert(notifMergeOpen([snapTask, snapRepo], []).length === 2, 'snapshot stays visible while open even after read');
+
+// open panel: snapshot batch + newly arrived unread items
+let merged = notifMergeOpen([snapTask, snapRepo], [newTask]);
+assert(merged.length === 3, 'snapshot batch plus new unread item');
+assert(merged[0].title === 'old task' && merged[1].title === 'old repo' && merged[2].title === 'new task', 'snapshot first then unread');
+
+// recurrence of a snapshot key while open: no duplicate card, unread item wins
+const recurringRepo = {{ kind:'repo', keys:['repo:unreachable'], title:'repo again' }};
+merged = notifMergeOpen([snapTask, snapRepo], [recurringRepo]);
+assert(merged.length === 2, 'recurring snapshot key not duplicated');
+assert(merged.filter(x => x.keys.includes('repo:unreachable')).length === 1, 'one repo card');
+assert(merged.find(x => x.keys.includes('repo:unreachable')).title === 'repo again', 'unread recurrence renders as new unread');
+assert(merged.find(x => x.keys.includes('task:1')).title === 'old task', 'other snapshot stays visible');
+
+// grouped offline agents: only recurred agents move to the unread item
+const snapAgents = {{ kind:'agents', keys:['agent:a', 'agent:b'], agents:[{{name:'a', key:'agent:a'}}, {{name:'b', key:'agent:b'}}], title:'agents' }};
+const newAgents = {{ kind:'agents', keys:['agent:b'], agents:[{{name:'b', key:'agent:b'}}], title:'agents' }};
+merged = notifMergeOpen([snapTask, snapAgents], [newAgents]);
+assert(merged.length === 3, 'snapshot task + remaining snapshot agent + unread agent');
+const snapAgentItem = merged.find(x => x.kind === 'agents' && x.keys.includes('agent:a'));
+assert(snapAgentItem && snapAgentItem.text === 'a', 'snapshot agent group keeps only non-recurring agent');
+assert(merged.filter(x => x.kind === 'agents' && x.keys.includes('agent:b')).length === 1, 'recurred agent only in unread item');
+const newAgentItem = merged.find(x => x.kind === 'agents' && x.keys.includes('agent:b'));
+assert(newAgentItem === newAgents, 'unread agent item passed through');
+
+// all snapshot agents recurred: snapshot group dropped
+merged = notifMergeOpen([snapAgents], [newAgents, {{ kind:'agents', keys:['agent:a'], agents:[{{name:'a', key:'agent:a'}}], title:'agents' }}]);
+assert(merged.length === 2 && merged.every(x => x !== snapAgents), 'fully recurred snapshot agent group dropped');
+
+// per-agent read/unread filtering in full data uses notifRead keys (static helper contract)
+assert(typeof notifReadUnread === 'function', 'read helper present');
+assert(notifReadUnread({{ 'task:1': true }}, ['task:1', 'task:2']) === 1, 'unread counter still works');
+console.log('notification unread inbox logic ok');
+"#
+    );
+    let output = match std::process::Command::new("node")
+        .arg("-e")
+        .arg(&script)
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("node not found; skipping extracted notification inbox check");
+            return;
+        }
+        Err(e) => panic!("failed to run node: {e}"),
+    };
+    assert!(
+        output.status.success(),
+        "notification unread inbox logic failed\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn has_hex_color(line: &str) -> bool {
     let bytes = line.as_bytes();
     let mut i = 0;
